@@ -13,12 +13,16 @@ This document is the specification the code follows. Background research, with s
 | `research/atmosphere-data.md` | Atmosphere and mixture data, per-vehicle flight state, equilibrium gas tables |
 | `research/entry-physics.md` | Heating, shock-layer state, visibility, colour by composition |
 
+What real entries look like, measured from two recordings (how fast the glow changes, the debris streaks, the
+colours), with stills, is in `docs/reference/reentry-footage.md`. The motion of the effect and the debris streaks
+were set against it (2, 4.4).
+
 Target: KSA build 2026.11.25.5949, StarMap.API 0.3.6, Lib.Harmony 2.4.2, .NET 10.
 
 ## 1. Rules
 
 - Performance matters more than accuracy. Per vehicle and frame the CPU does a few dozen floating-point
-  operations plus one loop over the plasma mesh vertices; the GPU does two small instanced draws.
+  operations plus one loop over the plasma mesh vertices; the GPU does three small instanced draws.
 - Everything is original work: code, shaders and assets are written for this mod.
 - Code under `src/Core/` is plain .NET (BCL and `System.Numerics` only). It must never reference `KSA`,
   `Brutal.*`, `StarMap` or `HarmonyLib`, because the check project links it without the game.
@@ -30,8 +34,8 @@ Target: KSA build 2026.11.25.5949, StarMap.API 0.3.6, Lib.Harmony 2.4.2, .NET 10
 
 ## 2. What is drawn
 
-Two additive draws per glowing vehicle per view, both recorded after the game's translucency pass into the scene
-HDR target (before the game's MSAA resolve, bloom and tone mapping), depth-tested against the scene without
+Three additive draws per glowing vehicle per view, all recorded after the game's translucency pass into the
+scene HDR target (before the game's MSAA resolve, bloom and tone mapping), depth-tested against the scene without
 writing depth.
 
 **Sheath.** The vehicle's aero mesh, prepared once per mesh (section 5.1), drawn instanced once per layer. The
@@ -46,12 +50,12 @@ vertex shader does all the shaping:
 
 **Wake.** A lattice generated in the vertex shader from the vertex index (no vertex buffers), drawn instanced
 once per nested tube. Its cross-section is the hull's outline seen along the flow, approximated by an ellipse;
-it starts at the hull's widest section, necks in about a diameter behind it, then spreads slowly and frays into
+it starts where the hull ends for each streamline (below), necks in about a diameter behind it, then spreads slowly and frays into
 wisps of different lengths. This is the part that reads as a falling star from a distance.
 
-The fragment stage is shared: streak noise that runs along streamlines, limb-brightened shells that dissolve at
-the silhouette, and a wake that relaxes from the shock-layer colour to its own. Three view-dependent rules keep
-the wake readable from the chase camera, which usually sits in or near it:
+The sheath and the wake share a fragment stage: streak noise that runs along streamlines, limb-brightened shells
+that dissolve at the silhouette, and a wake that relaxes from the shock-layer colour to its own. Three
+view-dependent rules keep the wake readable from the chase camera, which usually sits in or near it:
 
 - seen along the flow the column brightens (longer path through glowing gas), by at most 1.8 times;
 - a tube that contains the camera is dimmed to a fifth, so the vehicle ahead is not washed out;
@@ -60,9 +64,80 @@ the wake readable from the chase camera, which usually sits in or near it:
 
 Along its length the wake is hottest where the gas leaves the body and then decays exponentially, so it keeps a
 gradient (white root, coloured body, faint tail) even when its radiance is far above what the display can show.
+Toward its tips the wake keeps its hue and gains saturation, so it is whitest where it is brightest.
 
-Of the push constants the fragment stage reads only the phase, the flow direction, `uBody.x` (a body radius in
-both draws) and `uPacked`.
+*Where the wake starts.* Flying along its axis a hull ends at its base, and the wake starts on the plane across the
+flow at the *wake station*: the most downstream vertex among those near the outline (outside 0.9 of the wake's
+ellipse). Flying at an angle the same hull has its sheltered side on a slant, and a wake that started on one plane
+across the flow would hang off the downstream tip with empty space between it and the rest of the hull. So the
+footprint also measures that slant: the most downstream vertex in each cell of an 8 x 8 grid over the cross-section,
+and the least-squares plane through those (pulled slightly toward level, so a body with no width in a direction has
+no slope in it; slope at most 4). The plane is moved downstream until it touches the vertices near the outline. Each
+streamline of the wake starts on that plane at its own place across the flow, and never behind the wake station;
+the outer tubes, which are wider than the body, carry the slant on past the outline. A body flying along an axis
+of symmetry measures a slope of zero and gets the flat start. The wake is still one column for the whole craft.
+
+*Gathering.* The sheath draws its sheltered-side vertices together toward the flow axis, which reads as streamers
+converging into the wake behind a hull. Around a craft made of far-flung parts it would stretch sheets of glow
+from each part toward the middle, so the pull is switched off as the craft's frontal area falls below about half
+of its bounding ellipse (wake scale 0.7 down to 0.45), and for any vertex more than 1.3 to 2.6 body radii from the
+axis. Those streamers trail straight back.
+
+**Motion.** Everything that moves is a function of one clock, the *phase*: body radii of gas travel, which the
+CPU advances at the scroll rate (4.4) in real time and stops while the simulation is paused. The recordings in
+`docs/reference` show a smooth, steady glow at onset and, at full heating, detail that is new in every 30 fps
+frame while the outline stays put. So nothing here drifts slowly:
+
+- The streak noise of the fragment stage streams along the streamlines at the phase rate, tens of body radii a
+  second once the glow is established. Inner shells run faster than outer ones (1.25 to 0.75 times), so the
+  pattern shears and never repeats as a whole. Broad features (soft wisps with dark gaps between them) still read
+  as streaming; fine ones change too fast to follow and flicker.
+- Surges, tongues of brighter and dimmer gas, race down the wake. The root burns steadily; they build up
+  downstream. The outer shells of the wake break into separate tongues well before its tip.
+- The shape moves on the *gust clock*, 0.04 times the phase (about three units a second): streamlines of the
+  wake and the sheath's streamers lick out and fall back several times a second, bulges run down the column, and
+  the tail whips sideways as a wave travelling downstream.
+
+Measured in the game (9.1) with the measure of `docs/reference` section G, the lit picture changes by 8 to 10 %
+from one 30 fps frame to the next at 60 km and 7 km/s; the recordings give 6 % for a far wake and 16 to 23 % for
+the glow right at a hull. The total brightness is deliberately steadier than in the recordings (about 2 %
+against 5 to 15 %): a large bright area flashing at random several times a second is unpleasant, and for some
+people unsafe, on a screen. The violence is in the structure.
+
+**Sparks.** Debris streaks: bits of ablator and insulation breaking off the hot leading edges and streaming
+away. Nothing is simulated on the CPU; every spark is a pure function of the phase and a few integer hashes. The
+draw is instanced once per emitter, eighteen vertices each: three camera-facing quads built from the vertex
+index, the spark itself and two shower pieces. Each instance reads one *emitter*, a copy of a hull vertex
+appended after the mesh's own vertices (2.3), through the sheath's vertex stream bound at instance rate. The
+instance index is used only as a random seed.
+
+- Every instance is a slot with its own period (90 to 300 phase units, a second or more) and offset. Each period
+  a new life starts. It happens only if a random number is below the spark rate (4.4) times the square of the
+  emitter's heating (the sheath's inclination, exposure and sharpness term, full from 0.8), so sparks leave
+  leading edges and noses far more than flat faces, and never the lee side. Slots whose emitter is not heated
+  draw nothing.
+- A spark lives 45 to 180 phase units (roughly 0.6 to 2.3 s). It starts at the emitter lifted by the standoff, is
+  caught by the flow and swept downstream toward 0.12 to 0.48 times the streaming speed, and drifts out across
+  the flow by up to 1.3 body radii. It flares up at once, flickers like a tumbling bit, and fades slowly, cooling
+  from white to the ember colour.
+- On three lives in ten two smaller, shorter-lived pieces leave the same place at the same moment in other
+  directions: a shower. About one emitter in twelve is a *stream*: its period is 0.3 times as long and it always
+  sheds three pieces.
+- The streak runs from where the spark is to where it was 3 phase units earlier, so it is a dot when it leaves
+  and stretches as it picks up speed. It is never thinner than about a pixel (the draw is given the size of a
+  pixel) and fades out within 1.5 body radii of the camera.
+- Its own fragment stage draws a comet: a rounded head as wide as the streak, the shock colour pushed most of the
+  way to white, and a tail that narrows and fades in the ember colour (the wake colour, more saturated). Both are
+  scaled to 7 times the luminance of the wake colour, so the head clips to white and blooms.
+
+The lifetimes and speeds were set by eye in the game, longer and slower than the one to five frames a spark
+lasts in the recordings: seen from a chase camera a spark that vanishes in a tenth of a second reads as a
+flicker, not as something breaking away.
+
+Every number is a named constant at the top of `PlasmaSparks.glsl`.
+
+Of the push constants the sheath and wake fragment stage reads only the phase, the flow direction, `uBody.x` (a
+body radius in both draws) and `uPacked`; the spark fragment stage reads only `uPacked`.
 
 ### 2.1 Shader files
 
@@ -72,11 +147,16 @@ both draws) and `uPacked`.
 | `Assets/Shaders/Content/FallingStar/PlasmaParams.glsl` | The push-constant block |
 | `Assets/Shaders/Plasma.vert` | Sheath vertex stage (`FallingStar_Plasma_Vert`) |
 | `Assets/Shaders/PlasmaWake.vert` | Wake vertex stage (`FallingStar_PlasmaWake_Vert`) |
-| `Assets/Shaders/Plasma.frag` | Shared fragment stage (`FallingStar_Plasma_Frag`) |
-| `Assets/falling-star.xml` | Declares the three shader assets |
+| `Assets/Shaders/Plasma.frag` | Fragment stage of the sheath and the wake (`FallingStar_Plasma_Frag`) |
+| `Assets/Shaders/Content/FallingStar/PlasmaSparks.glsl` | Spark logic, in the same portable GLSL; includes `PlasmaCore.glsl` for its helpers. The look-dev harness does not draw sparks yet |
+| `Assets/Shaders/PlasmaSparks.vert` | Spark vertex stage (`FallingStar_PlasmaSparks_Vert`) |
+| `Assets/Shaders/PlasmaSparks.frag` | Spark fragment stage (`FallingStar_PlasmaSparks_Frag`) |
+| `Assets/falling-star.xml` | Declares the five shader assets |
 
-KSA compiles them at boot (Vulkan 1.4, SPIR-V 1.6, optionally with `RAY_QUERIES_SUPPORTED` defined). Includes
-must be written `#include "Content/FallingStar/<file>"` and need `#extension GL_GOOGLE_include_directive : require`.
+KSA compiles them at boot (Vulkan 1.4, SPIR-V 1.6, optionally with `RAY_QUERIES_SUPPORTED` defined) and resolves
+an include relative to the including file. Entry stages write `#include "Content/FallingStar/<file>"`; a shared
+file includes a sibling by its bare name. Every file with an include needs
+`#extension GL_GOOGLE_include_directive : require`.
 
 ### 2.2 Push constants (128 bytes, both stages, no descriptor sets)
 
@@ -86,24 +166,26 @@ must be written `#include "Content/FallingStar/<file>"` and need `#extension GL_
 | --- | --- | --- |
 | 0 | `mat4 uModelToClip` | Mesh frame to clip space (row-vector C# matrix uploaded as is) |
 | 64 | `vec4 uCamPhase` | xyz camera position in the mesh frame (m); w animation phase |
-| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w flank length (sheath) or wake length (wake), m |
-| 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), unused. Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m) |
-| 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits |
+| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w flank length (sheath) or wake length (wake, sparks; the sparks do not use it), m |
+| 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), how strongly the sheltered side gathers toward the flow axis (0 to 1). Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m). Sparks: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0 to 1) |
+| 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits. In the wake draw, which has no hull to light, the hull colour's place holds where the wake starts: bits 0-9 and 10-19 the slope along the major and the minor axis (511 is level, one step 4/511), bits 20-31 how far upstream of the wake station the plane crosses the flow axis, in major semi-axes (one step 8/4095) |
 
 - The **mesh frame** is the vehicle assembly frame translated so the plasma mesh's bounds centre is the origin.
 - **Radiance** values are linear scene-referred RGB with the intensity folded in. `PlasmaPacking.PackRadiance`
   packs them (9-bit mantissas, shared 5-bit exponent).
-- **Tuning bits**: 0-3 shell count + 1 (sheath: its layer count; wake: tubes + 1), 4-9 raggedness, 10-15 streak
-  contrast, 16-21 wake neck ratio (steps of 0.025), 22-29 seed.
-- The **phase** is the time integral of the streak scroll rate (body radii per second), wrapped at 32768 by the
-  CPU. It advances with real (player) time so the shimmer does not race under time warp.
+- **Tuning bits**: 0-3 shell count + 1 (sheath: its layer count; wake: tubes + 1; sparks: 2, unused), 4-9
+  raggedness, 10-15 streak contrast, 16-21 wake neck ratio (steps of 0.025), 22-29 seed. The sparks use the seed.
+- The **phase** is the time integral of the scroll rate (4.4; body radii per second), wrapped at 32768 by the
+  CPU (once in some minutes at full rate: every pattern jumps once, which the motion hides). It advances with
+  real (player) time so the motion does not race under time warp.
 - Rarefaction is folded in by the CPU: it thickens the standoff and lowers the streak contrast.
-- `PlasmaPushBuilder.Sheath/Wake` build the block from `PlasmaFrameParams` (per vehicle and frame) plus the
-  per-view matrix, camera position, brightness factor and layer count.
+- `PlasmaPushBuilder.Sheath/Wake/Sparks` build the block from `PlasmaFrameParams` (per vehicle and frame) plus
+  the per-view matrix, camera position, brightness factor and layer count (sheath and wake).
 
-### 2.3 Vertex format (sheath only)
+### 2.3 Vertex format (sheath and sparks)
 
-`FallingStar.Geometry.PlasmaVertex`, 32 bytes, one binding:
+`FallingStar.Geometry.PlasmaVertex`, 32 bytes, one binding (per vertex for the sheath, per instance for the
+sparks):
 
 | Location | Offset | Format | Content |
 | --- | --- | --- | --- |
@@ -113,6 +195,23 @@ must be written `#include "Content/FallingStar/<file>"` and need `#extension GL_
 | 3 | 28 | `R8G8B8A8_UNORM` | Flow exposure toward -X, -Y, -Z; reserved (255) |
 
 Indices are 32-bit. The wake draw has no vertex input: `Draw(PlasmaPushBuilder.WakeVertexCount, tubes, 0, 0)`.
+
+**Appended emitters.** `SparkEmitters.Append` adds up to 256 copies of hull vertices after the mesh's own vertices
+in the same vertex buffer; no index refers to them, so the sheath never draws them. The plasma mesh records where
+they start (the original vertex count) and how many there are. Choosing them:
+
+- Each vertex weighs `(0.25 + sharpness) · (0.05 + mean of its six exposure bytes / 255) · sqrt(vertex area)`;
+  a weight that is not finite or below zero counts as 0.
+- With more vertices of positive weight than 256, weighted systematic sampling along the vertex order picks at
+  `(k + 0.5) · W / 256` of the cumulative weight `W`; a vertex picked twice counts once. With fewer, every vertex
+  of positive weight is an emitter. A mesh with no weight at all gets none.
+- The chosen emitters are shuffled by an integer hash, so any first n of them are spread over the whole hull.
+  The same mesh always gives the same emitters in the same order.
+
+The spark draw binds the same buffer at instance rate and starts at the first emitter:
+`Draw(PlasmaPushBuilder.SparkVertexCount, sparks, 0, firstInstance: emitterStart)`, where `sparks` is the smaller
+of the quality's spark count and the emitter count. Spark k reads emitter `emitterStart + k`; `gl_InstanceIndex`
+includes `firstInstance`, which only changes the random seed.
 
 ### 2.4 Radiance scale
 
@@ -203,7 +302,7 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 | Output | Rule |
 | --- | --- |
 | Shock radiance | `tint · 12·B^1.2 · intensity` (0.76 at B 0.1, 4.2 at B 0.42, 9.2 at B 0.8) |
-| Wake radiance | `mix(tint, afterglow, 0.55) · 16·B^1.2 · intensity`, where the afterglow tint is the composition's low-excitation colour (air: NO+O orange; CO2: blue; N2+CH4: CN red-violet; H2: Balmer pink) plus an orange soot term that grows with wall temperature |
+| Wake radiance | `mix(tint, afterglow, 0.55·mix(0.25, 1, dense)) · 16·B^1.2 · intensity`, with `dense = saturate((log10 ρ + 5.5)/2)` as for the streak contrast: the afterglow needs collisions, so in thin air the wake keeps the shock layer's colour (one pink family at 85 to 100 km, as recorded) and takes its own as the air thickens. The afterglow tint is the composition's low-excitation colour (air: NO+O orange; CO2: blue; N2+CH4: CN red-violet; H2: Balmer pink) plus an orange soot term that grows with wall temperature |
 | Hull radiance | Blackbody colour of `T_w` times its luminance in scene units (`6·exp(25924·(1/2042 − 1/T_w))`, 1 unit ≈ 10⁵ cd/m²), compressed above 1 by `1 + 1.5·log10`, times the hull-glow setting. About 0.06 at 1500 K, 1 at 1800 K, 3.4 at 2400 K |
 | Standoff | `max(2.5·Δ + 3λ, 0.07·R_ref)`, capped at `0.6·R_ref` (the physical layer is too thin to read at game camera distances) |
 | Flank length | `R_ref · (1.0 + 1.5·B)` |
@@ -212,7 +311,8 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 | Streak contrast | `mix(0.45, 0.9, saturate((log10 ρ + 5.5)/2)) · (1 − 0.7·rarefaction)` |
 | Raggedness | `mix(0.45, 0.25, rarefaction)` |
 | Neck ratio | 0.55 |
-| Scroll rate | `4 + 4·B` radii per second |
+| Spark rate | `smoothstep(700 K, 1800 K, T_w) · smoothstep(0, 3 kPa, ρV²/2) · (1 − smoothstep(0.1, 0.5, rarefaction)) · debris setting`, clamped to 0..1, and 0 while no plasma is drawn (sparks take the shock and wake colours). Every edge is an estimate |
+| Scroll rate | `6 + 42·smoothstep(0.05, 0.25, B) + 48·B` radii per second: calm at onset (9 at B 0.06), turbulent once the glow is established (61 at B 0.27, 78 at B 0.63). It sets the pace of all motion (2) |
 | Visible | B > 0.004 or hull radiance above 0.01 |
 
 Body size comes from the frontal area `A` (exposed projected area facing the flow), not from the span:
@@ -256,12 +356,13 @@ tripled its wake.
   mesh until the new one is ready. Drop it when the vehicle is disposed.
 - On change, copy positions and triangulate solids and sheets on the main thread (cheap), then bake on a worker:
   `PlasmaMeshBuilder.Build(positions, solidIndices, sheetIndices, options)` (welding, sheet slabs, refinement,
-  smooth normals, sharpness), `FlowExposureBaker.Bake`, `PlasmaVertexPacker.Pack`. At most two bakes run at once;
-  a newer mesh cancels an older bake of the same vehicle.
+  smooth normals, sharpness), `FlowExposureBaker.Bake`, `PlasmaVertexPacker.Pack`, `SparkEmitters.Append` (2.3).
+  At most two bakes run at once; a newer mesh cancels an older bake of the same vehicle.
 - The finished bake is uploaded on the main thread in the frame hook (`PlasmaRenderer.CreateMesh`) and the old
   GPU mesh is retired through the game's `RetiredResourceQueue`.
 - Each frame `FlowFootprintCalculator.Compute(mesh, flow, exposure)` gives the cross radius, front extent,
-  bounding ellipse, wake station, frontal area and bluntness for the current flow direction, from which the body
+  bounding ellipse, wake station, the slant of the sheltered side (2), frontal area and bluntness for the current
+  flow direction, from which the body
   radius and wake scale of 4.4 follow. It is recomputed only
   when the smoothed flow direction has turned by more than half a degree.
 - While no plasma mesh exists (first frames, colliderless vehicles, failed builds) the vehicle gets a wake only,
@@ -290,7 +391,9 @@ Per `research/atmosphere-data.md`, "Recommended data path":
 - Vehicles in ground contact are skipped.
 - Time bases: the wall temperature advances with the simulation step (`Universe.GetLastSimStep().DeltaTime`,
   counted once per new step, so it is zero while paused and scales with time warp); the streak phase advances
-  with player time and stops while `Universe.IsPaused()`.
+  with player time and stops while `Universe.IsPaused()`. A test can step it while paused: the agent command
+  `fallingstar.animate {seconds}` (`src/Runtime/AgentCommands.cs`) queues real seconds that the next frame applies
+  to every vehicle's phase, so pictures a known time apart can be taken with nothing else changing.
 
 ### 5.3 Settings (`src/Core/Settings`, JSON at `<mod folder>/settings.json`)
 
@@ -302,7 +405,8 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 | Intensity | 1.0 | 0 to 3 |
 | Trail length | 1.0 | 0 to 3 |
 | Hull glow | 1.0 | 0 to 2 |
-| Quality | Medium | Low (4 layers, 3 tubes, bake 64), Medium (6, 4, 96), High (8, 5, 128) |
+| Debris streaks | 1.0 | 0 to 2; scales the spark rate (0 turns the sparks off) |
+| Quality | Medium | Low (4 layers, 3 tubes, bake 64, 48 sparks), Medium (6, 4, 96, 96), High (8, 5, 128, 192) |
 | Cast light | true | |
 | Preview | off | Forces an entry on the controlled vehicle from a speed (0.5 to 50 km/s) and a density (1e-7 to 1 kg/m³) slider and a flow direction (along the velocity, nose first, tail first, belly first), for looking at the effect without flying one. Uses the body's atmosphere, or Earth air where there is none. Never saved as on |
 | Debug timings | false | |
@@ -312,8 +416,8 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 - A `falling-star` menu (`Program.DrawProgramMenusHook()` postfix): Enabled, Settings.
 - A settings window in `[StarMapAfterGui]` following the `imgui-design` skill: look controls, preview controls,
   and a diagnostics section for the controlled vehicle (atmosphere, speed, Mach, density, heating in W/cm², shock
-  temperature, brightness B, wall temperature, mesh vertex and triangle counts, bake time, draws last frame, last
-  error, "Copy diagnostics").
+  temperature, brightness B, wall temperature, spark rate and sparks submitted, mesh vertex and triangle counts,
+  bake time, draws last frame, last error, "Copy diagnostics").
 
 ### 5.5 Loader contract
 
@@ -330,14 +434,15 @@ string)` prefix (flush settings).
 `PlasmaRenderer` owns every Vulkan object the mod creates. Recipe and API references: `research/rendering.md`
 sections 2, 4, 6 and R1 to R8.
 
-- **Pipelines**: two per `(Samples, ColorFormat, DepthFormat)` of a view's `OffscreenTarget` (sheath, wake),
-  created in `BeginFrame` only, never while recording. A view whose pipelines do not exist yet is skipped for
-  that frame. Both: triangle list, no culling, depth test `GreaterOrEqual` without writes
+- **Pipelines**: three per `(Samples, ColorFormat, DepthFormat)` of a view's `OffscreenTarget` (sheath, wake,
+  sparks), created in `BeginFrame` only, never while recording. A view whose pipelines do not exist yet is skipped
+  for that frame. All three: triangle list, no culling, depth test `GreaterOrEqual` without writes
   (`RenderingPresets.ReverseZDepthStencil.DepthTestNoWrite`), blend One/One on RGB with the alpha write masked
   off, `target.SetupGraphicsPipeline(ref info)`, one pipeline layout with a single 128-byte push-constant range
-  for both stages.
+  for both stages. The sheath binds `PlasmaVertex` per vertex, the sparks bind the same four attributes per
+  instance (`VkVertexInputRate.Instance`, stride 32), the wake has no vertex input.
 - **Shader modules** belong to the game's shader assets and are never destroyed by the mod. The game replaces an
-  asset's module when it recompiles the file and destroys the old one at once, so `EnsurePipelines` reads the three
+  asset's module when it recompiles the file and destroys the old one at once, so `EnsurePipelines` reads the five
   modules from the assets every frame; when one has changed, the pipelines go to `RetiredResourceQueue` and are
   built again from the new modules. A failure latched in pipeline creation is retried once the modules change.
   This is what lets a shader be edited while the game runs (`harness/docs/BRIDGE.md`, shaders without a restart).
@@ -345,10 +450,13 @@ sections 2, 4, 6 and R1 to R8.
   build the mesh-to-clip matrix `Translate(meshCentre) * vehicle.GetMatrixAsmb2Ego(camera) * camera.MVP.viewProjection`
   (row vectors), the camera position in the mesh frame (the camera is the Ego origin), cull with
   `camera.IsSphereOutsideFrustum`, pick layer counts from the projected size, then barrier, `BeginRendering` with
-  Load/Store on the target's colour and depth attachments, `Program.SetViewport`, draw, `EndRendering` in
-  `finally`.
+  Load/Store on the target's colour and depth attachments, `Program.SetViewport`, draw (every sheath, then
+  every wake, then every spark draw), `EndRendering` in `finally`.
 - **Level of detail**: the sheath is skipped below about 3 pixels of projected radius (the wake still draws);
-  layer and tube counts fall with projected size.
+  layer and tube counts fall with projected size. The sparks are skipped when the hull spans less than about 24
+  pixels (twice the projected radius), when the spark rate is 0, or when the mesh has no emitters; otherwise the
+  instance count is the quality's spark count, capped by the emitter count. A vehicle drawn with the wake only
+  (no plasma mesh yet) has no sparks.
 - **Meshes**: `SimpleVkMesh` with `renderer.Allocator`, uploaded through a short-lived `StagingPool`; replaced
   meshes go to `RetiredResourceQueue`.
 - **Lights**: two unshadowed point lights per glowing vehicle, one ahead of the nose in the shock colour and one
@@ -361,7 +469,8 @@ sections 2, 4, 6 and R1 to R8.
 src/
   Mod.cs                         StarMap entry
   Core/                          plain .NET, linked into the checks
-    Geometry/                    plasma mesh build, flow exposure bake, footprint, flow frame, vertex packing
+    Geometry/                    plasma mesh build, flow exposure bake, footprint, flow frame, vertex packing,
+                                 spark emitters
     Gpu/                         PlasmaPush, PlasmaPacking, PlasmaFrameParams, PlasmaPushBuilder
     Physics/                     species data, shock gas, entry model, palette, look mapping
     Settings/                    settings model and autosaver
@@ -477,6 +586,32 @@ fresh from its design. Profile `low` unless it says otherwise.
   on, without its light, and off.
 - **Day and night.** The conditions above are on the day side (local solar time 9 to 10); the 60 km condition has
   also been drawn on the night side.
+- **Motion** (`entry-motion.json`, and the same by hand): held at 60 km and 7 km/s on the night side, paused, with
+  `fallingstar.animate` stepping the phase by 1/30 s between pictures. Change of the lit picture from one frame
+  to the next, by the measure of `docs/reference/reentry-footage.md` section G on a crop around the vehicle and
+  its wake (stars and hull included, which lowers the figure): 0.03 before the motion was reworked, 0.08 to 0.10
+  after; 0.05 at 86 km and 7.4 km/s; 0.004 at 98 km, where the glow is meant to be calm. Total brightness varied
+  by 1 to 2 % over twelve frames. The same measure on the recordings: 0.06 (far wake) and 0.16 to 0.23 (glow at
+  a hull).
+- **Sparks.** Drawn at 75 km and below in those conditions and in the whole entry of `entry-flight.json` (spark
+  rate 0.0004 at 90 km, 0.74 at 70 km, 1 at 50 km and 35 km, 0 below Mach 2). The instance-rate binding with a
+  non-zero `firstInstance` works on this driver: with every emitter drawn as a steady dot (the
+  `FS_SPARK_SHOW_EMITTERS` switch in `PlasmaSparks.glsl`) the dots sit all over the hull from three sides, not on
+  the first vertices of the mesh. Lifetime and speed were then set with a person watching the game window.
+- **Flying at an angle** (the launcher held at 60 km and 7 km/s, turned 0, 20, 35, 55, 75 and 90 degrees from
+  tail first, seen from the side and from three quarters): before the wake's start followed the hull's slant, a
+  gap opened between the hull and a wake that began on a flat rim at its downstream tip (seen by the user in the
+  first build, and again here in an entry left to tumble). With it the wake leaves the hull along its whole
+  sheltered side at every one of those angles, and tail first is as before. `fallingstar.state` gives the measured
+  slant (`controlled.wake`): slope 0.14 at 0 degrees, 1.03 at 20, 0.81 at 35, 0.40 at 55, 0.07 at 75, -0.16 at 90;
+  the launcher is thicker at its engines, so these are below the cotangent of the angle.
+- **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
+  and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
+- **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
+  vehicle at 60 km and 7 km/s: 6.0 W with the effect off, 6.9 W with it on. The reworked wake shader against the
+  one before it (same scene, hot-reloaded): 6.91 W against 6.90 W. Sparks on, off, and doubled at High quality:
+  6.7 to 7.1 W, which is the scatter of the measurement. The frame time cannot show any of this here (the game
+  stays locked to the display).
 
 Seen in those pictures and not yet acted on:
 
@@ -513,3 +648,16 @@ Seen in those pictures and not yet acted on:
   decompiled shaders; the two have not been compared side by side for one condition.
 - Bodies other than Earth, more than one glowing vehicle at once, and the settings window.
 - Windows and Linux.
+- Sprawling craft. `flexo-1i` (a craft of the user's, 57 m across, kept outside the repository) was held at 60 km
+  and 7 km/s tail first and at 45 degrees: it is drawn, the renderer reports no failure, and the glow is one
+  saturated mass with large flat facets, because its aero mesh has 1266 vertices for that size and the sheath
+  displaces whole triangles. One wake column serves the whole craft. Not solved.
+- The motion and the sparks have been judged from stepped pictures of one vehicle in one attitude (engines
+  first) and by one person watching the window; not at other attitudes, on a winged vehicle, a capsule, or at the
+  `high` profile's resolution, and not at frame rates other than 30 and 60.
+- Sparks leave emitters on anything that is heated: an engine bell flying first sheds like a heat shield. There
+  is no notion of what a part is made of.
+- At lunar-return speed the recordings show a white-yellow wake core with orange tongues; the mod's wake there
+  is white with cream tips. Not changed.
+- The recordings show the hull on the lee side dark and lit by the gas; the mod's sheath puts a film of glow on
+  flanks that lie along the flow. Not changed.

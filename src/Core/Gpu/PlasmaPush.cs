@@ -26,8 +26,10 @@ public struct PlasmaPush
     public Vector4 FlowTrail;
 
     /// <summary>
-    /// Sheath draw: reference radius, front extent, shock standoff (all m), unused.
+    /// Sheath draw: reference radius, front extent, shock standoff (all m), how strongly the sheltered side's
+    /// streamers gather toward the flow axis (0..1).
     /// Wake draw: major and minor semi-axes (m), major-axis angle (rad), wake station (m).
+    /// Spark draw: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0..1).
     /// </summary>
     public Vector4 Body;
 
@@ -37,7 +39,10 @@ public struct PlasmaPush
     /// <summary>Wake radiance.</summary>
     public uint Wake;
 
-    /// <summary>Hull incandescence.</summary>
+    /// <summary>
+    /// Sheath draw: hull incandescence. Wake draw: where the wake leaves the body (see
+    /// <see cref="PlasmaPacking.PackWakeLeave"/>). Spark draw: unused.
+    /// </summary>
     public uint Hull;
 
     /// <summary>Tuning bits (see <see cref="PlasmaPacking.PackTune"/>).</summary>

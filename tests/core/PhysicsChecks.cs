@@ -26,6 +26,7 @@ public static class PhysicsChecks
         WallLag(checks);
         Blackbodies(checks);
         LookMapping(checks);
+        SparkRates(checks);
         Allocations(checks);
     }
 
@@ -482,7 +483,7 @@ public static class PhysicsChecks
         evaluations++;
         EntryState state = EntryModel.Evaluate(stream, model, model.Staircase, noseRadius, wall);
         PlasmaFrameParams frame = default;
-        PlasmaLook look = PlasmaLookSolver.Solve(state, model, Footprint(), stream, wall, new LookSettings((float)noseRadius, (float)wall, (float)noseRadius), ref frame);
+        PlasmaLook look = PlasmaLookSolver.Solve(state, model, Footprint(), stream, wall, new LookSettings((float)noseRadius, (float)wall, (float)noseRadius, (float)wall), ref frame);
         double steady = EntryModel.SteadyWallTemperature(stream, model, model.Staircase, noseRadius);
         return AllFinite(state) && FrameFinite(frame) && float.IsFinite(look.ScrollRate) && float.IsFinite(look.LightIntensity) &&
                Finite(look.LightColor) && double.IsFinite(steady) && double.IsFinite(PlasmaLookSolver.NoseRadius(Footprint((float)noseRadius, (float)wall)));
@@ -570,7 +571,7 @@ public static class PhysicsChecks
             checks.Near(Peak(frame.WakeRadiance), 16.0 / 12.0 * Peak(frame.ShockRadiance), 1e-4 * expected, $"wake radiance 16 B^1.2 at B {b}");
             checks.Near(look.LightIntensity, Peak(frame.ShockRadiance), 1e-6, $"light follows shock radiance at B {b}");
             checks.Check(Close(look.LightColor, pink) && Close(frame.ShockRadiance / Peak(frame.ShockRadiance), pink), $"shock and light take the tint at B {b}");
-            checks.Near(look.ScrollRate, 4 + 4 * b, 1e-5, $"scroll rate 4 + 4B at B {b}");
+            checks.Near(look.ScrollRate, PlasmaLookSolver.ScrollRate((float)b), 1e-4, $"scroll rate follows ScrollRate at B {b}");
             checks.Near(frame.FlankLength, footprint.BodyRadius * (1 + 1.5 * b), 1e-4, $"flank length at B {b}");
         }
 
@@ -689,6 +690,90 @@ public static class PhysicsChecks
 
     // ---------------------------------------------------------------------------------------------------------
 
+    private static void SparkRates(CheckRunner checks)
+    {
+        checks.Group("physics: debris streak rate (DESIGN 4.4)");
+        AtmosphereModel earth = AtmosphereFixtures.Model("Earth");
+        FreeStream dense = Stream(earth, 7500, 1e-2, 250);
+        FreeStream thin = Stream(earth, 7500, 1e-7, 250);
+        Vector3 pink = new(1f, 0.25f, 0.45f);
+
+        checks.Check(PlasmaLookSolver.SparkRate(300, dense, 0.0, 1f) == 0f && PlasmaLookSolver.SparkRate(LookTuning.SparkWallOnsetTemperature, dense, 0.0, 1f) == 0f,
+            "a cold wall, and one at the onset temperature, sheds nothing");
+        checks.Check(PlasmaLookSolver.SparkRate(LookTuning.SparkWallFullTemperature, dense, 0.0, 1f) == 1f && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 1f) == 1f,
+            "a hot wall in dense continuum flow sheds at the full rate");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense, LookTuning.SparkRarefactionLimit, 1f) == 0f && PlasmaLookSolver.SparkRate(2400, dense, 1.0, 1f) == 0f,
+            "rarefied flow sheds nothing");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense with { Density = 0.0 }, 0.0, 1f) == 0f && PlasmaLookSolver.SparkRate(2400, dense with { Speed = 0.0 }, 0.0, 1f) == 0f,
+            "no dynamic pressure, no sparks");
+        double q = 0.5 * thin.Density * thin.Speed * thin.Speed;
+        checks.Check(PlasmaLookSolver.SparkRate(2400, thin, 0.0, 1f) < 0.01f, $"almost none at {q:F1} Pa of dynamic pressure");
+
+        float mid = PlasmaLookSolver.SparkRate(1250, dense, 0.0, 1f);
+        checks.Near(mid, 0.5, 1e-4, "half way between onset and full wall temperature: half the rate");
+        checks.Near(PlasmaLookSolver.SparkRate(1250, dense, 0.0, 0.5f), 0.25, 1e-4, "the debris setting scales the rate");
+        checks.Check(PlasmaLookSolver.SparkRate(1250, dense, 0.0, 2f) == 1f && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 0f) == 0f,
+            "debris 2 doubles (up to 1), debris 0 turns sparks off");
+
+        bool monotonic = true;
+        float last = -1f;
+        for (double wall = 300; wall <= 2600; wall += 25)
+        {
+            float rate = PlasmaLookSolver.SparkRate(wall, Stream(earth, 7500, 2e-5, 250), 0.0, 1f);
+            monotonic &= rate >= last;
+            last = rate;
+        }
+
+        last = -1f;
+        for (double log = -8; log <= 0; log += 0.1)
+        {
+            float rate = PlasmaLookSolver.SparkRate(1500, Stream(earth, 7500, Math.Pow(10, log), 250), 0.0, 1f);
+            monotonic &= rate >= last;
+            last = rate;
+        }
+
+        last = 2f;
+        for (double r = 0; r <= 1.0; r += 0.02)
+        {
+            float rate = PlasmaLookSolver.SparkRate(1500, dense, r, 1f);
+            monotonic &= rate <= last;
+            last = rate;
+        }
+
+        checks.Check(monotonic, "rises with wall temperature and density, falls with rarefaction");
+
+        bool safe = true;
+        double[] bad = [double.NaN, double.PositiveInfinity, double.NegativeInfinity, -1.0, 1e300];
+        foreach (double value in bad)
+        {
+            foreach (float debris in new[] { float.NaN, float.PositiveInfinity, -1f, 1f })
+            {
+                float a = PlasmaLookSolver.SparkRate(value, dense, 0.0, debris);
+                float b = PlasmaLookSolver.SparkRate(2000, new FreeStream(value, value, value, value, value), value, debris);
+                safe &= a is >= 0f and <= 1f && b is >= 0f and <= 1f;
+            }
+        }
+
+        checks.Check(safe && PlasmaLookSolver.SparkRate(2000, dense, 0.0, float.NaN) == 0f, "nonsense input gives a rate in 0..1 (NaN debris gives 0)");
+
+        FlowFootprint footprint = Footprint();
+        FreeStream stream = AtmosphereFixtures.Flight("earth-70km").Stream;
+        (_, PlasmaFrameParams hot) = Solve(State(0.5, pink), footprint, stream, 2400, LookSettings.Default);
+        checks.Check(hot.SparkRate > 0.5f && hot.SparkRate == PlasmaLookSolver.SparkRate(2400, stream, 0.05, 1f),
+            $"Solve sets the rate of a hot entry ({hot.SparkRate:F2} at {0.5 * stream.Density * stream.Speed * stream.Speed:F0} Pa)");
+        (_, PlasmaFrameParams cold) = Solve(State(0.5, pink), footprint, stream, 300, LookSettings.Default);
+        checks.Check(cold.SparkRate == 0f, "Solve: a cold wall under a bright shock sheds nothing");
+        (_, PlasmaFrameParams hullOnly) = Solve(State(0.0, pink), footprint, stream, 2400, LookSettings.Default);
+        checks.Check(hullOnly.SparkRate == 0f, "Solve: no plasma drawn, no sparks (they take the shock and wake colours)");
+        (_, PlasmaFrameParams off) = Solve(State(0.5, pink), footprint, stream, 2400, LookSettings.Default with { Debris = 0f });
+        checks.Check(off.SparkRate == 0f, "Solve: debris 0 turns sparks off");
+        var owned = new PlasmaFrameParams { SparkCount = 64 };
+        PlasmaLookSolver.Solve(State(0.5, pink), earth, footprint, stream, 2400, LookSettings.Default, ref owned);
+        checks.Check(owned.SparkCount == 64, "Solve leaves the spark count to the caller");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+
     private static void Allocations(CheckRunner checks)
     {
         checks.Group("physics: allocation-free per-frame path");
@@ -786,7 +871,7 @@ public static class PhysicsChecks
         float.IsFinite(f.WakeMajor) && float.IsFinite(f.WakeMinor) && float.IsFinite(f.WakeAngle) && float.IsFinite(f.WakeStation) &&
         float.IsFinite(f.WakeLength) && Finite(f.ShockRadiance) && Finite(f.WakeRadiance) && Finite(f.HullRadiance) &&
         float.IsFinite(f.Raggedness) && float.IsFinite(f.StreakContrast) && float.IsFinite(f.NeckRatio) &&
-        f.Standoff >= 0 && f.WakeLength >= 0 && f.FlankLength >= 0;
+        f.Standoff >= 0 && f.WakeLength >= 0 && f.FlankLength >= 0 && f.SparkRate is >= 0f and <= 1f;
 
     /// <summary>A shock gas that returns the same (possibly nonsensical) value for everything.</summary>
     private sealed class BrokenGas(double value) : IShockGas

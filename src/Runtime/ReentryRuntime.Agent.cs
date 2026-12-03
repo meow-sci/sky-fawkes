@@ -21,6 +21,8 @@ internal sealed partial class ReentryRuntime
                 ["meshState"] = effect.MeshState.ToString(),
                 ["meshVertices"] = effect.Mesh?.VertexCount ?? 0,
                 ["meshTriangles"] = effect.Mesh?.TriangleCount ?? 0,
+                // Spark emitters appended to the uploaded mesh (0 without a baked mesh).
+                ["emitters"] = effect.GpuMesh?.EmitterCount ?? 0,
                 ["bakeMilliseconds"] = Number(effect.BakeMilliseconds, 1),
                 ["meshError"] = effect.MeshError,
                 ["secondsSinceNeeded"] = Number(_realTime - effect.LastSeen, 2),
@@ -54,8 +56,24 @@ internal sealed partial class ReentryRuntime
                 ["standoff"] = Number(d.Standoff, 4),
                 ["drawnStandoff"] = Number(d.DrawnStandoff, 4),
                 ["noseRadius"] = Number(d.NoseRadius, 4),
+                // The wake column: its cross-section's semi-axes (m), the tilt of the plane it leaves the body on
+                // (metres along the flow per metre across, along each axis; 0 flying along an axis of symmetry), how
+                // far upstream of the body's downstream end that plane passes the centre (m), and how strongly the
+                // sheltered side's streamers are drawn together (1 for a compact hull, 0 for a sprawling craft).
+                ["wake"] = new JsonObject
+                {
+                    ["major"] = Number(d.WakeMajor, 3),
+                    ["minor"] = Number(d.WakeMinor, 3),
+                    ["slopeMajor"] = Number(d.WakeSlopeMajor, 4),
+                    ["slopeMinor"] = Number(d.WakeSlopeMinor, 4),
+                    ["rise"] = Number(d.WakeRise, 3),
+                    ["gather"] = Number(d.Gather, 4),
+                },
                 ["submitted"] = d.Submitted,
                 ["wakeOnly"] = d.WakeOnly,
+                // Share of spark slots alive (0..1), and spark instances submitted (a view may draw fewer).
+                ["sparkRate"] = Number(d.SparkRate, 4),
+                ["sparks"] = d.Sparks,
                 ["meshState"] = d.MeshState.ToString(),
                 ["meshVertices"] = d.MeshVertices,
                 ["meshTriangles"] = d.MeshTriangles,
@@ -101,6 +119,24 @@ internal sealed partial class ReentryRuntime
         }.ToJsonString();
     }
 
+    /// <summary>Queues a step of the effect's animation clock; the next frame update applies it, paused or not.</summary>
+    internal string AgentAnimate(string? parameters)
+    {
+        double seconds = 0.0;
+        if (!string.IsNullOrWhiteSpace(parameters) && JsonNode.Parse(parameters) is JsonObject given && given["seconds"] is { } value)
+        {
+            seconds = value.GetValue<double>();
+        }
+
+        if (!double.IsFinite(seconds) || seconds < 0.0 || seconds > 60.0)
+        {
+            throw new ArgumentException("'seconds' must be between 0 and 60.");
+        }
+
+        _animationStep += seconds;
+        return new JsonObject { ["queuedSeconds"] = _animationStep, ["paused"] = Universe.IsPaused() }.ToJsonString();
+    }
+
     internal string AgentSettings(string? parameters)
     {
         if (!string.IsNullOrWhiteSpace(parameters) && JsonNode.Parse(parameters) is JsonObject changes)
@@ -118,6 +154,7 @@ internal sealed partial class ReentryRuntime
                     case "intensity": next.Intensity = value.GetValue<float>(); break;
                     case "trailLength": next.TrailLength = value.GetValue<float>(); break;
                     case "hullGlow": next.HullGlow = value.GetValue<float>(); break;
+                    case "debris": next.Debris = value.GetValue<float>(); break;
                     case "quality": next.Quality = ParseEnum<PlasmaQuality>(key, value); break;
                     case "castLight": next.CastLight = value.GetValue<bool>(); break;
                     case "debugTimings": next.DebugTimings = value.GetValue<bool>(); break;
@@ -140,6 +177,7 @@ internal sealed partial class ReentryRuntime
             ["intensity"] = _settings.Intensity,
             ["trailLength"] = _settings.TrailLength,
             ["hullGlow"] = _settings.HullGlow,
+            ["debris"] = _settings.Debris,
             ["quality"] = _settings.Quality.ToString(),
             ["castLight"] = _settings.CastLight,
             ["debugTimings"] = _settings.DebugTimings,

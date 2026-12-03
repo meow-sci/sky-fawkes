@@ -38,9 +38,17 @@ internal sealed partial class ReentryRuntime
         public double WallTemperature;
         public double Standoff;
         public double DrawnStandoff;
+        public double Gather;
+        public double WakeMajor;
+        public double WakeMinor;
+        public double WakeSlopeMajor;
+        public double WakeSlopeMinor;
+        public double WakeRise;
         public double NoseRadius;
         public bool Submitted;
         public bool WakeOnly;
+        public double SparkRate;
+        public int Sparks;
         public PlasmaMeshState MeshState;
         public int MeshVertices;
         public int MeshTriangles;
@@ -178,6 +186,7 @@ internal sealed partial class ReentryRuntime
             float intensity = _settings.Intensity;
             float trail = _settings.TrailLength;
             float hullGlow = _settings.HullGlow;
+            float debris = _settings.Debris;
             int quality = (int)_settings.Quality;
             bool castLight = _settings.CastLight;
             bool changed = false;
@@ -194,7 +203,10 @@ internal sealed partial class ReentryRuntime
             Row("Hull glow", "Incandescence of the heated hull. 0 turns it off.");
             changed |= ImGui.SliderFloat("##HullGlow", ref hullGlow, 0f, FallingStarSettings.MaxHullGlow, "%.2f", ImGuiSliderFlags.AlwaysClamp);
 
-            Row("Quality", "Sheath layers, wake tubes and the resolution of the flow-exposure bake. Changing it rebakes vehicle shapes.");
+            Row("Debris streaks", "Bits breaking off the hot windward surfaces and streaking away. 0 turns them off.");
+            changed |= ImGui.SliderFloat("##Debris", ref debris, 0f, FallingStarSettings.MaxDebris, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+
+            Row("Quality", "Sheath layers, wake tubes, debris streaks and the resolution of the flow-exposure bake. Changing it rebakes vehicle shapes.");
             changed |= ImGui.Combo("##Quality", ref quality, "Low\0Medium\0High\0\0");
 
             Row("Cast light", "Lets the plasma light up the vehicle and its surroundings.");
@@ -205,6 +217,7 @@ internal sealed partial class ReentryRuntime
                 _settings.Intensity = intensity;
                 _settings.TrailLength = trail;
                 _settings.HullGlow = hullGlow;
+                _settings.Debris = debris;
                 _settings.Quality = (PlasmaQuality)quality;
                 _settings.CastLight = castLight;
                 _settings.Validate();
@@ -306,6 +319,7 @@ internal sealed partial class ReentryRuntime
                     Row("Standoff", "Physical shock standoff, and as drawn."); ImGui.Text($"{d.Standoff:G3} m (drawn {d.DrawnStandoff:G3} m)");
                     Row("Nose radius", null); ImGui.Text($"{d.NoseRadius:F2} m");
                     Value("Drawn", d.Submitted ? (d.WakeOnly ? "wake only (no shape yet)" : "sheath and wake") : "nothing (too faint)");
+                    Row("Debris streaks", "Share of spark slots alive, and spark instances submitted."); ImGui.Text($"rate {d.SparkRate:F2}, {d.Sparks} sparks");
                 }
 
                 Row("Wall temperature", null); ImGui.Text($"{d.WallTemperature:F0} K");
@@ -397,7 +411,8 @@ internal sealed partial class ReentryRuntime
             {
                 text.Append(c, $"Heating {d.HeatFlux * 1e-4:F2} W/cm^2, shock {d.ShockTemperature:F0} K, B {d.Brightness:F4}, ")
                     .Append(c, $"standoff {d.Standoff:G4} m (drawn {d.DrawnStandoff:G4} m), nose radius {d.NoseRadius:F3} m, ")
-                    .Append(c, $"drawn {(d.Submitted ? d.WakeOnly ? "wake only" : "sheath and wake" : "nothing")}\n");
+                    .Append(c, $"drawn {(d.Submitted ? d.WakeOnly ? "wake only" : "sheath and wake" : "nothing")}, ")
+                    .Append(c, $"spark rate {d.SparkRate:F3}, {d.Sparks} sparks\n");
             }
 
             text.Append(c, $"Wall {d.WallTemperature:F0} K; shock gas: {d.GasSource ?? "-"}{(d.GasFault is null ? "" : " (" + d.GasFault + ")")}\n");

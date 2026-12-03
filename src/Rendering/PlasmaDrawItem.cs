@@ -10,7 +10,8 @@ internal struct PlasmaDrawItem
     /// <summary>The vehicle; the per-view model matrix comes from <c>vehicle.GetMatrixAsmb2Ego(camera)</c>.</summary>
     public Vehicle Vehicle;
 
-    /// <summary>Uploaded sheath mesh, or null to draw the wake only. A retired mesh is treated as null.</summary>
+    /// <summary>Uploaded sheath mesh (it also holds the spark emitters), or null to draw the wake only. A retired mesh is
+    /// treated as null.</summary>
     public PlasmaGpuMesh? Mesh;
 
     /// <summary>Origin of the mesh frame in vehicle assembly coordinates (m).</summary>

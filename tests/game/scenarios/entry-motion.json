@@ -1,0 +1,39 @@
+{
+  "name": "entry-motion",
+  "description": "Holds the controlled vehicle engines-first at 60 km and 7 km/s over the night side of Earth until its hull is hot, pauses, and takes six pictures one thirtieth of a second of animation apart (fallingstar.animate steps the effect's clock while the simulation stands still). The run's sheet.png then shows how much the wake and the debris streaks change from frame to frame, with nothing else moving: the same kind of strip docs/reference/reentry-footage.md shows for the recordings of real entries, and section G there says how to measure both.",
+  "steps": [
+    { "call": "vehicle.protect", "params": { "enabled": true, "clear": true } },
+    { "call": "fallingstar.settings", "params": { "reset": true } },
+    { "call": "time.set", "params": { "speed": 1 } },
+    { "call": "vehicle.place", "params": { "body": "Earth", "latitude": 0, "localSolarTime": 0, "altitude": 60000, "speed": 7000, "flightPathAngle": -2, "attitude": "retrograde", "hold": "state" } },
+    { "call": "camera.orbit", "params": { "frame": "Chase", "azimuth": 40, "elevation": 12, "distanceRadii": 5 } },
+
+    { "log": "heating the hull: debris needs a hot wall" },
+    { "sleep": 25 },
+    { "call": "time.set", "params": { "speed": 0 } },
+    { "call": "fallingstar.state", "save": "hot" },
+    { "expect": { "path": "hot.controlled.submitted", "equals": true } },
+    { "expect": { "path": "hot.controlled.brightness", "min": 0.5 } },
+    { "expect": { "path": "hot.controlled.sparkRate", "min": 0.5 } },
+    { "expect": { "path": "hot.controlled.sparks", "min": 1 } },
+    { "expect": { "path": "hot.renderer.drawsLastFrame", "min": 3 } },
+
+    { "shot": "t000ms" },
+    { "call": "fallingstar.animate", "params": { "seconds": 0.0333 }, "save": "step" },
+    { "expect": { "path": "step.paused", "equals": true } },
+    { "shot": "t033ms" },
+    { "call": "fallingstar.animate", "params": { "seconds": 0.0333 } },
+    { "shot": "t067ms" },
+    { "call": "fallingstar.animate", "params": { "seconds": 0.0333 } },
+    { "shot": "t100ms" },
+    { "call": "fallingstar.animate", "params": { "seconds": 0.0333 } },
+    { "shot": "t133ms" },
+    { "call": "fallingstar.animate", "params": { "seconds": 0.0333 } },
+    { "shot": "t167ms" },
+
+    { "call": "time.set", "params": { "speed": 1 } },
+    { "call": "vehicle.release", "params": { "all": true } },
+    { "call": "fallingstar.state", "save": "end" },
+    { "expect": { "path": "end.renderer.failed", "equals": false } }
+  ]
+}

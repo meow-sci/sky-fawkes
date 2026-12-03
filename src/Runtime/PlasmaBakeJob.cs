@@ -6,8 +6,9 @@ namespace FallingStar.Runtime;
 
 /// <summary>
 /// One background bake: <see cref="PlasmaMeshBuilder.Build(ReadOnlySpan{Vector3}, ReadOnlySpan{int}, ReadOnlySpan{int}, PlasmaMeshOptions?)"/>,
-/// <see cref="FlowExposureBaker.Bake"/> and <see cref="PlasmaVertexPacker.Pack"/> on plain arrays copied on the main
-/// thread. The worker touches no game object. Exceptions are captured into <see cref="Error"/>, never rethrown.
+/// <see cref="FlowExposureBaker.Bake"/>, <see cref="PlasmaVertexPacker.Pack"/> and <see cref="SparkEmitters.Append"/> on
+/// plain arrays copied on the main thread. The worker touches no game object. Exceptions are captured into
+/// <see cref="Error"/>, never rethrown.
 /// </summary>
 internal sealed class PlasmaBakeJob
 {
@@ -45,6 +46,13 @@ internal sealed class PlasmaBakeJob
     internal PlasmaMeshData? Mesh { get; private set; }
     internal FlowExposure? Exposure { get; private set; }
     internal PlasmaVertex[]? Vertices { get; private set; }
+
+    /// <summary>Index of the first spark emitter in <see cref="Vertices"/>: the mesh's vertex count.</summary>
+    internal int EmitterStart { get; private set; }
+
+    /// <summary>Spark emitters appended at the end of <see cref="Vertices"/>.</summary>
+    internal int EmitterCount { get; private set; }
+
     internal Exception? Error { get; private set; }
     internal double Milliseconds { get; private set; }
 
@@ -88,7 +96,10 @@ internal sealed class PlasmaBakeJob
 
             FlowExposure exposure = FlowExposureBaker.Bake(mesh, _resolution, token);
             token.ThrowIfCancellationRequested();
-            Vertices = PlasmaVertexPacker.Pack(mesh, exposure);
+            PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, exposure);
+            Vertices = SparkEmitters.Append(packed, mesh, out int emitterStart, out int emitterCount);
+            EmitterStart = emitterStart;
+            EmitterCount = emitterCount;
             Exposure = exposure;
             Mesh = mesh;
         }

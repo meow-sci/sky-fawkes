@@ -2,11 +2,12 @@ using System.Numerics;
 
 namespace FallingStar.Physics;
 
-/// <summary>The user's look settings (DESIGN 5.3): intensity 0..3, trail length 0..3, hull glow 0..2.</summary>
-public readonly record struct LookSettings(float Intensity, float TrailLength, float HullGlow)
+/// <summary>The user's look settings (DESIGN 5.3): intensity 0..3, trail length 0..3, hull glow 0..2, debris
+/// streaks 0..2 (1 when not given).</summary>
+public readonly record struct LookSettings(float Intensity, float TrailLength, float HullGlow, float Debris = 1f)
 {
-    /// <summary>All three at 1.</summary>
-    public static LookSettings Default => new(1f, 1f, 1f);
+    /// <summary>All four at 1.</summary>
+    public static LookSettings Default => new(1f, 1f, 1f, 1f);
 }
 
 /// <summary>
@@ -71,6 +72,16 @@ public static class LookTuning
     /// <summary>... capped at StandoffMax * R_ref.</summary>
     public const float StandoffMax = 0.6f;
 
+    /// <summary>
+    /// How much of its bounding cross-section a body has to fill for its sheltered-side streamers to be drawn
+    /// together toward the flow axis: not at all at <see cref="GatherSprawlScale"/> of
+    /// <c>FlowFootprint.WakeScale</c> and below (a station of trusses and far-flung modules, where gathering would
+    /// stretch sheets of glow between the parts), fully from <see cref="GatherCompactScale"/> (a hull).
+    /// </summary>
+    public const float GatherSprawlScale = 0.45f;
+
+    public const float GatherCompactScale = 0.7f;
+
     /// <summary>Flank length = R_ref * (FlankBase + FlankPerBrightness * B).</summary>
     public const float FlankBase = 1.0f;
 
@@ -82,6 +93,14 @@ public static class LookTuning
     public const float WakeGain = 16f;
 
     public const float WakeAfterglowMix = 0.55f;
+
+    /// <summary>
+    /// Share of <see cref="WakeAfterglowMix"/> left in thin air, rising to all of it in dense air on the scale the
+    /// streak contrast uses (ContrastLogOffset, ContrastLogRange). The afterglow comes from recombination, which
+    /// needs collisions; high up, the wake is the shock layer's own glow carried downstream, so head and trail
+    /// share one colour, as recordings of an entry at 85 to 100 km show (docs/reference). Estimate.
+    /// </summary>
+    public const float WakeAfterglowThin = 0.25f;
 
     /// <summary>Softening of the composition's afterglow colour toward white.</summary>
     public const float AfterglowSoftening = 0.2f;
@@ -131,10 +150,27 @@ public static class LookTuning
 
     public const float RaggednessRarefied = 0.25f;
 
-    /// <summary>Scroll rate = ScrollBase + ScrollPerBrightness * B, body radii per second.</summary>
-    public const float ScrollBase = 4f;
+    /// <summary>
+    /// Scroll rate = ScrollCalm + ScrollTurbulent * smoothstep(TurbulenceOnset, TurbulenceFull, B)
+    /// + ScrollPerBrightness * B, body radii per second: how fast the gas appears to stream past, which also sets
+    /// the pace of every other motion of the effect. Recordings of real entries (docs/reference) show a smooth,
+    /// steady sheet of glow at onset that starts to burst and flicker as the air thickens and is new in every
+    /// 30 fps frame at full heating. The real flow covers thousands of radii a second, which no frame rate can show
+    /// as motion; at the full rate here the large features still read as streaming and the fine ones flicker, and
+    /// the change from one 30 fps frame to the next (8 to 10 % of the lit picture) falls between the two
+    /// recordings. All estimates, set by eye and by that measure.
+    /// </summary>
+    public const float ScrollCalm = 6f;
 
-    public const float ScrollPerBrightness = 4f;
+    public const float ScrollTurbulent = 42f;
+
+    public const float ScrollPerBrightness = 48f;
+
+    /// <summary>Brightness below which the glow is calm ...</summary>
+    public const float TurbulenceOnsetBrightness = 0.05f;
+
+    /// <summary>... and from which it is fully turbulent.</summary>
+    public const float TurbulenceFullBrightness = 0.25f;
 
     // Hull incandescence (scene units: 1 is about 1e5 cd/m^2).
 
@@ -159,4 +195,25 @@ public static class LookTuning
     /// <summary>Light level per unit of shock radiance magnitude (peak channel); the renderer scales it by the
     /// body's size to get the game's light units.</summary>
     public const float LightGain = 1f;
+
+    // Debris streaks (sparks). Spark rate = saturate(smoothstep(onset, full, T_w) * smoothstep(0, full, q)
+    // * (1 - smoothstep(onset, limit, rarefaction)) * debris setting), and 0 while no plasma is drawn.
+
+    /// <summary>Wall temperature (K) below which nothing breaks off. An estimate: charring ablators and tile
+    /// coatings start to shed somewhere around here; not taken from measurements.</summary>
+    public const float SparkWallOnsetTemperature = 700f;
+
+    /// <summary>Wall temperature (K) at which the wall term reaches 1. An estimate, like the onset.</summary>
+    public const float SparkWallFullTemperature = 1800f;
+
+    /// <summary>Dynamic pressure 0.5 rho V^2 (Pa) at which the pressure term reaches 1 (a smoothstep from 0). An
+    /// estimate: "a few kPa", where peak heating of a low-orbit return sits.</summary>
+    public const float SparkPressureFull = 3000f;
+
+    /// <summary>Rarefaction (3 lambda / (standoff + 3 lambda)) at which sparks start to thin out. An estimate: in thin
+    /// air the heating and the shear that tear bits off fall away.</summary>
+    public const float SparkRarefactionOnset = 0.1f;
+
+    /// <summary>Rarefaction at which no sparks are left. An estimate, like the onset.</summary>
+    public const float SparkRarefactionLimit = 0.5f;
 }

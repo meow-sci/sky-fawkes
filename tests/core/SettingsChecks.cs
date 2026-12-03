@@ -39,6 +39,7 @@ public static class SettingsChecks
         var s = new FallingStarSettings();
         checks.Check(s.Enabled, "enabled by default");
         checks.Check(s.Intensity == 1f && s.TrailLength == 1f && s.HullGlow == 1f, "intensity, trail length and hull glow default to 1");
+        checks.Check(s.Debris == 1f && FallingStarSettings.DefaultDebris == 1f, "debris streaks default to 1");
         checks.Check(s.Quality == PlasmaQuality.Medium, "quality defaults to Medium");
         checks.Check(s.CastLight, "cast light defaults to on");
         checks.Check(!s.DebugTimings, "debug timings default to off");
@@ -49,9 +50,9 @@ public static class SettingsChecks
         checks.Check(s.PreviewDensity is >= FallingStarSettings.MinPreviewDensity and <= FallingStarSettings.MaxPreviewDensity,
             "preview density default is in range");
 
-        checks.Check(QualityProfile.For(PlasmaQuality.Low) == new QualityProfile(4, 3, 64), "Low is 4 layers, 3 tubes, bake 64");
-        checks.Check(QualityProfile.For(PlasmaQuality.Medium) == new QualityProfile(6, 4, 96), "Medium is 6 layers, 4 tubes, bake 96");
-        checks.Check(QualityProfile.For(PlasmaQuality.High) == new QualityProfile(8, 5, 128), "High is 8 layers, 5 tubes, bake 128");
+        checks.Check(QualityProfile.For(PlasmaQuality.Low) == new QualityProfile(4, 3, 64, 48), "Low is 4 layers, 3 tubes, bake 64, 48 sparks");
+        checks.Check(QualityProfile.For(PlasmaQuality.Medium) == new QualityProfile(6, 4, 96, 96), "Medium is 6 layers, 4 tubes, bake 96, 96 sparks");
+        checks.Check(QualityProfile.For(PlasmaQuality.High) == new QualityProfile(8, 5, 128, 192), "High is 8 layers, 5 tubes, bake 128, 192 sparks");
         checks.Check(QualityProfile.For((PlasmaQuality)42) == QualityProfile.For(PlasmaQuality.Medium), "an unknown quality profiles as Medium");
 
         var untouched = new FallingStarSettings();
@@ -66,10 +67,15 @@ public static class SettingsChecks
             Intensity = 9f,
             TrailLength = -1f,
             HullGlow = 2.5f,
+            Debris = 7f,
             PreviewSpeedKms = 0.1f,
             PreviewDensity = 5f,
         };
         s.Validate();
+        checks.Check(s.Debris == FallingStarSettings.MaxDebris && FallingStarSettings.MaxDebris == 2f, $"debris clamps to 2 (got {s.Debris})");
+        var none = new FallingStarSettings { Debris = -0.5f };
+        none.Validate();
+        checks.Check(none.Debris == 0f, $"debris clamps to 0 (got {none.Debris})");
         checks.Check(s.Intensity == FallingStarSettings.MaxIntensity, $"intensity clamps to 3 (got {s.Intensity})");
         checks.Check(s.TrailLength == 0f, $"trail length clamps to 0 (got {s.TrailLength})");
         checks.Check(s.HullGlow == FallingStarSettings.MaxHullGlow, $"hull glow clamps to 2 (got {s.HullGlow})");
@@ -81,6 +87,7 @@ public static class SettingsChecks
             Intensity = float.NaN,
             TrailLength = float.PositiveInfinity,
             HullGlow = float.NegativeInfinity,
+            Debris = float.NaN,
             PreviewSpeedKms = float.NaN,
             PreviewDensity = float.NaN,
             Quality = (PlasmaQuality)7,
@@ -89,7 +96,8 @@ public static class SettingsChecks
         bad.Validate();
         checks.Check(bad.Intensity == FallingStarSettings.DefaultIntensity
                      && bad.TrailLength == FallingStarSettings.DefaultTrailLength
-                     && bad.HullGlow == FallingStarSettings.DefaultHullGlow,
+                     && bad.HullGlow == FallingStarSettings.DefaultHullGlow
+                     && bad.Debris == FallingStarSettings.DefaultDebris,
             "non-finite look values fall back to their defaults");
         checks.Check(bad.PreviewSpeedKms == FallingStarSettings.DefaultPreviewSpeedKms
                      && bad.PreviewDensity == FallingStarSettings.DefaultPreviewDensity,
@@ -111,6 +119,7 @@ public static class SettingsChecks
             Intensity = 2.25f,
             TrailLength = 0.5f,
             HullGlow = 1.75f,
+            Debris = 0.25f,
             Quality = PlasmaQuality.High,
             CastLight = false,
             DebugTimings = true,
@@ -130,6 +139,11 @@ public static class SettingsChecks
         checks.Check(notice is null, $"a clean file loads without a notice ({notice})");
         checks.Check(loaded.PersistedEquals(s), "every saved value round-trips exactly");
         checks.Check(!loaded.PreviewEnabled, "preview loads as off");
+        checks.Check(loaded.Debris == 0.25f && !new FallingStarSettings { Debris = 0.5f }.PersistedEquals(new FallingStarSettings()),
+            "debris is saved, loaded and compared");
+        var copy = new FallingStarSettings();
+        copy.CopyFrom(s);
+        checks.Check(copy.Debris == 0.25f, "debris is copied");
     }
 
     private static void PartialFiles(CheckRunner checks, string root)

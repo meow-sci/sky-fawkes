@@ -67,6 +67,9 @@ internal sealed partial class ReentryRuntime : IDisposable
     private bool _drawListDirty;
     private string? _fault;
     private double _realTime;
+
+    /// <summary>Seconds of animation a test asked for (<see cref="AgentAnimate"/>), applied by the next frame update.</summary>
+    private double _animationStep;
     private bool _hasStep;
     private UniverseTime _lastStepTime;
     private object? _system;
@@ -145,6 +148,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             if (_renderer.Failed) return;
 
             UpdateVehicles(dt, simulationDt, Universe.IsPaused());
+            _animationStep = 0.0;
             _meshes.Pump(_renderer);
             Sweep();
         }
@@ -304,11 +308,15 @@ internal sealed partial class ReentryRuntime : IDisposable
             Phase = effect.Phase,
             SheathLayers = gpuMesh is not null ? quality.SheathLayers : 0,
             WakeTubes = quality.WakeTubes,
+            // The sparks read their emitters from the baked mesh; the bounding-box stand-in has none.
+            SparkCount = gpuMesh is not null ? quality.SparkCount : 0,
             Seed = effect.Seed,
         };
-        var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow);
+        var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow, _settings.Debris);
         PlasmaLook result = PlasmaLookSolver.Solve(in state, entry.Model, in footprint, in stream, effect.WallTemperature, in look, ref frame);
-        if (!paused) effect.AdvancePhase(result.ScrollRate, dt);
+        // The animation follows real time and stops with the simulation. A test can step it while paused
+        // (fallingstar.animate), which gives frames a known time apart with nothing else changing.
+        effect.AdvancePhase(result.ScrollRate, (paused ? 0.0 : dt) + _animationStep);
 
         bool submitted = false;
         if (result.Visible)
@@ -344,9 +352,20 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.Brightness = state.Brightness;
             _diagnostics.Standoff = state.Standoff;
             _diagnostics.DrawnStandoff = frame.Standoff;
+            _diagnostics.Gather = frame.Gather;
+            _diagnostics.WakeMajor = frame.WakeMajor;
+            _diagnostics.WakeMinor = frame.WakeMinor;
+            _diagnostics.WakeSlopeMajor = frame.WakeSlopeMajor;
+            _diagnostics.WakeSlopeMinor = frame.WakeSlopeMinor;
+            _diagnostics.WakeRise = frame.WakeRise;
             _diagnostics.NoseRadius = noseRadius;
             _diagnostics.Submitted = submitted;
             _diagnostics.WakeOnly = gpuMesh is null;
+            _diagnostics.SparkRate = frame.SparkRate;
+            // Instances submitted; a view draws fewer or none when the vehicle is small on screen.
+            _diagnostics.Sparks = submitted && frame.SparkRate > 0f && gpuMesh is not null
+                ? Math.Min(frame.SparkCount, gpuMesh.EmitterCount)
+                : 0;
             EndDiagnostics(effect);
         }
     }
@@ -437,10 +456,11 @@ internal sealed partial class ReentryRuntime : IDisposable
             + f.FlowDirection.X + f.FlowDirection.Y + f.FlowDirection.Z + f.Phase
             + f.ReferenceRadius + f.FrontExtent + f.Standoff + f.FlankLength
             + f.WakeMajor + f.WakeMinor + f.WakeAngle + f.WakeStation + f.WakeLength
+            + f.WakeSlopeMajor + f.WakeSlopeMinor + f.WakeRise + f.Gather
             + f.ShockRadiance.X + f.ShockRadiance.Y + f.ShockRadiance.Z
             + f.WakeRadiance.X + f.WakeRadiance.Y + f.WakeRadiance.Z
             + f.HullRadiance.X + f.HullRadiance.Y + f.HullRadiance.Z
-            + f.Raggedness + f.StreakContrast + f.NeckRatio;
+            + f.Raggedness + f.StreakContrast + f.NeckRatio + f.SparkRate;
         // A sum of finite floats can overflow only for absurd magnitudes, which are rejected as well.
         return float.IsFinite(sum) && item.BoundRadius > 0f;
     }

@@ -9,7 +9,7 @@ using Mesh = (System.Numerics.Vector3[] Positions, int[] Indices);
 namespace FallingStar.CoreChecks;
 
 /// <summary>Checks for src/Core/Geometry: mesh preparation, sheet slabs, refinement, exposure bake,
-/// flow frame, footprint and vertex packing.</summary>
+/// flow frame, footprint, vertex packing and the spark emitters.</summary>
 public static class GeometryChecks
 {
     private const float Open = 0.6f;
@@ -33,6 +33,11 @@ public static class GeometryChecks
         checks.Group("footprint", () => Footprint(checks));
         checks.Group("vertex: layout", () => VertexLayout(checks));
         checks.Group("vertex: pack round trip", () => PackRoundTrip(checks));
+        checks.Group("sparks: emitter weight", () => EmitterWeight(checks));
+        checks.Group("sparks: emitters spread over the parts of a hull", () => EmitterSpread(checks));
+        checks.Group("sparks: emitter cap and appended copies", () => EmitterCapAndCopies(checks));
+        checks.Group("sparks: emitters favour exposed and sharp places", () => EmitterPreference(checks));
+        checks.Group("sparks: degenerate emitter input", () => EmitterDegenerate(checks));
         checks.Group("timing", () => Timing(checks));
     }
 
@@ -584,6 +589,43 @@ public static class GeometryChecks
         // Rim vertices carry 45 degree normals and a share of the side faces: about +1.2 h per metre of rim.
         checks.Near(box.FrontalArea, 2.0, 0.16, "box: frontal area ~ 2 m^2 (refined to 0.1 m)");
         checks.Near(box.WakeStation, 3.0, 1e-3, "box: wake station at the downstream end");
+        checks.Check(MathF.Abs(box.WakeSlopeMajor) < 0.02f && MathF.Abs(box.WakeSlopeMinor) < 0.02f && box.WakeRise < 0.05f,
+            $"box along its long axis: the wake leaves it square to the flow (slopes {box.WakeSlopeMajor:F4}, {box.WakeSlopeMinor:F4}, rise {box.WakeRise:F4})");
+
+        // The same bar flying at an angle: its sheltered side is on a slant, and so is the wake's start.
+        foreach (float tilt in new[] { 30f, 55f, 80f })
+        {
+            float radians = tilt * MathF.PI / 180f;
+            // The flow makes that angle with the bar's long axis (Z), turned toward X (the bar's thin side).
+            Vector3 slanted = new(MathF.Sin(radians), 0f, MathF.Cos(radians));
+            FlowFootprint leaning = FlowFootprintCalculator.Compute(bar, slanted);
+            FlowFrame.Compute(slanted, out Vector3 s1, out Vector3 s2);
+            Vector3 leanMajor = s1 * MathF.Cos(leaning.MajorAngle) + s2 * MathF.Sin(leaning.MajorAngle);
+            Vector3 leanMinor = s2 * MathF.Cos(leaning.MajorAngle) - s1 * MathF.Sin(leaning.MajorAngle);
+            // Across the flow, the direction in which the bar's far end lies: Z less its part along the flow.
+            Vector3 lean = Vector3.Normalize(Vector3.UnitZ - slanted * MathF.Cos(radians));
+            float slope = leaning.WakeSlopeMajor * Vector3.Dot(leanMajor, lean) + leaning.WakeSlopeMinor * Vector3.Dot(leanMinor, lean);
+            float sideways = leaning.WakeSlopeMajor * Vector3.Dot(leanMajor, Vector3.UnitY) + leaning.WakeSlopeMinor * Vector3.Dot(leanMinor, Vector3.UnitY);
+            float expected = 1f / MathF.Tan(radians);
+            checks.Check(MathF.Abs(slope - expected) < 0.12f * MathF.Max(expected, 0.5f) && MathF.Abs(sideways) < 0.05f,
+                $"bar at {tilt:F0} degrees to the flow: the wake's start slopes like its sheltered side ({slope:F3}, cot = {expected:F3}; sideways {sideways:F3})");
+            // The plane touches the sheltered side: every vertex is on it or upstream of it, within the plane's fit.
+            float station = leaning.WakeStation - leaning.WakeRise;
+            float worst = float.NegativeInfinity;
+            for (int i = 0; i < bar.Positions.Length; i++)
+            {
+                Vector3 relative = bar.Positions[i] - bar.Center;
+                float plane = station + leaning.WakeSlopeMajor * Vector3.Dot(relative, leanMajor) + leaning.WakeSlopeMinor * Vector3.Dot(relative, leanMinor);
+                worst = MathF.Max(worst, Vector3.Dot(relative, slanted) - MathF.Min(plane, leaning.WakeStation));
+            }
+
+            checks.Check(leaning.WakeRise >= 0f && worst < 0.35f,
+                $"bar at {tilt:F0} degrees: no part of it reaches more than 0.35 m behind the wake's start (rise {leaning.WakeRise:F3}, worst {worst:F3})");
+        }
+
+        FlowFootprint ballLeave = FlowFootprintCalculator.Compute(sphere, flow);
+        checks.Check(MathF.Abs(ballLeave.WakeSlopeMajor) < 0.05f && MathF.Abs(ballLeave.WakeSlopeMinor) < 0.05f,
+            $"sphere: the wake leaves it square to the flow from any direction ({ballLeave.WakeSlopeMajor:F4}, {ballLeave.WakeSlopeMinor:F4})");
 
         PlasmaMeshData capsule = Build(TestShapes.Capsule());
         FlowFootprint shield = FlowFootprintCalculator.Compute(capsule, Vector3.UnitZ);
@@ -675,6 +717,186 @@ public static class GeometryChecks
         }
 
         checks.Check(threw, "ApplyExposure rejects a vertex count mismatch");
+    }
+
+    // ------------------------------------------------------------------ spark emitters
+
+    private static void EmitterWeight(CheckRunner checks)
+    {
+        var flat = new PlasmaVertex { Sharpness = 0, OpenPosX = 255, OpenPosY = 255, OpenPosZ = 255, OpenNegX = 255, OpenNegY = 255, OpenNegZ = 255 };
+        checks.Near(SparkEmitters.Weight(flat, 4f), 0.25 * 1.05 * 2.0, 1e-6, "weight of an open flat vertex: 0.25 * 1.05 * sqrt(4)");
+        PlasmaVertex sharp = flat with { Sharpness = 255 };
+        checks.Near(SparkEmitters.Weight(sharp, 4f), 1.25 * 1.05 * 2.0, 1e-6, "a sharp vertex weighs five times a flat one");
+        PlasmaVertex shut = flat with { OpenPosX = 0, OpenPosY = 0, OpenPosZ = 0, OpenNegX = 0, OpenNegY = 0, OpenNegZ = 0 };
+        checks.Near(SparkEmitters.Weight(shut, 4f), 0.25 * 0.05 * 2.0, 1e-7, "a fully shadowed vertex keeps a twenty-first of the weight");
+        PlasmaVertex half = flat with { OpenNegX = 0, OpenNegY = 0, OpenNegZ = 0 };
+        checks.Near(SparkEmitters.Weight(half, 1f), 0.25 * 0.55, 1e-6, "openness is the mean of the six bytes");
+        checks.Check(SparkEmitters.Weight(flat, 0f) == 0f && SparkEmitters.Weight(flat, -1f) == 0f && SparkEmitters.Weight(flat, float.NaN) == 0f
+                     && SparkEmitters.Weight(flat, float.PositiveInfinity) == 0f, "zero, negative and non-finite areas weigh nothing");
+    }
+
+    private static void EmitterSpread(CheckRunner checks)
+    {
+        // Three separate bodies along X; their vertices come one body after the other.
+        Mesh parts = TestShapes.Merge(
+            TestShapes.Translate(TestShapes.Sphere(1f, 12, 24), new Vector3(-6f, 0f, 0f)),
+            TestShapes.Translate(TestShapes.Sphere(1.5f, 16, 32), Vector3.Zero),
+            TestShapes.Translate(TestShapes.Sphere(0.8f, 10, 20), new Vector3(6f, 0f, 0f)));
+        PlasmaMeshData mesh = Build(parts);
+        PlasmaVertex[] vertices = PlasmaVertexPacker.Pack(mesh, FlowExposureBaker.Bake(mesh, 48));
+        int[] chosen = SparkEmitters.Select(vertices, mesh);
+        checks.Check(mesh.VertexCount > SparkEmitters.MaxCount && chosen.Length > 200 && chosen.Length <= SparkEmitters.MaxCount,
+            $"{mesh.VertexCount} vertices give {chosen.Length} emitters (at most {SparkEmitters.MaxCount})");
+
+        static int Part(Vector3 p) => p.X < -3f ? 0 : p.X > 3f ? 2 : 1;
+        var weight = new double[3];
+        for (int i = 0; i < mesh.VertexCount; i++)
+        {
+            weight[Part(mesh.Positions[i])] += SparkEmitters.Weight(vertices[i], mesh.VertexAreas[i]);
+        }
+
+        var count = new int[3];
+        foreach (int i in chosen) count[Part(mesh.Positions[i])]++;
+        double total = weight.Sum();
+        bool proportional = true;
+        for (int part = 0; part < 3; part++)
+        {
+            double expected = weight[part] / total * chosen.Length;
+            proportional &= Math.Abs(count[part] - expected) <= 0.05 * chosen.Length;
+        }
+
+        checks.Check(count.All(c => c > 0) && proportional,
+            $"every part gets emitters in proportion to its weight ({string.Join(", ", count)} of {chosen.Length})");
+
+        var firstParts = new HashSet<int>(chosen.Take(24).Select(i => Part(mesh.Positions[i])));
+        checks.Check(firstParts.Count == 3, "the first 24 emitters in draw order already reach all three parts");
+
+        // One sphere whose vertices run ring by ring from pole to pole: the draw order must not follow them.
+        PlasmaMeshData sphere = Build(TestShapes.Sphere(2f, 60, 64));
+        PlasmaVertex[] packed = PlasmaVertexPacker.Pack(sphere, null);
+        int[] order = SparkEmitters.Select(packed, sphere);
+        static int Octant(Vector3 p) => (p.X >= 0f ? 1 : 0) | (p.Y >= 0f ? 2 : 0) | (p.Z >= 0f ? 4 : 0);
+        var octants = new HashSet<int>(order.Take(64).Select(i => Octant(sphere.Positions[i])));
+        int upper = order.Take(32).Count(i => sphere.Positions[i].Z > 0f);
+        checks.Check(octants.Count == 8, $"the first 64 emitters of a sphere reach all eight octants ({octants.Count})");
+        checks.Check(upper is >= 8 and <= 24, $"the first 32 emitters are spread over both hemispheres ({upper} in the upper one)");
+
+        int[] again = SparkEmitters.Select(PlasmaVertexPacker.Pack(sphere, null), sphere);
+        PlasmaVertex[] appended = SparkEmitters.Append(packed, sphere, out int start, out int emitters);
+        PlasmaVertex[] appendedAgain = SparkEmitters.Append(PlasmaVertexPacker.Pack(sphere, null), sphere, out int start2, out int emitters2);
+        checks.Check(order.AsSpan().SequenceEqual(again) && appended.AsSpan().SequenceEqual(appendedAgain) && start == start2 && emitters == emitters2,
+            "deterministic: the same mesh gives the same emitters in the same order");
+    }
+
+    private static void EmitterCapAndCopies(CheckRunner checks)
+    {
+        Mesh big = TestShapes.Sphere(1f, 101, 100);
+        PlasmaMeshData mesh = Build(big);
+        PlasmaVertex[] vertices = PlasmaVertexPacker.Pack(mesh, null);
+        PlasmaVertex[] original = (PlasmaVertex[])vertices.Clone();
+        int[] sources = SparkEmitters.Select(vertices, mesh);
+        PlasmaVertex[] result = SparkEmitters.Append(vertices, mesh, out int start, out int count);
+        checks.Check(count == SparkEmitters.MaxCount && sources.Length == count,
+            $"{mesh.VertexCount} vertices of similar weight give exactly {SparkEmitters.MaxCount} emitters (got {count})");
+        checks.Check(start == mesh.VertexCount && result.Length == start + count, "start is the original vertex count, the copies end the array");
+        checks.Check(result.AsSpan(0, start).SequenceEqual(original) && vertices.AsSpan().SequenceEqual(original),
+            "the mesh's own vertices are unchanged, in the result and in the input");
+        bool copies = true;
+        for (int k = 0; k < count; k++)
+        {
+            copies &= result[start + k].Equals(vertices[sources[k]]);
+        }
+
+        checks.Check(copies, "every appended copy equals its source vertex, in draw order");
+        checks.Check(sources.Distinct().Count() == sources.Length && sources.All(i => (uint)i < (uint)mesh.VertexCount),
+            "no vertex is an emitter twice; every source is a mesh vertex");
+
+        int[] few = SparkEmitters.Select(vertices, mesh, 10);
+        checks.Check(few.Length == 10, "a smaller cap is respected");
+
+        // Fewer vertices than the cap: all of them.
+        PlasmaMeshData cube = PlasmaMeshBuilder.Build(TestShapes.Box(new Vector3(-1f), new Vector3(1f)).Positions, TestShapes.Box(new Vector3(-1f), new Vector3(1f)).Indices);
+        PlasmaVertex[] cubeVertices = PlasmaVertexPacker.Pack(cube, null);
+        int[] corners = SparkEmitters.Select(cubeVertices, cube);
+        checks.Check(corners.Length == 8 && corners.OrderBy(i => i).SequenceEqual(Enumerable.Range(0, 8)),
+            "a mesh with fewer vertices than the cap: every vertex is an emitter");
+
+        // A vertex heavier than the sampling step is picked more than once and kept once.
+        Vector3[] positions = new Vector3[400];
+        Vector3[] normals = new Vector3[400];
+        float[] sharpness = new float[400];
+        float[] areas = new float[400];
+        for (int i = 0; i < positions.Length; i++)
+        {
+            positions[i] = new Vector3(i * 0.01f, 0f, 0f);
+            normals[i] = Vector3.UnitZ;
+            areas[i] = i == 7 ? 1.0e4f : 1f;
+        }
+
+        var heavy = new PlasmaMeshData(positions, normals, sharpness, areas, []);
+        int[] picked = SparkEmitters.Select(PlasmaVertexPacker.Pack(heavy, null), heavy);
+        checks.Check(picked.Contains(7) && picked.Distinct().Count() == picked.Length && picked.Length < SparkEmitters.MaxCount,
+            $"a dominant vertex is one emitter, so fewer than the cap remain ({picked.Length})");
+    }
+
+    private static void EmitterPreference(CheckRunner checks)
+    {
+        PlasmaMeshData sphere = Build(TestShapes.Sphere(2f, 60, 64));
+        PlasmaVertex[] shaded = PlasmaVertexPacker.Pack(sphere, null);
+        for (int i = 0; i < shaded.Length; i++)
+        {
+            if (sphere.Positions[i].X < 0f)
+            {
+                shaded[i].OpenPosX = shaded[i].OpenPosY = shaded[i].OpenPosZ = 0;
+                shaded[i].OpenNegX = shaded[i].OpenNegY = shaded[i].OpenNegZ = 0;
+            }
+        }
+
+        int[] chosen = SparkEmitters.Select(shaded, sphere);
+        float shadowed = chosen.Count(i => sphere.Positions[i].X < 0f) / (float)chosen.Length;
+        checks.Check(shadowed < 0.1f, $"a shadowed half gets few emitters ({shadowed:P0}; its weight is a twenty-first)");
+
+        PlasmaVertex[] edged = PlasmaVertexPacker.Pack(sphere, null);
+        for (int i = 0; i < edged.Length; i++)
+        {
+            edged[i].Sharpness = sphere.Positions[i].Z > 0f ? (byte)255 : (byte)0;
+        }
+
+        chosen = SparkEmitters.Select(edged, sphere);
+        float sharp = chosen.Count(i => sphere.Positions[i].Z > 0f) / (float)chosen.Length;
+        checks.Check(sharp > 0.75f, $"a sharp half gets most emitters ({sharp:P0}; its weight is five times)");
+    }
+
+    private static void EmitterDegenerate(CheckRunner checks)
+    {
+        PlasmaMeshData empty = PlasmaMeshBuilder.Build([], []);
+        PlasmaVertex[] none = PlasmaVertexPacker.Pack(empty, null);
+        PlasmaVertex[] same = SparkEmitters.Append(none, empty, out int start, out int count);
+        checks.Check(ReferenceEquals(same, none) && start == 0 && count == 0, "an empty mesh: no emitters, array unchanged");
+
+        Vector3[] positions = [Vector3.Zero, Vector3.UnitX, Vector3.UnitY];
+        Vector3[] normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ];
+        var flat = new PlasmaMeshData(positions, normals, [0f, 0f, 0f], [0f, -1f, float.NaN], [0, 1, 2]);
+        PlasmaVertex[] vertices = PlasmaVertexPacker.Pack(flat, null);
+        same = SparkEmitters.Append(vertices, flat, out start, out count);
+        checks.Check(ReferenceEquals(same, vertices) && start == 3 && count == 0, "zero total weight (zero, negative, NaN areas): no emitters, array unchanged");
+
+        var one = new PlasmaMeshData(positions, normals, [0f, 0f, 0f], [0f, 2f, float.PositiveInfinity], [0, 1, 2]);
+        int[] only = SparkEmitters.Select(PlasmaVertexPacker.Pack(one, null), one);
+        checks.Check(only.SequenceEqual([1]), "only vertices of positive, finite weight become emitters");
+        checks.Check(SparkEmitters.Select(vertices, flat, 0).Length == 0, "a cap of 0 gives no emitters");
+
+        bool threw = false;
+        try
+        {
+            SparkEmitters.Append(vertices.AsSpan(1).ToArray(), flat, out _, out _);
+        }
+        catch (ArgumentException)
+        {
+            threw = true;
+        }
+
+        checks.Check(threw, "vertices not packed from the mesh (count mismatch) are rejected");
     }
 
     // ------------------------------------------------------------------ timing

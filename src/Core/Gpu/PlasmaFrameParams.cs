@@ -3,7 +3,7 @@ using System.Numerics;
 namespace FallingStar.Gpu;
 
 /// <summary>
-/// Everything the two plasma draws of one vehicle need for one frame, apart from the per-view camera. Lengths are
+/// Everything the three plasma draws of one vehicle (sheath, wake, sparks) need for one frame, apart from the per-view camera. Lengths are
 /// metres in the mesh frame (vehicle assembly axes, origin at the plasma mesh centre); colours are linear
 /// scene-referred radiance.
 /// </summary>
@@ -32,6 +32,12 @@ public struct PlasmaFrameParams
     /// <summary>Layers of the sheath, skin included; fewer than 2 disables the sheath.</summary>
     public int SheathLayers;
 
+    /// <summary>
+    /// How strongly the sheltered side's streamers are drawn together toward the flow axis, 0 to 1: 1 for a compact
+    /// hull, 0 for a sprawling craft, whose parts each trail their own.
+    /// </summary>
+    public float Gather;
+
     // Wake column.
 
     /// <summary>Semi-axes of the hull's cross-section seen along the flow.</summary>
@@ -45,11 +51,31 @@ public struct PlasmaFrameParams
     /// <summary>Station along the flow axis where the wake leaves the body.</summary>
     public float WakeStation;
 
+    /// <summary>
+    /// Tilt of the plane the wake leaves the body on, for a body flying at an angle: metres along the flow per metre
+    /// across it, along the major and the minor axis. 0: square to the flow at <see cref="WakeStation"/>.
+    /// </summary>
+    public float WakeSlopeMajor;
+
+    public float WakeSlopeMinor;
+
+    /// <summary>How far upstream of <see cref="WakeStation"/> that plane crosses the flow axis (m, &gt;= 0).</summary>
+    public float WakeRise;
+
     /// <summary>Length of the longest wake wisps.</summary>
     public float WakeLength;
 
     /// <summary>Nested wake tubes; 0 disables the wake.</summary>
     public int WakeTubes;
+
+    // Sparks (debris streaks).
+
+    /// <summary>0..1: the share of spark slots that are alive at a time (the shader scales it by the emitter's local
+    /// heating, so sparks leave windward, exposed and sharp places).</summary>
+    public float SparkRate;
+
+    /// <summary>Spark instances to draw, each reading one emitter of the mesh; 0 disables the sparks.</summary>
+    public int SparkCount;
 
     // Appearance.
 

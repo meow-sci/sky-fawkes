@@ -117,6 +117,10 @@ public static class GpuChecks
             WakeMinor = 1.6f,
             WakeAngle = 0.4f,
             WakeStation = -0.7f,
+            Gather = 0.8f,
+            WakeSlopeMajor = 0.7f,
+            WakeSlopeMinor = -0.25f,
+            WakeRise = 4.1f,
             WakeLength = 41f,
             ShockRadiance = new Vector3(2.3f, 0.5f, 0.74f),
             WakeRadiance = new Vector3(2.7f, 1.2f, 0.9f),
@@ -125,6 +129,8 @@ public static class GpuChecks
             StreakContrast = 0.6f,
             NeckRatio = 0.55f,
             Seed = 9,
+            SparkRate = 0.35f,
+            SparkCount = 64,
         };
         Matrix4x4 matrix = Matrix4x4.CreateScale(2f) * Matrix4x4.CreateTranslation(1f, 2f, 3f);
         Vector3 camera = new(5f, 6f, 7f);
@@ -133,7 +139,7 @@ public static class GpuChecks
         Vector3 flow = new(sheath.FlowTrail.X, sheath.FlowTrail.Y, sheath.FlowTrail.Z);
         checks.Check(Vector3.Distance(flow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f, "sheath flow direction normalised");
         checks.Check(sheath.FlowTrail.W == 4.5f, "sheath FlowTrail.W is the flank length");
-        checks.Check(sheath.Body == new Vector4(2.05f, 1.2f, 0.18f, 0f), "sheath Body: reference radius, front extent, standoff, 0");
+        checks.Check(sheath.Body == new Vector4(2.05f, 1.2f, 0.18f, 0.8f), "sheath Body: reference radius, front extent, standoff, gather");
         checks.Check(sheath.ModelToClip == matrix && sheath.CamPhase == new Vector4(camera, 17.25f), "matrix, camera and phase passed through");
         checks.Check(Near(PlasmaPacking.UnpackRadiance(sheath.Shock), frame.ShockRadiance * 2f) && Near(PlasmaPacking.UnpackRadiance(sheath.Wake), frame.WakeRadiance * 2f) &&
                      Near(PlasmaPacking.UnpackRadiance(sheath.Hull), frame.HullRadiance * 2f), "radiance scaled by the brightness factor");
@@ -144,6 +150,17 @@ public static class GpuChecks
         PlasmaPush wake = PlasmaPushBuilder.Wake(frame, matrix, camera, 1f, 4);
         checks.Check(wake.FlowTrail.W == 41f, "wake FlowTrail.W is the wake length");
         checks.Check(wake.Body == new Vector4(2.05f, 1.6f, 0.4f, -0.7f), "wake Body: major, minor, angle, station");
+        (float leaveMajor, float leaveMinor, float leaveRise) = PlasmaPacking.UnpackWakeLeave(wake.Hull);
+        checks.Check(MathF.Abs(leaveMajor - 0.7f) < 0.005f && MathF.Abs(leaveMinor + 0.25f) < 0.005f && MathF.Abs(leaveRise - 2f) < 0.002f,
+            $"wake: the hull colour's place carries where the wake leaves the body (slopes {leaveMajor:F4}, {leaveMinor:F4}, rise {leaveRise:F4} major radii)");
+        checks.Check(PlasmaPacking.PackWakeLeave(0f, 0f, 0f) == (511u | (511u << 10)) && PlasmaPacking.UnpackWakeLeave(511u | (511u << 10)) == (0f, 0f, 0f),
+            "wake leave: a level start packs to 511, 511, 0 and unpacks to exactly zero");
+        checks.Check(PlasmaPacking.PackWakeLeave(float.NaN, float.PositiveInfinity, float.NaN) == (511u | (511u << 10)),
+            "wake leave: values that are not finite pack as a level start");
+        (float steep, float steepBack, float far) = PlasmaPacking.UnpackWakeLeave(PlasmaPacking.PackWakeLeave(9f, -9f, 99f));
+        checks.Check(steep == PlasmaPacking.WakeSlopeMax && steepBack == -PlasmaPacking.WakeSlopeMax && far == PlasmaPacking.WakeRiseMax,
+            $"wake leave: slopes clamp to +-{PlasmaPacking.WakeSlopeMax} and the rise to {PlasmaPacking.WakeRiseMax} ({steep}, {steepBack}, {far})");
+        checks.Check(sheath.Hull == PlasmaPacking.PackRadiance(frame.HullRadiance * 2f), "sheath: the hull colour stays the hull colour");
         checks.Check(PlasmaPacking.UnpackTune(wake.Tune).Layers == 5, "wake encodes tubes + 1 in the layer bits");
         checks.Check(Near(PlasmaPacking.UnpackRadiance(wake.Shock), frame.ShockRadiance), "wake radiance unscaled at factor 1");
 
@@ -154,6 +171,24 @@ public static class GpuChecks
         checks.Check(s2.FlowTrail.W == 0f && s2.Body.X == 1e-3f && s2.Body.Z == 0f, "negative lengths clamp, radius floored at 1 mm");
         checks.Check(w2.FlowTrail.W == 0f && w2.Body.X == 1e-3f && w2.Body.Y == 1e-3f, "wake lengths and axes clamp");
         checks.Check(s2.Shock == 0u && w2.Shock == 0u, "NaN or negative brightness factor gives no radiance");
+
+        PlasmaPush sparks = PlasmaPushBuilder.Sparks(frame, matrix, camera, 2f, 0.00125f);
+        Vector3 sparkFlow = new(sparks.FlowTrail.X, sparks.FlowTrail.Y, sparks.FlowTrail.Z);
+        checks.Check(Vector3.Distance(sparkFlow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f && sparks.FlowTrail.W == 41f,
+            "sparks: flow direction normalised, FlowTrail.W is the wake length");
+        checks.Check(sparks.Body == new Vector4(2.05f, 0.00125f, 0.18f, 0.35f), "sparks Body: reference radius, pixel size, standoff, spark rate");
+        checks.Check(sparks.ModelToClip == matrix && sparks.CamPhase == new Vector4(camera, 17.25f), "sparks: matrix, camera and phase passed through");
+        checks.Check(Near(PlasmaPacking.UnpackRadiance(sparks.Shock), frame.ShockRadiance * 2f) && Near(PlasmaPacking.UnpackRadiance(sparks.Wake), frame.WakeRadiance * 2f),
+            "sparks: radiance scaled by the brightness factor");
+        checks.Check(PlasmaPacking.UnpackTune(sparks.Tune).Seed == 9, "sparks: the vehicle seed is in the tuning bits");
+        checks.Check(PlasmaPushBuilder.SparkVertexCount == 18, "a spark instance is eighteen vertices (three quads)");
+        PlasmaPush s3 = PlasmaPushBuilder.Sparks(degenerate with { SparkRate = 4f }, matrix, camera, 1f, float.NaN);
+        PlasmaPush s4 = PlasmaPushBuilder.Sparks(frame with { SparkRate = float.NaN }, matrix, camera, 1f, -3f);
+        PlasmaPush s5 = PlasmaPushBuilder.Sparks(frame with { SparkRate = -1f }, matrix, camera, 1f, 7f);
+        checks.Check(s3.Body.W == 1f && s4.Body.W == 0f && s5.Body.W == 0f, "spark rate clamps to 0..1, NaN gives 0");
+        checks.Check(s3.Body.Y == 0f && s4.Body.Y == 0f && s5.Body.Y == 1f, "spark pixel size clamps to 0..1, NaN gives 0");
+        checks.Check(s3.FlowTrail.W == 0f && s3.Body.X == 1e-3f && s3.Body.Z == 0f && s3.FlowTrail.Z == 1f,
+            "sparks: negative lengths clamp, radius floored, zero flow falls back to +Z");
     }
 
     private static bool Near(Vector3 actual, Vector3 expected)

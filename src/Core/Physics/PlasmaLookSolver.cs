@@ -32,8 +32,8 @@ public static class PlasmaLookSolver
     /// <summary>
     /// Fills the appearance and geometric fields of <paramref name="frame"/>: ReferenceRadius, FrontExtent, Standoff,
     /// FlankLength, WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, ShockRadiance, WakeRadiance,
-    /// HullRadiance, Raggedness, StreakContrast and NeckRatio. FlowDirection, Phase, SheathLayers, WakeTubes and Seed
-    /// are left to the caller.
+    /// HullRadiance, Raggedness, StreakContrast, NeckRatio and SparkRate. FlowDirection, Phase, SheathLayers,
+    /// WakeTubes, SparkCount and Seed are left to the caller.
     /// </summary>
     /// <param name="state">Entry state of this frame.</param>
     /// <param name="atmosphere">Mixture (for the afterglow colour); null uses a white afterglow.</param>
@@ -73,6 +73,10 @@ public static class PlasmaLookSolver
         frame.WakeMinor = minor;
         frame.WakeAngle = float.IsFinite(footprint.MajorAngle) ? Math.Clamp(footprint.MajorAngle, -MathF.PI, MathF.PI) : 0f;
         frame.WakeStation = float.IsFinite(footprint.WakeStation) ? Math.Clamp(footprint.WakeStation, -1.0e5f, 1.0e5f) : 0f;
+        frame.Gather = SmoothStep(LookTuning.GatherSprawlScale, LookTuning.GatherCompactScale, wakeScale);
+        frame.WakeSlopeMajor = Slope(footprint.WakeSlopeMajor);
+        frame.WakeSlopeMinor = Slope(footprint.WakeSlopeMinor);
+        frame.WakeRise = float.IsFinite(footprint.WakeRise) ? Math.Clamp(footprint.WakeRise, 0f, 1.0e5f) : 0f;
 
         // Shock layer.
         bool plasma = brightness > LookTuning.VisibleBrightness && intensity > 0f;
@@ -92,7 +96,10 @@ public static class PlasmaLookSolver
         float soot = LookTuning.SootStrength * Saturate(
             ((float)wall - LookTuning.SootOnsetTemperature) / (LookTuning.SootFullTemperature - LookTuning.SootOnsetTemperature));
         afterglow = ColorMath.MaxNormalize(afterglow + LookTuning.SootColor * soot, Vector3.One);
-        Vector3 wakeTint = ColorMath.MaxNormalize(Vector3.Lerp(tint, afterglow, LookTuning.WakeAfterglowMix), Vector3.One);
+        double density = double.IsFinite(stream.Density) && stream.Density > 0.0 ? stream.Density : 1.0e-30;
+        float dense = Saturate((float)((Math.Log10(density) + LookTuning.ContrastLogOffset) / LookTuning.ContrastLogRange));
+        float afterglowMix = LookTuning.WakeAfterglowMix * Lerp(LookTuning.WakeAfterglowThin, 1f, dense);
+        Vector3 wakeTint = ColorMath.MaxNormalize(Vector3.Lerp(tint, afterglow, afterglowMix), Vector3.One);
         Vector3 wake = wakeTint * (LookTuning.WakeGain * radianceScale);
 
         double speed = double.IsFinite(stream.Speed) ? Math.Max(stream.Speed, 0.0) : 0.0;
@@ -105,10 +112,11 @@ public static class PlasmaLookSolver
         Vector3 hull = Blackbody.Color(wall) * hullLevel;
 
         // Streaks.
-        double density = double.IsFinite(stream.Density) && stream.Density > 0.0 ? stream.Density : 1.0e-30;
-        float dense = Saturate((float)((Math.Log10(density) + LookTuning.ContrastLogOffset) / LookTuning.ContrastLogRange));
         frame.StreakContrast = Lerp(LookTuning.ContrastThin, LookTuning.ContrastDense, dense) * (1f - LookTuning.ContrastRarefactionCut * rarefaction);
         frame.Raggedness = Lerp(LookTuning.RaggednessContinuum, LookTuning.RaggednessRarefied, rarefaction);
+
+        // Debris streaks take their colours from the shock layer and the wake: without plasma they would add nothing.
+        frame.SparkRate = plasma ? SparkRate(wall, in stream, rarefaction, settings.Debris) : 0f;
 
         frame.ShockRadiance = shock;
         frame.WakeRadiance = wake;
@@ -116,13 +124,54 @@ public static class PlasmaLookSolver
 
         bool visible = plasma || ColorMath.Peak(hull) > LookTuning.VisibleHullRadiance;
         float light = visible ? LookTuning.LightGain * ColorMath.Peak(shock) : 0f;
-        float scroll = LookTuning.ScrollBase + LookTuning.ScrollPerBrightness * brightness;
+        float scroll = ScrollRate(brightness);
         return new PlasmaLook(visible, scroll, tint, light);
+    }
+
+    /// <summary>How fast the gas appears to stream past, body radii per second (DESIGN 4.4): calm at onset, turbulent
+    /// once the glow is established, a little faster still as it brightens.</summary>
+    public static float ScrollRate(float brightness)
+    {
+        float b = float.IsFinite(brightness) ? Math.Clamp(brightness, 0f, 1f) : 0f;
+        float t = Saturate((b - LookTuning.TurbulenceOnsetBrightness)
+            / (LookTuning.TurbulenceFullBrightness - LookTuning.TurbulenceOnsetBrightness));
+        float turbulence = t * t * (3f - 2f * t);
+        return LookTuning.ScrollCalm + LookTuning.ScrollTurbulent * turbulence + LookTuning.ScrollPerBrightness * b;
+    }
+
+    /// <summary>
+    /// The share of spark slots alive at a time (DESIGN 4.4), 0..1: 0 on a cold wall and in rarefied flow, rising with
+    /// the wall temperature and the dynamic pressure, times the debris setting. Every constant is in
+    /// <see cref="LookTuning"/>. <see cref="Solve"/> also sets it to 0 while no plasma is drawn.
+    /// </summary>
+    /// <param name="wallTemperature">The lagged wall temperature, K.</param>
+    /// <param name="stream">Free stream (density and speed give the dynamic pressure).</param>
+    /// <param name="rarefaction">Rarefaction of the entry state, 0..1.</param>
+    /// <param name="debris">The debris setting, 0..2.</param>
+    public static float SparkRate(double wallTemperature, in FreeStream stream, double rarefaction, float debris)
+    {
+        float wall = double.IsFinite(wallTemperature) ? (float)Math.Clamp(wallTemperature, 0.0, 1.0e4) : 0f;
+        double density = double.IsFinite(stream.Density) ? Math.Max(stream.Density, 0.0) : 0.0;
+        double speed = double.IsFinite(stream.Speed) ? Math.Max(stream.Speed, 0.0) : 0.0;
+        float pressure = (float)Math.Min(0.5 * density * speed * speed, 1.0e9);
+        float hot = SmoothStep(LookTuning.SparkWallOnsetTemperature, LookTuning.SparkWallFullTemperature, wall);
+        float push = SmoothStep(0f, LookTuning.SparkPressureFull, pressure);
+        float continuum = 1f - SmoothStep(LookTuning.SparkRarefactionOnset, LookTuning.SparkRarefactionLimit, Unit(rarefaction));
+        return Saturate(hot * push * continuum * Setting(debris, 10f));
+    }
+
+    private static float SmoothStep(float edge0, float edge1, float x)
+    {
+        float t = Saturate((x - edge0) / (edge1 - edge0));
+        return t * t * (3f - 2f * t);
     }
 
     private static float Setting(float value, float max) => float.IsFinite(value) ? Math.Clamp(value, 0f, max) : 0f;
 
     private static float Unit(double value) => double.IsFinite(value) ? (float)Math.Clamp(value, 0.0, 1.0) : 0f;
+
+    private static float Slope(float value) =>
+        float.IsFinite(value) ? Math.Clamp(value, -FlowFootprint.MaxWakeSlope, FlowFootprint.MaxWakeSlope) : 0f;
 
     private static float Length(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 1.0e5f) : 0f;
 

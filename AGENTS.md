@@ -1,6 +1,7 @@
 # Rules for agents working in this repository
 
-The specification is `docs/DESIGN.md`; background research is in `docs/research/`.
+The specification is `docs/DESIGN.md`; background research is in `docs/research/`; what real entries look like,
+measured from recordings, is in `docs/reference/`.
 
 ## Code
 
@@ -35,6 +36,15 @@ The specification is `docs/DESIGN.md`; background research is in `docs/research/
   game before a long stretch of editing; never leave it running idle.
 - Wait inside the game (`bridge.wait`, `time.advance`, `vehicle.waitUntil`, a scenario's `sleep`), never with a
   sleep in the shell: the game drops to a few frames a second while no command is running.
+- How fast something moves is judged from pictures a known time apart: pause (`time.set speed=0`), then
+  `fallingstar.animate seconds=0.0333` before each `shot`. `tests/game/scenarios/entry-motion.json` does this;
+  `docs/reference/reentry-footage.md` holds the same kind of strip from recordings of real entries, the measure to
+  compare them with (its section G), and what a look change should be checked against.
+- Motion at the full frame rate: `harness/ksa-agent video start`, run the scenario, `harness/ksa-agent video stop`,
+  then `harness/ksa-agent video frames <file> --at <s> --out <strip.png>` to read consecutive frames as one
+  picture. OBS records only the game's window, in a profile and scene collection of the harness's own, and is put
+  back afterwards; `harness/ksa-agent video setup` says what is missing. The game's frame caps decide how many new
+  pictures a video holds: `call bridge.pacing fps=60 idleFps=60` for the recording ("Video" in HARNESS.md).
 - `fallingstar.state` and `fallingstar.settings` (`src/Runtime/AgentCommands.cs`) are the mod's own commands on the
   bridge. A picture shows that something is wrong and the state shows what, so when a change adds something a
   picture cannot show, add it to `fallingstar.state`.

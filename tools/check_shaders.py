@@ -10,9 +10,9 @@ resolved include by the part of its full path that starts at "Content" (ShaderRe
 why shared GLSL lives under Assets/Shaders/Content/FallingStar/.
 
 Checks (one PASS/FAIL line each): the shader manifest, the include rule, glslc + spirv-val for both macro
-variants, the push-constant block of every stage against src/Core/Gpu/PlasmaPush.cs, the sheath vertex
-inputs against src/Core/Geometry/PlasmaVertex.cs, the stage interfaces, and the constants shared between
-PlasmaCore.glsl and C#. SPIR-V and reflection JSON go to artifacts/spv/.
+variants, the push-constant block of every stage against src/Core/Gpu/PlasmaPush.cs, the sheath and spark
+vertex inputs against src/Core/Geometry/PlasmaVertex.cs, the stage interfaces, and the constants shared between
+PlasmaCore.glsl / PlasmaSparks.glsl and C#. SPIR-V and reflection JSON go to artifacts/spv/.
 
 Usage: python3 tools/check_shaders.py [--root <repo root>]
 Needs glslc, spirv-val and spirv-cross from the Vulkan SDK ($VULKAN_SDK/bin, PATH or ~/VulkanSDK/*/<os>/bin).
@@ -38,6 +38,7 @@ SHADER_DIR = "Assets/Shaders"
 INCLUDE_DIR = "Assets/Shaders/Content/FallingStar"
 INCLUDE_PREFIX = "Content/FallingStar/"
 CORE_GLSL = "Assets/Shaders/Content/FallingStar/PlasmaCore.glsl"
+SPARKS_GLSL = "Assets/Shaders/Content/FallingStar/PlasmaSparks.glsl"
 PUSH_CS = "src/Core/Gpu/PlasmaPush.cs"
 VERTEX_CS = "src/Core/Geometry/PlasmaVertex.cs"
 PUSH_BUILDER_CS = "src/Core/Gpu/PlasmaPushBuilder.cs"
@@ -46,6 +47,9 @@ FLOW_FRAME_CS = "src/Core/Geometry/FlowFrame.cs"
 SHEATH_VERT = "Plasma.vert"
 WAKE_VERT = "PlasmaWake.vert"
 PLASMA_FRAG = "Plasma.frag"
+SPARK_VERT = "PlasmaSparks.vert"
+SPARK_FRAG = "PlasmaSparks.frag"
+REQUIRED_STAGES = (SHEATH_VERT, WAKE_VERT, PLASMA_FRAG, SPARK_VERT, SPARK_FRAG)
 
 VARIANTS = (("default", []), ("RAY_QUERIES_SUPPORTED", ["-DRAY_QUERIES_SUPPORTED"]))
 PUSH_SIZE = 128
@@ -201,8 +205,9 @@ def strip_csharp(text: str) -> str:
 
 
 def evaluate_int(expression: str, constants: dict[str, int] | None = None) -> int:
-    """Evaluate a C#/GLSL integer constant expression made of literals, + - * / ( ) and known names."""
-    expression = re.sub(r"(?<=\d)[uUlL]+\b", "", expression.strip())
+    """Evaluate a C#/GLSL integer constant expression made of literals (decimal or hex, with or without a u/l
+    suffix), + - * / ( ) and known names."""
+    expression = re.sub(r"\b(0[xX][0-9A-Fa-f]+|\d+)[uUlL]+\b", r"\1", expression.strip())
     try:
         tree = ast.parse(expression, mode="eval")
     except SyntaxError as exc:
@@ -525,9 +530,10 @@ def check_manifest(root: Path, report: Reporter) -> list[Path]:
         report.check(True, f"{description}: exists, stage {posix.suffix[1:]}")
         paths.append(root / raw)
     names = {path.name for path in paths}
-    for required in (SHEATH_VERT, WAKE_VERT, PLASMA_FRAG):
+    for required in REQUIRED_STAGES:
         if required not in names:
-            report.fail(f"{SHADER_MANIFEST} declares {SHADER_DIR}/{required}", "the renderer needs all three stages")
+            report.fail(f"{SHADER_MANIFEST} declares {SHADER_DIR}/{required}",
+                        f"the renderer needs all {len(REQUIRED_STAGES)} stages")
     return paths
 
 
@@ -753,6 +759,11 @@ def check_interfaces(reflections: dict[tuple[str, str], dict], vertex: CsStruct 
                             else f"inputs {show(interface(r, 'inputs'))}")
     report.check(not problems, f"{SHEATH_VERT}: vertex inputs are locations 0..3 = "
                  + ", ".join(t for _, t in EXPECTED_SHEATH_INPUTS) + " (both variants)", "\n      ".join(problems))
+    # The spark draw binds the same PlasmaVertex stream, at instance rate: one emitter vertex per spark.
+    problems = each_variant(SPARK_VERT, lambda r: None if interface(r, "inputs") == expected
+                            else f"inputs {show(interface(r, 'inputs'))}")
+    report.check(not problems, f"{SPARK_VERT}: vertex inputs are the sheath's, locations 0..3 = "
+                 + ", ".join(t for _, t in EXPECTED_SHEATH_INPUTS) + " (both variants)", "\n      ".join(problems))
 
     if vertex is not None:
         problems = []
@@ -792,10 +803,22 @@ def check_interfaces(reflections: dict[tuple[str, str], dict], vertex: CsStruct 
                      + ", ".join(f"loc{location} {glsl_type}" for location, glsl_type, _ in shown),
                      "\n      ".join(problems))
 
-    problems = each_variant(PLASMA_FRAG, lambda r: None if interface(r, "outputs") == [(0, "vec4", ())]
-                            else f"outputs {show(interface(r, 'outputs'))}")
-    report.check(not problems, f"{PLASMA_FRAG}: one colour output, location 0 vec4 (both variants)",
+    spark_inputs = {variant: interface(reflections[(SPARK_FRAG, variant)], "inputs")
+                    for variant, _ in VARIANTS if (SPARK_FRAG, variant) in reflections}
+    problems = each_variant(SPARK_VERT, lambda r: (
+        f"{SPARK_FRAG} not compiled" if not spark_inputs else
+        None if all(interface(r, "outputs") == inputs for inputs in spark_inputs.values())
+        else f"outputs {show(interface(r, 'outputs'))} vs {SPARK_FRAG} inputs {show(next(iter(spark_inputs.values())))}"))
+    shown = next(iter(spark_inputs.values()), [])
+    report.check(not problems and bool(shown), f"{SPARK_VERT} outputs == {SPARK_FRAG} inputs by location and type: "
+                 + ", ".join(f"loc{location} {glsl_type}" for location, glsl_type, _ in shown),
                  "\n      ".join(problems))
+
+    for stage in (PLASMA_FRAG, SPARK_FRAG):
+        problems = each_variant(stage, lambda r: None if interface(r, "outputs") == [(0, "vec4", ())]
+                                else f"outputs {show(interface(r, 'outputs'))}")
+        report.check(not problems, f"{stage}: one colour output, location 0 vec4 (both variants)",
+                     "\n      ".join(problems))
 
 
 def check_no_descriptors(reflections: dict[tuple[str, str], dict], report: Reporter) -> None:
@@ -838,6 +861,18 @@ def check_constants(root: Path, report: Reporter) -> None:
             report.fail(f"{CORE_GLSL} defines {glsl_name} as 'const vec3 {glsl_name} = vec3(...)'")
         except (CheckError, OSError, UnicodeDecodeError) as exc:
             report.fail(f"{glsl_name} agrees with FlowFrame.{cs_name}", str(exc))
+    try:
+        spark_ints, _, _ = glsl_constants(root / SPARKS_GLSL)
+        glsl_count = spark_ints["FS_SPARK_VERTEX_COUNT"]
+        cs_count = cs_const(root / PUSH_BUILDER_CS, "PlasmaPushBuilder", "SparkVertexCount")
+        quads = spark_ints["FS_SPARK_QUADS"]
+        report.check(glsl_count == cs_count == 6 * quads, f"FS_SPARK_VERTEX_COUNT ({glsl_count}) == PlasmaPushBuilder."
+                     f"SparkVertexCount ({cs_count}) == 6 * FS_SPARK_QUADS ({quads} quads of two triangles)",
+                     "the spark vertex stage builds its quads from gl_VertexIndex, six vertices each")
+    except KeyError:
+        report.fail(f"{SPARKS_GLSL} defines 'const int FS_SPARK_VERTEX_COUNT'")
+    except (CheckError, OSError, UnicodeDecodeError) as exc:
+        report.fail("spark vertex count agrees between GLSL and C#", str(exc))
 
 
 def main(argv: list[str] | None = None) -> int:

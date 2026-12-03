@@ -21,7 +21,7 @@ internal static class AgentCommands
 {
     [AgentCommand(
         "fallingstar.state",
-        Summary = "What the re-entry effect is doing: whether the mod is running, the entry it computed for the controlled vehicle (air, shock, wall temperature, whether it drew), every vehicle that has effect state, the renderer and the mesh bakes.")]
+        Summary = "What the re-entry effect is doing: whether the mod is running, the entry it computed for the controlled vehicle (air, shock, wall temperature, whether it drew, the wake column's size and slant, debris streak rate and sparks submitted), every vehicle that has effect state (with its spark emitters), the renderer and the mesh bakes.")]
     internal static string State() => Runtime().AgentState();
 
     [AgentCommand(
@@ -33,6 +33,7 @@ internal static class AgentCommands
             "intensity:number - shock layer and wake brightness, 0 to 3",
             "trailLength:number - wake length, 0 to 3",
             "hullGlow:number - hull incandescence, 0 to 2",
+            "debris:number - debris streaks breaking off the hot hull, 0 to 2",
             "quality:string - Low, Medium or High",
             "castLight:bool - one point light per glowing vehicle",
             "debugTimings:bool - measure the frame hook (reported by fallingstar.state)",
@@ -43,6 +44,12 @@ internal static class AgentCommands
             "reset:bool - restore every setting to its default first",
         ])]
     internal static string Settings(string parameters) => Runtime().AgentSettings(parameters);
+
+    [AgentCommand(
+        "fallingstar.animate",
+        Summary = "Advances the effect's animation by a number of seconds on the next frame, also while the simulation is paused. Paused, a picture after each step gives frames a known time apart with nothing else changing, which is how the speed of the motion is looked at.",
+        Params = ["seconds:number - how far to advance, 0 to 60 (e.g. 0.0333 for one frame at 30 fps)"])]
+    internal static string Animate(string parameters) => Runtime().AgentAnimate(parameters);
 
     private static ReentryRuntime Runtime() =>
         GameHooks.Runtime ?? throw new InvalidOperationException(

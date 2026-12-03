@@ -92,6 +92,43 @@ public static class PlasmaPacking
         return (uint)Math.Clamp((int)Math.Round(value / scale), 0, MantissaMax);
     }
 
+    /// <summary>Largest slope <see cref="PackWakeLeave"/> holds.</summary>
+    public const float WakeSlopeMax = 4f;
+
+    /// <summary>Largest rise <see cref="PackWakeLeave"/> holds, in major semi-axes.</summary>
+    public const float WakeRiseMax = 8f;
+
+    private const int SlopeLevel = 511;
+    private const int RiseSteps = 4095;
+
+    /// <summary>
+    /// Packs where the wake leaves the body, for the wake draw (it takes the place of the hull colour, which the
+    /// wake does not use): bits 0-9 and 10-19 the slopes along the major and minor axis, 511 being level and one
+    /// step <see cref="WakeSlopeMax"/> / 511; bits 20-31 the rise in major semi-axes, one step
+    /// <see cref="WakeRiseMax"/> / 4095.
+    /// </summary>
+    public static uint PackWakeLeave(float slopeMajor, float slopeMinor, float riseInMajors)
+    {
+        uint rise = Quantize(riseInMajors * (RiseSteps / WakeRiseMax), RiseSteps);
+        return (rise << 20) | (SlopeBits(slopeMinor) << 10) | SlopeBits(slopeMajor);
+    }
+
+    /// <summary>Inverse of <see cref="PackWakeLeave"/>, as the shader computes it.</summary>
+    public static (float SlopeMajor, float SlopeMinor, float RiseInMajors) UnpackWakeLeave(uint packed)
+    {
+        return (
+            ((int)(packed & 1023u) - SlopeLevel) * (WakeSlopeMax / SlopeLevel),
+            ((int)((packed >> 10) & 1023u) - SlopeLevel) * (WakeSlopeMax / SlopeLevel),
+            (packed >> 20) * (WakeRiseMax / RiseSteps));
+    }
+
+    private static uint SlopeBits(float slope)
+    {
+        if (!float.IsFinite(slope)) return SlopeLevel;
+        float steps = MathF.Round(Math.Clamp(slope, -WakeSlopeMax, WakeSlopeMax) * (SlopeLevel / WakeSlopeMax));
+        return (uint)(SlopeLevel + (int)steps);
+    }
+
     private static uint Quantize(float value, int max)
     {
         return float.IsFinite(value) ? (uint)Math.Clamp((int)MathF.Round(value), 0, max) : 0u;
