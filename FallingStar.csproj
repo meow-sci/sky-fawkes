@@ -1,0 +1,72 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>FallingStar</AssemblyName>
+    <RootNamespace>FallingStar</RootNamespace>
+    <Version>0.1.0</Version>
+    <Description>Atmospheric re-entry plasma visual effects for KSA.</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**</DefaultItemExcludes>
+    <GenerateDependencyFile>true</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <CreateModZip Condition="'$(CreateModZip)' == ''">true</CreateModZip>
+    <ModStageDir>$(MSBuildProjectDirectory)/artifacts/stage/falling-star</ModStageDir>
+    <ModArchive>$(MSBuildProjectDirectory)/artifacts/dist/falling-star-$(Version).zip</ModArchive>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/**/*.cs" />
+    <PackageReference Include="StarMap.API" Version="0.3.6" PrivateAssets="all" IncludeAssets="compile;build;analyzers" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.2" PrivateAssets="all" IncludeAssets="compile;build;analyzers" />
+  </ItemGroup>
+  <ItemGroup>
+    <HostAssembly Include="KSA;Brutal.Core;Brutal.Numerics;Brutal.Collections;Brutal.Memory;Brutal.Strings;Brutal.Maths;Brutal.ImGui;Brutal.ImGui.Abstractions;Brutal.Glfw;Brutal.Render.Common;Brutal.Vulkan;Brutal.Vulkan.Abstractions;Brutal.Vulkan.Vma;Brutal.ShaderC;Planet.Core;Planet.Render.Core" />
+    <Reference Include="@(HostAssembly)">
+      <HintPath>$(KSAFolder)/%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="ValidateHostReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(KSAFolder)/%(HostAssembly.Identity).dll')" Text="Missing KSA reference %(HostAssembly.Identity).dll. Set KSA_DLL_DIR or KSAFolder to the complete 2026.11.25.5949 snapshot DLL directory." />
+  </Target>
+  <Target Name="BuildModDistribution" AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_StageFile Include="$(TargetPath);$(TargetDir)$(AssemblyName).deps.json;$(MSBuildProjectDirectory)/mod.toml;$(MSBuildProjectDirectory)/LICENSE" />
+      <_StageAsset Include="$(MSBuildProjectDirectory)/Assets/**/*.xml;$(MSBuildProjectDirectory)/Assets/**/*.png;$(MSBuildProjectDirectory)/Assets/**/*.vert;$(MSBuildProjectDirectory)/Assets/**/*.frag;$(MSBuildProjectDirectory)/Assets/**/*.glsl" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(_StageFile.Identity)')" Text="Required stage file missing: %(_StageFile.Identity)" />
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)/Assets/falling-star.xml')" Text="Required asset manifest Assets/falling-star.xml missing." />
+    <PropertyGroup>
+      <_ManifestVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/mod.toml')), '(?m)^version\s*=\s*&quot;([^&quot;]+)&quot;\s*$').Groups[1].Value)</_ManifestVersion>
+    </PropertyGroup>
+    <Error Condition="'$(_ManifestVersion)' != '$(Version)'" Text="mod.toml version '$(_ManifestVersion)' must match project Version '$(Version)' before building the distribution." />
+    <RemoveDir Directories="$(ModStageDir)" />
+    <MakeDir Directories="$(ModStageDir)" />
+    <Copy SourceFiles="@(_StageFile)" DestinationFolder="$(ModStageDir)" />
+    <Copy SourceFiles="@(_StageAsset)" DestinationFiles="@(_StageAsset->'$(ModStageDir)/Assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Delete Files="$(ModArchive);$(ModArchive).sha256" />
+    <Message Importance="high" Text="Built installable mod: $(ModStageDir)" />
+  </Target>
+  <Target Name="ZipModDistribution" AfterTargets="BuildModDistribution"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and '$(CreateModZip)' == 'true'">
+    <PropertyGroup>
+      <_ModArchiveRoot>$(IntermediateOutputPath)mod-package</_ModArchiveRoot>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_ModArchiveRoot)" />
+    <MakeDir Directories="$(_ModArchiveRoot)/falling-star;$(MSBuildProjectDirectory)/artifacts/dist" />
+    <Copy SourceFiles="@(_StageFile)" DestinationFolder="$(_ModArchiveRoot)/falling-star" />
+    <Copy SourceFiles="@(_StageAsset)" DestinationFiles="@(_StageAsset->'$(_ModArchiveRoot)/falling-star/Assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <ZipDirectory SourceDirectory="$(_ModArchiveRoot)" DestinationFile="$(ModArchive)" Overwrite="true" />
+    <GetFileHash Files="$(ModArchive)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_ModArchiveHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(ModArchive).sha256" Lines="@(_ModArchiveHash->'%(FileHash)  %(Filename)%(Extension)')" Overwrite="true" Encoding="ASCII" />
+    <Message Importance="high" Text="Built mod archive: $(ModArchive)" />
+  </Target>
+  <Target Name="CleanModDistribution" AfterTargets="Clean" Condition="'$(Configuration)' == 'Release'">
+    <RemoveDir Directories="$(ModStageDir);$(IntermediateOutputPath)mod-package" />
+    <Delete Files="$(ModArchive);$(ModArchive).sha256" />
+  </Target>
+</Project>

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/core/">
+    <Project Path="tests/core/FallingStar.CoreChecks.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/PreviewData/PreviewData.csproj" />
+    <Project Path="tools/PreviewScenarios/PreviewScenarios.csproj" />
+  </Folder>
+  <Project Path="FallingStar.csproj" />
+</Solution>

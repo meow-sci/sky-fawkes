@@ -1,0 +1,294 @@
+using FallingStar.CoreChecks;
+using FallingStar.Settings;
+
+namespace FallingStar.Checks;
+
+/// <summary>Checks for src/Core/Settings: defaults, validation, JSON round trip, tolerant loading, atomic save
+/// and the debounced autosaver.</summary>
+public static class SettingsChecks
+{
+    public static void Run(CheckRunner checks)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "falling-star-settings-checks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            checks.Group("settings: defaults", () => Defaults(checks));
+            checks.Group("settings: validation", () => Validation(checks));
+            checks.Group("settings: round trip", () => RoundTrip(checks, root));
+            checks.Group("settings: missing and partial files", () => PartialFiles(checks, root));
+            checks.Group("settings: corrupt files", () => CorruptFiles(checks, root));
+            checks.Group("settings: atomic save", () => AtomicSave(checks, root));
+            checks.Group("settings: autosaver", () => Autosaver(checks, root));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Best effort: the OS cleans the temp folder eventually.
+            }
+        }
+    }
+
+    private static void Defaults(CheckRunner checks)
+    {
+        var s = new FallingStarSettings();
+        checks.Check(s.Enabled, "enabled by default");
+        checks.Check(s.Intensity == 1f && s.TrailLength == 1f && s.HullGlow == 1f, "intensity, trail length and hull glow default to 1");
+        checks.Check(s.Quality == PlasmaQuality.Medium, "quality defaults to Medium");
+        checks.Check(s.CastLight, "cast light defaults to on");
+        checks.Check(!s.DebugTimings, "debug timings default to off");
+        checks.Check(!s.PreviewEnabled, "preview defaults to off");
+        checks.Check(s.PreviewFlow == PreviewFlow.Velocity, "preview flow defaults to along the velocity");
+        checks.Check(s.PreviewSpeedKms is >= FallingStarSettings.MinPreviewSpeedKms and <= FallingStarSettings.MaxPreviewSpeedKms,
+            "preview speed default is in range");
+        checks.Check(s.PreviewDensity is >= FallingStarSettings.MinPreviewDensity and <= FallingStarSettings.MaxPreviewDensity,
+            "preview density default is in range");
+
+        checks.Check(QualityProfile.For(PlasmaQuality.Low) == new QualityProfile(4, 3, 64), "Low is 4 layers, 3 tubes, bake 64");
+        checks.Check(QualityProfile.For(PlasmaQuality.Medium) == new QualityProfile(6, 4, 96), "Medium is 6 layers, 4 tubes, bake 96");
+        checks.Check(QualityProfile.For(PlasmaQuality.High) == new QualityProfile(8, 5, 128), "High is 8 layers, 5 tubes, bake 128");
+        checks.Check(QualityProfile.For((PlasmaQuality)42) == QualityProfile.For(PlasmaQuality.Medium), "an unknown quality profiles as Medium");
+
+        var untouched = new FallingStarSettings();
+        untouched.Validate();
+        checks.Check(untouched.PersistedEquals(new FallingStarSettings()), "defaults survive Validate unchanged");
+    }
+
+    private static void Validation(CheckRunner checks)
+    {
+        var s = new FallingStarSettings
+        {
+            Intensity = 9f,
+            TrailLength = -1f,
+            HullGlow = 2.5f,
+            PreviewSpeedKms = 0.1f,
+            PreviewDensity = 5f,
+        };
+        s.Validate();
+        checks.Check(s.Intensity == FallingStarSettings.MaxIntensity, $"intensity clamps to 3 (got {s.Intensity})");
+        checks.Check(s.TrailLength == 0f, $"trail length clamps to 0 (got {s.TrailLength})");
+        checks.Check(s.HullGlow == FallingStarSettings.MaxHullGlow, $"hull glow clamps to 2 (got {s.HullGlow})");
+        checks.Check(s.PreviewSpeedKms == FallingStarSettings.MinPreviewSpeedKms, $"preview speed clamps to 0.5 km/s (got {s.PreviewSpeedKms})");
+        checks.Check(s.PreviewDensity == FallingStarSettings.MaxPreviewDensity, $"preview density clamps to 1 (got {s.PreviewDensity})");
+
+        var bad = new FallingStarSettings
+        {
+            Intensity = float.NaN,
+            TrailLength = float.PositiveInfinity,
+            HullGlow = float.NegativeInfinity,
+            PreviewSpeedKms = float.NaN,
+            PreviewDensity = float.NaN,
+            Quality = (PlasmaQuality)7,
+            PreviewFlow = (PreviewFlow)(-3),
+        };
+        bad.Validate();
+        checks.Check(bad.Intensity == FallingStarSettings.DefaultIntensity
+                     && bad.TrailLength == FallingStarSettings.DefaultTrailLength
+                     && bad.HullGlow == FallingStarSettings.DefaultHullGlow,
+            "non-finite look values fall back to their defaults");
+        checks.Check(bad.PreviewSpeedKms == FallingStarSettings.DefaultPreviewSpeedKms
+                     && bad.PreviewDensity == FallingStarSettings.DefaultPreviewDensity,
+            "non-finite preview values fall back to their defaults");
+        checks.Check(bad.Quality == PlasmaQuality.Medium, "an unknown quality becomes Medium");
+        checks.Check(bad.PreviewFlow == PreviewFlow.Velocity, "an unknown preview flow becomes Velocity");
+
+        var reset = new FallingStarSettings { Enabled = false, Intensity = 2f, PreviewEnabled = true, Quality = PlasmaQuality.High };
+        reset.ResetToDefaults();
+        checks.Check(reset.PersistedEquals(new FallingStarSettings()) && !reset.PreviewEnabled, "reset restores every default, preview off");
+    }
+
+    private static void RoundTrip(CheckRunner checks, string root)
+    {
+        string path = Path.Combine(root, "round-trip", SettingsFile.FileName);
+        var s = new FallingStarSettings
+        {
+            Enabled = false,
+            Intensity = 2.25f,
+            TrailLength = 0.5f,
+            HullGlow = 1.75f,
+            Quality = PlasmaQuality.High,
+            CastLight = false,
+            DebugTimings = true,
+            PreviewEnabled = true,
+            PreviewSpeedKms = 11.5f,
+            PreviewDensity = 3.5e-6f,
+            PreviewFlow = PreviewFlow.BellyFirst,
+        };
+        SettingsFile.Save(s, path);
+        checks.Check(File.Exists(path), "save creates the folder and the file");
+        string text = File.ReadAllText(path);
+        checks.Check(!text.Contains("PreviewEnabled", StringComparison.Ordinal), "the preview switch is never written");
+        checks.Check(text.Contains("\"High\"", StringComparison.Ordinal) && text.Contains("\"BellyFirst\"", StringComparison.Ordinal),
+            "enums are written by name");
+
+        FallingStarSettings loaded = SettingsFile.Load(path, out string? notice);
+        checks.Check(notice is null, $"a clean file loads without a notice ({notice})");
+        checks.Check(loaded.PersistedEquals(s), "every saved value round-trips exactly");
+        checks.Check(!loaded.PreviewEnabled, "preview loads as off");
+    }
+
+    private static void PartialFiles(CheckRunner checks, string root)
+    {
+        string folder = Path.Combine(root, "partial");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, SettingsFile.FileName);
+
+        FallingStarSettings missing = SettingsFile.Load(path, out string? notice);
+        checks.Check(missing.PersistedEquals(new FallingStarSettings()) && notice is null, "a missing file gives defaults quietly");
+        checks.Check(!File.Exists(path), "loading a missing file does not create one");
+
+        File.WriteAllText(path, "{ \"Intensity\": 2.5, \"SomethingFromTheFuture\": { \"x\": [1, 2] } }");
+        FallingStarSettings partial = SettingsFile.Load(path, out notice);
+        checks.Check(partial.Intensity == 2.5f, "a partial file keeps the values it has");
+        checks.Check(partial.TrailLength == 1f && partial.Quality == PlasmaQuality.Medium && partial.Enabled,
+            "a partial file fills the rest with defaults");
+        checks.Check(notice is null && !File.Exists(path + SettingsFile.CorruptSuffix), "unknown fields are ignored, not treated as corruption");
+
+        File.WriteAllText(path, "{ \"quality\": \"ultra\", \"PreviewFlow\": 99, \"HullGlow\": 0.25, \"Intensity\": 40 }");
+        FallingStarSettings repaired = SettingsFile.Load(path, out notice);
+        checks.Check(repaired.Quality == PlasmaQuality.Medium, "an unknown quality name loads as Medium");
+        checks.Check(repaired.PreviewFlow == PreviewFlow.Velocity, "an unknown preview flow number loads as Velocity");
+        checks.Check(repaired.HullGlow == 0.25f, "other fields survive a bad enum (case-insensitive names)");
+        checks.Check(repaired.Intensity == FallingStarSettings.MaxIntensity, "out-of-range values are clamped on load");
+        checks.Check(notice is null, "repairable values are not reported as corruption");
+
+        File.WriteAllText(path, "{ \"Intensity\": \"NaN\", \"TrailLength\": \"2\", \"quality\": \"low\" }");
+        FallingStarSettings named = SettingsFile.Load(path, out _);
+        checks.Check(named.Intensity == FallingStarSettings.DefaultIntensity, "a NaN value loads as its default");
+        checks.Check(named.TrailLength == 2f, "numbers written as strings are accepted");
+        checks.Check(named.Quality == PlasmaQuality.Low, "enum names are case-insensitive");
+    }
+
+    private static void CorruptFiles(CheckRunner checks, string root)
+    {
+        string folder = Path.Combine(root, "corrupt");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, SettingsFile.FileName);
+
+        const string garbage = "{ \"Intensity\": 2.0, \"Enab";
+        File.WriteAllText(path, garbage);
+        FallingStarSettings loaded = SettingsFile.Load(path, out string? notice);
+        checks.Check(loaded.PersistedEquals(new FallingStarSettings()), "a truncated file gives defaults");
+        checks.Check(notice is not null, "a truncated file is reported");
+        string aside = path + SettingsFile.CorruptSuffix;
+        checks.Check(File.Exists(aside) && File.ReadAllText(aside) == garbage, "the truncated file is kept aside unchanged");
+        checks.Check(File.Exists(path) && SettingsFile.Load(path, out string? second).PersistedEquals(new FallingStarSettings()) && second is null,
+            "a clean defaults file replaces it");
+
+        File.WriteAllText(path, "[1, 2, 3]");
+        FallingStarSettings array = SettingsFile.Load(path, out notice);
+        checks.Check(array.PersistedEquals(new FallingStarSettings()) && notice is not null, "a JSON array is treated as corrupt");
+        checks.Check(File.ReadAllText(aside) == "[1, 2, 3]", "a newer corrupt file replaces the older kept copy");
+
+        File.WriteAllText(path, "null");
+        checks.Check(SettingsFile.Load(path, out notice).PersistedEquals(new FallingStarSettings()) && notice is not null,
+            "a JSON null is treated as corrupt");
+
+        File.WriteAllText(path, "");
+        checks.Check(SettingsFile.Load(path, out notice).PersistedEquals(new FallingStarSettings()) && notice is not null,
+            "an empty file is treated as corrupt");
+
+        File.WriteAllText(path, "{ \"Intensity\": { \"nested\": true } }");
+        checks.Check(SettingsFile.Load(path, out notice).PersistedEquals(new FallingStarSettings()) && notice is not null,
+            "a wrongly typed value is treated as corrupt");
+        checks.Check(!File.Exists(path + SettingsFile.TemporarySuffix), "recovery leaves no temporary file");
+    }
+
+    private static void AtomicSave(CheckRunner checks, string root)
+    {
+        string folder = Path.Combine(root, "atomic");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, SettingsFile.FileName);
+        string temporary = path + SettingsFile.TemporarySuffix;
+
+        File.WriteAllText(temporary, "left over from a crash");
+        SettingsFile.Save(new FallingStarSettings { Intensity = 0.75f }, path);
+        checks.Check(!File.Exists(temporary), "save leaves no temporary file (and clears a stale one)");
+        checks.Check(SettingsFile.Load(path, out _).Intensity == 0.75f, "the saved file holds the new values");
+
+        SettingsFile.Save(new FallingStarSettings { Intensity = 1.5f }, path);
+        checks.Check(SettingsFile.Load(path, out _).Intensity == 1.5f && !File.Exists(temporary), "save replaces an existing file");
+        checks.Check(Directory.GetFiles(folder).Length == 1, "only the settings file remains in the folder");
+
+        var invalid = new FallingStarSettings { Intensity = float.NaN, Quality = (PlasmaQuality)9 };
+        SettingsFile.Save(invalid, path);
+        FallingStarSettings repaired = SettingsFile.Load(path, out _);
+        checks.Check(repaired.Intensity == FallingStarSettings.DefaultIntensity && repaired.Quality == PlasmaQuality.Medium,
+            "save validates before writing");
+
+        string blocked = Path.Combine(folder, "blocked");
+        Directory.CreateDirectory(blocked);
+        bool threw = false;
+        try
+        {
+            SettingsFile.Save(new FallingStarSettings(), blocked);
+        }
+        catch (IOException)
+        {
+            threw = true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            threw = true;
+        }
+
+        checks.Check(threw, "saving over a directory throws");
+        checks.Check(!File.Exists(blocked + SettingsFile.TemporarySuffix), "a failed save removes its temporary file");
+    }
+
+    private static void Autosaver(CheckRunner checks, string root)
+    {
+        string folder = Path.Combine(root, "autosave");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, SettingsFile.FileName);
+        var settings = new FallingStarSettings();
+        var saver = new SettingsAutosaver(path, settings);
+
+        checks.Check(!saver.Observe(settings, 0.0) && !File.Exists(path), "nothing is written while nothing changed");
+
+        settings.Intensity = 2f;
+        checks.Check(!saver.Observe(settings, 10.0), "a fresh change is not written at once");
+        checks.Check(saver.HasPendingChanges, "the change is pending");
+        settings.Intensity = 2.5f;
+        checks.Check(!saver.Observe(settings, 10.8), "a further change restarts the quiet period");
+        checks.Check(!saver.Observe(settings, 11.5), "still inside the quiet period after the last change");
+        checks.Check(saver.Observe(settings, 11.9) && File.Exists(path), "written once the change has been quiet for a second");
+        checks.Check(SettingsFile.Load(path, out _).Intensity == 2.5f, "the latest value was written");
+        checks.Check(!saver.Observe(settings, 20.0) && saver.SaveCount == 1, "no second write without a change");
+
+        settings.TrailLength = 0.5f;
+        saver.Observe(settings, 30.0);
+        settings.TrailLength = 1f;
+        checks.Check(!saver.Observe(settings, 30.2) && !saver.HasPendingChanges, "a change undone before saving is not written");
+
+        settings.PreviewEnabled = true;
+        checks.Check(!saver.Observe(settings, 40.0) && !saver.HasPendingChanges, "the session-only preview switch never triggers a write");
+
+        settings.HullGlow = 0.5f;
+        saver.Observe(settings, 50.0);
+        checks.Check(saver.Flush(settings) && SettingsFile.Load(path, out _).HullGlow == 0.5f, "flush writes a pending change at once");
+        checks.Check(saver.Flush(settings) && saver.SaveCount == 2, "flush without a change does not write");
+        checks.Check(!File.Exists(path + SettingsFile.TemporarySuffix), "autosave leaves no temporary file");
+
+        // Steady state: observing an unchanged object must not allocate (it runs every frame).
+        saver.Observe(settings, 60.0);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++) saver.Observe(settings, 61.0 + i);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        checks.Check(allocated == 0, $"observing unchanged settings allocates nothing (got {allocated} bytes)");
+
+        string blocked = Path.Combine(folder, "blocked");
+        Directory.CreateDirectory(blocked);
+        var failing = new SettingsAutosaver(blocked, new FallingStarSettings());
+        var changed = new FallingStarSettings { Intensity = 0.25f };
+        failing.Observe(changed, 0.0);
+        checks.Check(!failing.Observe(changed, 2.0) && failing.LastError is not null, "a failed write is reported, not thrown");
+        checks.Check(!failing.Observe(changed, 3.0), "a failed write waits before retrying");
+        checks.Check(!failing.Flush(changed) && failing.HasPendingChanges, "flush reports the failure and keeps the change pending");
+    }
+}

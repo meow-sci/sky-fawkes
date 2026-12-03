@@ -1,0 +1,99 @@
+using System.Numerics;
+
+namespace FallingStar.Gpu;
+
+/// <summary>Bit packing shared with the shader (<c>fsUnpackColor</c> and <c>fsTune*</c> in PlasmaCore.glsl).</summary>
+public static class PlasmaPacking
+{
+    /// <summary>Largest radiance a packed colour can hold per channel.</summary>
+    public const float MaxRadiance = 65408f;
+
+    /// <summary>Largest value of the 4-bit layer field: shell count + 1.</summary>
+    public const int MaxLayers = 15;
+
+    /// <summary>Wake neck ratio represented by one step of its 6-bit field.</summary>
+    public const float NeckStep = 0.025f;
+
+    private const int MantissaBits = 9;
+    private const int MantissaMax = (1 << MantissaBits) - 1;
+    private const int ExponentBias = 15;
+    private const int ExponentMax = 31;
+
+    /// <summary>
+    /// Packs a linear HDR colour into 32 bits: three 9-bit mantissas sharing one 5-bit exponent, so that
+    /// <c>channel = mantissa * 2^(exponent - 24)</c>. Negative and non-finite channels become 0.
+    /// </summary>
+    public static uint PackRadiance(Vector3 rgb)
+    {
+        float r = Sanitize(rgb.X);
+        float g = Sanitize(rgb.Y);
+        float b = Sanitize(rgb.Z);
+        float peak = MathF.Max(r, MathF.Max(g, b));
+        if (peak <= 0f)
+        {
+            return 0u;
+        }
+
+        int exponent = Math.Max(-ExponentBias - 1, (int)MathF.Floor(MathF.Log2(peak))) + 1 + ExponentBias;
+        exponent = Math.Clamp(exponent, 0, ExponentMax);
+        double scale = Math.ScaleB(1.0, exponent - ExponentBias - MantissaBits);
+        if ((int)Math.Round(peak / scale) > MantissaMax && exponent < ExponentMax)
+        {
+            exponent++;
+            scale *= 2.0;
+        }
+
+        uint mr = Mantissa(r, scale);
+        uint mg = Mantissa(g, scale);
+        uint mb = Mantissa(b, scale);
+        return ((uint)exponent << 27) | (mb << 18) | (mg << 9) | mr;
+    }
+
+    /// <summary>Inverse of <see cref="PackRadiance"/>, as the shader computes it.</summary>
+    public static Vector3 UnpackRadiance(uint packed)
+    {
+        float scale = MathF.ScaleB(1f, (int)(packed >> 27) - ExponentBias - MantissaBits);
+        return new Vector3(packed & MantissaMax, (packed >> 9) & MantissaMax, (packed >> 18) & MantissaMax) * scale;
+    }
+
+    /// <summary>
+    /// Packs the tuning bits. <paramref name="layers"/> is the shell count + 1 (the sheath's skin layer counts as
+    /// the extra one), 2..15. <paramref name="raggedness"/> and <paramref name="contrast"/> are 0..1,
+    /// <paramref name="neckRatio"/> is 0..1.575 and <paramref name="seed"/> is 0..255.
+    /// </summary>
+    public static uint PackTune(int layers, float raggedness, float contrast, float neckRatio, int seed)
+    {
+        uint l = (uint)Math.Clamp(layers, 2, MaxLayers);
+        uint r = Quantize(raggedness * 63f, 63);
+        uint c = Quantize(contrast * 63f, 63);
+        uint n = Quantize(neckRatio / NeckStep, 63);
+        uint s = (uint)(seed & 255);
+        return (s << 22) | (n << 16) | (c << 10) | (r << 4) | l;
+    }
+
+    /// <summary>Inverse of <see cref="PackTune"/>, as the shader computes it.</summary>
+    public static (int Layers, float Raggedness, float Contrast, float NeckRatio, int Seed) UnpackTune(uint packed)
+    {
+        return (
+            (int)(packed & 15u),
+            ((packed >> 4) & 63u) / 63f,
+            ((packed >> 10) & 63u) / 63f,
+            ((packed >> 16) & 63u) * NeckStep,
+            (int)((packed >> 22) & 255u));
+    }
+
+    private static float Sanitize(float value)
+    {
+        return float.IsFinite(value) ? Math.Clamp(value, 0f, MaxRadiance) : 0f;
+    }
+
+    private static uint Mantissa(float value, double scale)
+    {
+        return (uint)Math.Clamp((int)Math.Round(value / scale), 0, MantissaMax);
+    }
+
+    private static uint Quantize(float value, int max)
+    {
+        return float.IsFinite(value) ? (uint)Math.Clamp((int)MathF.Round(value), 0, max) : 0u;
+    }
+}

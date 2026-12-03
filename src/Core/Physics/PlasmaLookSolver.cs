@@ -1,0 +1,134 @@
+using System.Numerics;
+using FallingStar.Geometry;
+using FallingStar.Gpu;
+
+namespace FallingStar.Physics;
+
+/// <summary>
+/// The look mapping of DESIGN 4.4: entry state, body footprint and look settings to the appearance and geometry
+/// half of <see cref="PlasmaFrameParams"/>. Pure, allocation-free and thread-safe; never throws, and every output
+/// is finite whatever the input.
+/// </summary>
+public static class PlasmaLookSolver
+{
+    /// <summary>
+    /// Effective nose radius R_n = R_body * clamp((1.5 * bluntness)^2.4, 0.08, 3) (DESIGN 4.4), with R_body the
+    /// footprint's <see cref="FlowFootprint.BodyRadius"/>: a sphere gives its own radius, a blunt heat shield about
+    /// 2.4 times its base radius, a pointed nose a small fraction. 0 when the footprint has no valid radius.
+    /// </summary>
+    public static double NoseRadius(in FlowFootprint footprint)
+    {
+        double cross = footprint.BodyRadius;
+        if (!(cross > 0.0) || !double.IsFinite(cross))
+        {
+            return 0.0;
+        }
+
+        double bluntness = double.IsFinite(footprint.Bluntness) ? Math.Clamp(footprint.Bluntness, 0.0, 1.0) : 0.0;
+        double factor = Math.Clamp(Math.Pow(1.5 * bluntness, 2.4), 0.08, 3.0);
+        return cross * factor;
+    }
+
+    /// <summary>
+    /// Fills the appearance and geometric fields of <paramref name="frame"/>: ReferenceRadius, FrontExtent, Standoff,
+    /// FlankLength, WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, ShockRadiance, WakeRadiance,
+    /// HullRadiance, Raggedness, StreakContrast and NeckRatio. FlowDirection, Phase, SheathLayers, WakeTubes and Seed
+    /// are left to the caller.
+    /// </summary>
+    /// <param name="state">Entry state of this frame.</param>
+    /// <param name="atmosphere">Mixture (for the afterglow colour); null uses a white afterglow.</param>
+    /// <param name="footprint">Body footprint for the current flow direction.</param>
+    /// <param name="stream">Free stream (speed for the wake length, density for the streak contrast).</param>
+    /// <param name="wallTemperature">The lagged wall temperature, K: a wall that has not heated yet does not glow.</param>
+    /// <param name="settings">User look settings.</param>
+    /// <param name="frame">Frame parameters to fill.</param>
+    public static PlasmaLook Solve(
+        in EntryState state,
+        AtmosphereModel atmosphere,
+        in FlowFootprint footprint,
+        in FreeStream stream,
+        double wallTemperature,
+        in LookSettings settings,
+        ref PlasmaFrameParams frame)
+    {
+        float intensity = Setting(settings.Intensity, 10f);
+        float trail = Setting(settings.TrailLength, 10f);
+        float hullGlow = Setting(settings.HullGlow, 10f);
+
+        float brightness = Unit(state.Brightness);
+        float rarefaction = Unit(state.Rarefaction);
+        Vector3 tint = ColorMath.MaxNormalize(state.Tint, Vector3.One);
+
+        // Geometry from the footprint.
+        // Body size from the frontal area, so fins and wings seen edge-on do not inflate the effect; the wake column
+        // is the bounding ellipse of the cross-section shrunk to that area.
+        float reference = Length(footprint.BodyRadius);
+        float wakeScale = footprint.WakeScale;
+        wakeScale = float.IsFinite(wakeScale) ? Math.Clamp(wakeScale, FlowFootprint.MinWakeScale, 1f) : 1f;
+        float major = Length(footprint.MajorRadius) * wakeScale;
+        float minor = Math.Min(Length(footprint.MinorRadius) * wakeScale, major);
+        frame.ReferenceRadius = reference;
+        frame.FrontExtent = Length(footprint.FrontExtent);
+        frame.WakeMajor = major;
+        frame.WakeMinor = minor;
+        frame.WakeAngle = float.IsFinite(footprint.MajorAngle) ? Math.Clamp(footprint.MajorAngle, -MathF.PI, MathF.PI) : 0f;
+        frame.WakeStation = float.IsFinite(footprint.WakeStation) ? Math.Clamp(footprint.WakeStation, -1.0e5f, 1.0e5f) : 0f;
+
+        // Shock layer.
+        bool plasma = brightness > LookTuning.VisibleBrightness && intensity > 0f;
+        float radianceScale = plasma ? MathF.Pow(brightness, LookTuning.RadianceExponent) * intensity : 0f;
+        Vector3 shock = tint * (LookTuning.ShockGain * radianceScale);
+
+        float physicalStandoff = (float)Math.Clamp(Finite(state.Standoff), 0.0, 1.0e6);
+        float meanFreePath = (float)Math.Clamp(Finite(state.MeanFreePath), 0.0, 1.0e6);
+        float standoff = LookTuning.StandoffShock * physicalStandoff + LookTuning.StandoffMeanFreePaths * meanFreePath;
+        standoff = MathF.Min(MathF.Max(standoff, LookTuning.StandoffMin * reference), LookTuning.StandoffMax * reference);
+        frame.Standoff = standoff;
+        frame.FlankLength = reference * (LookTuning.FlankBase + LookTuning.FlankPerBrightness * brightness);
+
+        // Wake: the shock colour relaxing toward the composition's afterglow plus soot from a hot wall.
+        double wall = double.IsFinite(wallTemperature) ? Math.Clamp(wallTemperature, 0.0, 1.0e4) : 0.0;
+        Vector3 afterglow = atmosphere is null ? Vector3.One : ColorMath.MaxNormalize(atmosphere.AfterglowTint, Vector3.One);
+        float soot = LookTuning.SootStrength * Saturate(
+            ((float)wall - LookTuning.SootOnsetTemperature) / (LookTuning.SootFullTemperature - LookTuning.SootOnsetTemperature));
+        afterglow = ColorMath.MaxNormalize(afterglow + LookTuning.SootColor * soot, Vector3.One);
+        Vector3 wakeTint = ColorMath.MaxNormalize(Vector3.Lerp(tint, afterglow, LookTuning.WakeAfterglowMix), Vector3.One);
+        Vector3 wake = wakeTint * (LookTuning.WakeGain * radianceScale);
+
+        double speed = double.IsFinite(stream.Speed) ? Math.Max(stream.Speed, 0.0) : 0.0;
+        float fast = 1f + LookTuning.WakeFastBoost * Saturate((float)((speed - LookTuning.WakeFastOnset) / LookTuning.WakeFastRange));
+        frame.WakeLength = major * (LookTuning.WakeLengthBase + LookTuning.WakeLengthPerBrightness * brightness) * fast * trail;
+        frame.NeckRatio = LookTuning.NeckRatio;
+
+        // Hull incandescence from the lagged wall temperature.
+        float hullLevel = (float)Blackbody.Compress(Blackbody.SceneLuminance(wall)) * hullGlow;
+        Vector3 hull = Blackbody.Color(wall) * hullLevel;
+
+        // Streaks.
+        double density = double.IsFinite(stream.Density) && stream.Density > 0.0 ? stream.Density : 1.0e-30;
+        float dense = Saturate((float)((Math.Log10(density) + LookTuning.ContrastLogOffset) / LookTuning.ContrastLogRange));
+        frame.StreakContrast = Lerp(LookTuning.ContrastThin, LookTuning.ContrastDense, dense) * (1f - LookTuning.ContrastRarefactionCut * rarefaction);
+        frame.Raggedness = Lerp(LookTuning.RaggednessContinuum, LookTuning.RaggednessRarefied, rarefaction);
+
+        frame.ShockRadiance = shock;
+        frame.WakeRadiance = wake;
+        frame.HullRadiance = hull;
+
+        bool visible = plasma || ColorMath.Peak(hull) > LookTuning.VisibleHullRadiance;
+        float light = visible ? LookTuning.LightGain * ColorMath.Peak(shock) : 0f;
+        float scroll = LookTuning.ScrollBase + LookTuning.ScrollPerBrightness * brightness;
+        return new PlasmaLook(visible, scroll, tint, light);
+    }
+
+    private static float Setting(float value, float max) => float.IsFinite(value) ? Math.Clamp(value, 0f, max) : 0f;
+
+    private static float Unit(double value) => double.IsFinite(value) ? (float)Math.Clamp(value, 0.0, 1.0) : 0f;
+
+    private static float Length(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 1.0e5f) : 0f;
+
+    private static double Finite(double value) => double.IsFinite(value) ? value : 0.0;
+
+    private static float Saturate(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 1f) : 0f;
+
+    private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+}

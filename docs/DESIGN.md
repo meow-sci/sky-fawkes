@@ -1,0 +1,460 @@
+# falling-star design
+
+Atmospheric-entry plasma for Kitten Space Agency (KSA) vessels: a glowing shock layer, streaks spilling off the
+hull, a long ragged wake and a hot hull, all driven by the atmosphere the vessel is actually flying through.
+
+This document is the specification the code follows. Background research, with sources, is in `docs/research/`:
+
+| File | Covers |
+| --- | --- |
+| `research/mod-structure.md` | Project scaffold, StarMap loader contract, hooks, settings and UI conventions, check tooling |
+| `research/rendering.md` | KSA render passes, injecting draws, shaders, pipelines, mesh upload, lights |
+| `research/aero-mesh.md` | The game's aero mesh: data, access, threading, frames |
+| `research/atmosphere-data.md` | Atmosphere and mixture data, per-vehicle flight state, equilibrium gas tables |
+| `research/entry-physics.md` | Heating, shock-layer state, visibility, colour by composition |
+
+Target: KSA build 2026.11.25.5949, StarMap.API 0.3.6, Lib.Harmony 2.4.2, .NET 10.
+
+## 1. Rules
+
+- Performance matters more than accuracy. Per vehicle and frame the CPU does a few dozen floating-point
+  operations plus one loop over the plasma mesh vertices; the GPU does two small instanced draws.
+- Everything is original work: code, shaders and assets are written for this mod.
+- Code under `src/Core/` is plain .NET (BCL and `System.Numerics` only). It must never reference `KSA`,
+  `Brutal.*`, `StarMap` or `HarmonyLib`, because the check project links it without the game.
+- Hooks are Harmony prefixes and postfixes only, never transpilers. Every hook body is wrapped in `try`/`catch`;
+  an exception must never reach the game loop. The first GPU-path failure latches the effect off and is logged
+  once.
+- Nothing has been run inside the game yet. Anything that can only be confirmed there is listed in section 9.
+
+## 2. What is drawn
+
+Two additive draws per glowing vehicle per view, both recorded after the game's translucency pass into the scene
+HDR target (before the game's MSAA resolve, bloom and tone mapping), depth-tested against the scene without
+writing depth.
+
+**Sheath.** The vehicle's aero mesh, prepared once per mesh (section 5.1), drawn instanced once per layer. The
+vertex shader does all the shaping:
+
+- Layer 0 is the *skin*: it hugs the hull and carries hull incandescence plus a thin boundary-layer film.
+- Layers 1..N-1 are *shells*, from a tight bright one to a loose dim one. Windward vertices are pushed out along
+  their smooth normal by the shock standoff; leeward vertices are drawn a short way downstream and gathered
+  toward the wake, which makes streaks spilling off shoulders and edges.
+- Heating per vertex is local inclination to the flow, times the baked flow exposure (parts shadowed from the
+  airflow by other parts do not glow), times a sharpness term (noses and leading edges run hotter).
+
+**Wake.** A lattice generated in the vertex shader from the vertex index (no vertex buffers), drawn instanced
+once per nested tube. Its cross-section is the hull's outline seen along the flow, approximated by an ellipse;
+it starts at the hull's widest section, necks in about a diameter behind it, then spreads slowly and frays into
+wisps of different lengths. This is the part that reads as a falling star from a distance.
+
+The fragment stage is shared: streak noise that runs along streamlines, limb-brightened shells that dissolve at
+the silhouette, and a wake that relaxes from the shock-layer colour to its own. Three view-dependent rules keep
+the wake readable from the chase camera, which usually sits in or near it:
+
+- seen along the flow the column brightens (longer path through glowing gas), by at most 1.8 times;
+- a tube that contains the camera is dimmed to a fifth, so the vehicle ahead is not washed out;
+- wake gas within four body radii of the camera thins out (sheath streamers within one), instead of filling the
+  view with a few large bright polygons.
+
+Along its length the wake is hottest where the gas leaves the body and then decays exponentially, so it keeps a
+gradient (white root, coloured body, faint tail) even when its radiance is far above what the display can show.
+
+Of the push constants the fragment stage reads only the phase, the flow direction, `uBody.x` (a body radius in
+both draws) and `uPacked`.
+
+### 2.1 Shader files
+
+| File | Role |
+| --- | --- |
+| `Assets/Shaders/Content/FallingStar/PlasmaCore.glsl` | All shading logic, portable GLSL (also compiled as GLSL ES 3.00 by the look-dev harness) |
+| `Assets/Shaders/Content/FallingStar/PlasmaParams.glsl` | The push-constant block |
+| `Assets/Shaders/Plasma.vert` | Sheath vertex stage (`FallingStar_Plasma_Vert`) |
+| `Assets/Shaders/PlasmaWake.vert` | Wake vertex stage (`FallingStar_PlasmaWake_Vert`) |
+| `Assets/Shaders/Plasma.frag` | Shared fragment stage (`FallingStar_Plasma_Frag`) |
+| `Assets/falling-star.xml` | Declares the three shader assets |
+
+KSA compiles them at boot (Vulkan 1.4, SPIR-V 1.6, optionally with `RAY_QUERIES_SUPPORTED` defined). Includes
+must be written `#include "Content/FallingStar/<file>"` and need `#extension GL_GOOGLE_include_directive : require`.
+
+### 2.2 Push constants (128 bytes, both stages, no descriptor sets)
+
+`FallingStar.Gpu.PlasmaPush` in `src/Core/Gpu/` mirrors the GLSL block exactly.
+
+| Offset | GLSL member | Content |
+| --- | --- | --- |
+| 0 | `mat4 uModelToClip` | Mesh frame to clip space (row-vector C# matrix uploaded as is) |
+| 64 | `vec4 uCamPhase` | xyz camera position in the mesh frame (m); w animation phase |
+| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w flank length (sheath) or wake length (wake), m |
+| 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), unused. Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m) |
+| 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits |
+
+- The **mesh frame** is the vehicle assembly frame translated so the plasma mesh's bounds centre is the origin.
+- **Radiance** values are linear scene-referred RGB with the intensity folded in. `PlasmaPacking.PackRadiance`
+  packs them (9-bit mantissas, shared 5-bit exponent).
+- **Tuning bits**: 0-3 shell count + 1 (sheath: its layer count; wake: tubes + 1), 4-9 raggedness, 10-15 streak
+  contrast, 16-21 wake neck ratio (steps of 0.025), 22-29 seed.
+- The **phase** is the time integral of the streak scroll rate (body radii per second), wrapped at 32768 by the
+  CPU. It advances with real (player) time so the shimmer does not race under time warp.
+- Rarefaction is folded in by the CPU: it thickens the standoff and lowers the streak contrast.
+- `PlasmaPushBuilder.Sheath/Wake` build the block from `PlasmaFrameParams` (per vehicle and frame) plus the
+  per-view matrix, camera position, brightness factor and layer count.
+
+### 2.3 Vertex format (sheath only)
+
+`FallingStar.Geometry.PlasmaVertex`, 32 bytes, one binding:
+
+| Location | Offset | Format | Content |
+| --- | --- | --- | --- |
+| 0 | 0 | `R32G32B32_SFLOAT` | Position, mesh frame (already relative to the mesh centre) |
+| 1 | 12 | `R32G32B32_SFLOAT` | Smooth unit normal |
+| 2 | 24 | `R8G8B8A8_UNORM` | Flow exposure toward +X, +Y, +Z; sharpness |
+| 3 | 28 | `R8G8B8A8_UNORM` | Flow exposure toward -X, -Y, -Z; reserved (255) |
+
+Indices are 32-bit. The wake draw has no vertex input: `Draw(PlasmaPushBuilder.WakeVertexCount, tubes, 0, 0)`.
+
+### 2.4 Radiance scale
+
+The game renders linear HDR, applies a fixed exposure of 1.25 and a filmic curve that is nearly linear and clips
+each channel at about 1.17 scene units; its bloom picks up pixels above luminance 3. So:
+
+- 0.2 to 1.0 keeps its hue (sheath, wake);
+- 1.2 to 3 clips toward white (stagnation region at peak heating);
+- above 3 blooms.
+
+`tools/preview` reproduces that display transform, so previews show what the game would show for the same
+numbers.
+
+## 3. Frame flow
+
+All of this is on the main thread except the mesh bake.
+
+1. **Frame hook** (`Program.OnFrameEditor(double)` postfix), outside command recording:
+   1. `PlasmaRenderer.BeginFrame()`: clear the draw list, make sure pipelines exist for every visible view target.
+   2. For every vehicle in `Program.VehiclesInFrame`: sample the flight state (5.2), evaluate the entry model
+      (section 4), update the vehicle's effect state (smoothing, wall temperature, phase), keep its plasma mesh
+      current (5.1), and submit a draw item if anything is visible.
+   3. Collect finished mesh bakes, upload them, retire replaced meshes.
+2. **Light hook** (`Program.UpdateRenderingResources(int)` prefix): optional point lights per glowing vehicle.
+3. **Draw hook** (`SuperMeshRenderSystem.RenderTranslucencyPass(IViewport viewport, CommandBuffer commandBuffer,
+   bool useCustomRenderPass)` postfix), inside the frame's command buffer: for each view, cull and draw.
+4. **Shutdown** (`Program.Dispose()` prefix): wait for the device to idle, destroy pipelines, layout and meshes.
+
+## 4. Entry model (`src/Core/Physics`, pure)
+
+The physics comes from `research/entry-physics.md`; section numbers below refer to it. Its central point: plasma
+visibility is not a heating threshold. It is set by the shock-layer temperature, the emitting column and the
+composition, so a 3 km/s flight is hot but dark, and a gas giant stays dark until about 20 km/s.
+
+### 4.1 Inputs
+
+- **Free stream**: density, pressure, temperature, speed of sound, air-relative speed.
+- **Atmosphere**: mixture id and components as (chemical formula, mole fraction). The ten species the game ships
+  are N2, O2, Ar, CO2, SO2, H2O, CO, H2, He and CH4; the model also knows NH3, Ne, Kr and Xe, and has a fallback
+  for anything else (molar mass from parsing the formula).
+- **Shock gas**: an `IShockGas` giving the equilibrium post-shock temperature and density for a stagnation
+  enthalpy and pressure, and the frozen enthalpy at a temperature. At runtime it wraps the game's own
+  per-atmosphere equilibrium table (`AtmosphericMixture.ComputeEquilibriumState`, built by the developers with
+  CEA and Saha solvers). `StaircaseShockGas` is the pure fallback (research section 3.1 and 3.2) used by checks,
+  previews, and whenever the game call fails.
+- **Body**: effective nose radius and body radius, from the plasma mesh footprint (5.1).
+
+### 4.2 Per-atmosphere constants (built once per mixture, cached by id)
+
+Mean molar mass, mass fractions, Sutton-Graves constant from the mixture rule `1/K² = Σ c_i/K_i²` (research 1.1,
+with the Lennard-Jones and √M fallbacks), frozen `c_p`, collision diameter, the species' dissociation steps and
+emission modes (research 3.1 and 5.4).
+
+### 4.3 Per frame
+
+1. Post-shock pressure `p_s = p + ρV²` and stagnation enthalpy `h0 = h(T∞) + V²/2`.
+2. `T_s` and `ε = ρ∞/ρ_s` from the shock gas. No plasma maths runs below Mach 2.5 or when `T_s` < 2000 K.
+3. Dissociation progress of every parent species at (`T_s`, `p_s`) from the logistic forms of research 3.1/5.4;
+   they gate the emission modes (molecular bands die as the molecule dissociates, atomic lines need atoms, CN and
+   C2 need carbon and nitrogen from two parents).
+4. Emission sum `S = Σ x·η·gate·exp(−θ/T_s)` and its tint (intensity-weighted mode tints, blended toward the
+   blackbody colour of `T_s` above 9000 K).
+5. Brightness `L = log10(ρ·R_n/M̄ · S)`, `B = saturate((L − L0)/(L1 − L0))` with `L0 = −12.5`, `L1 = −5.0`.
+   B is deliberately logarithmic: the physical range spans seven decades.
+6. Convective heating `q_c = k·sqrt(ρ/R_n)·V³·max(0, 1 − c_p·T_w/(V²/2 + c_p·T∞))`.
+7. Wall temperature: `T_eq = min((q_c/(0.85·σ))^¼, T_s, 3800 K)`, approached with a time constant (8 s heating,
+   14 s cooling, in simulation time) kept in the vehicle's effect state.
+8. Shock standoff `Δ = 0.78·ε·R_n`; mean free path `λ = M̄/(√2·π·d²·N_A·ρ)`; rarefaction `3λ/(Δ + 3λ)`.
+
+`EntryModel.Evaluate` returns these as an `EntryState` (also shown in the settings window's diagnostics).
+
+Three points go beyond the research notes:
+
+- **Trace carbon.** The carbon radicals (CH, CN, C2) are scaled by `x_C³/(x_C³ + 0.015³)`, with `x_C` the carbon
+  atoms per molecule of mixture. Without it the game's 420 ppm of CO2 turns Earth entries CN-violet and a few
+  tenths of a percent of methane makes the gas giants glow at 15 km/s; real trace radicals radiate far below
+  equilibrium. Titan (5.7 % methane), Mars and Venus are unaffected.
+- **Density ratio.** The shock gas gives a density at the stagnation pressure; `ε` then comes from the momentum
+  quadratic of research 3.2, which matters below about 3 km/s.
+- **Below Mach 2.5** the shock gas is not consulted: the shock temperature is the frozen total temperature, so a
+  slow, hot vehicle can still show hull glow without plasma.
+
+### 4.4 Look mapping (`PlasmaLookSolver`, pure)
+
+Turns an `EntryState`, the body footprint and the user's look settings into the appearance half of
+`PlasmaFrameParams`. Defaults (all tunable constants live in one place, `LookTuning`):
+
+| Output | Rule |
+| --- | --- |
+| Shock radiance | `tint · 12·B^1.2 · intensity` (0.76 at B 0.1, 4.2 at B 0.42, 9.2 at B 0.8) |
+| Wake radiance | `mix(tint, afterglow, 0.55) · 16·B^1.2 · intensity`, where the afterglow tint is the composition's low-excitation colour (air: NO+O orange; CO2: blue; N2+CH4: CN red-violet; H2: Balmer pink) plus an orange soot term that grows with wall temperature |
+| Hull radiance | Blackbody colour of `T_w` times its luminance in scene units (`6·exp(25924·(1/2042 − 1/T_w))`, 1 unit ≈ 10⁵ cd/m²), compressed above 1 by `1 + 1.5·log10`, times the hull-glow setting. About 0.06 at 1500 K, 1 at 1800 K, 3.4 at 2400 K |
+| Standoff | `max(2.5·Δ + 3λ, 0.07·R_ref)`, capped at `0.6·R_ref` (the physical layer is too thin to read at game camera distances) |
+| Flank length | `R_ref · (1.0 + 1.5·B)` |
+| Wake column | The bounding ellipse of the cross-section seen along the flow, shrunk by the wake scale (below) |
+| Wake length | `R_major · (6 + 34·B) · (1 + 0.8·saturate((V − 9000)/5000)) · trail setting`, with `R_major` the wake column's major semi-axis |
+| Streak contrast | `mix(0.45, 0.9, saturate((log10 ρ + 5.5)/2)) · (1 − 0.7·rarefaction)` |
+| Raggedness | `mix(0.45, 0.25, rarefaction)` |
+| Neck ratio | 0.55 |
+| Scroll rate | `4 + 4·B` radii per second |
+| Visible | B > 0.004 or hull radiance above 0.01 |
+
+Body size comes from the frontal area `A` (exposed projected area facing the flow), not from the span:
+
+- `R_ref`, the **body radius**, is the radius of the disc of area `A`, kept within 0.25 to 1 times the cross radius
+  (the largest distance of any vertex from the flow axis). For a body of revolution flying along its axis the two
+  are the same. A fin, wing, panel or landing leg seen edge-on adds span but hardly any area, so it does not
+  stretch the streamers, the standoff or the lights.
+- The **wake scale** is `clamp(sqrt(A / (π · major · minor)), 0.35, 1)`, with `major` and `minor` the semi-axes of
+  the bounding ellipse of the cross-section. The wake column keeps the body's proportions at the size of what
+  actually blocks the flow, and leaves the body at the rearmost vertex outside 0.9 of that column.
+- The effective nose radius is `R_n = R_ref · clamp((1.5·bluntness)^2.4, 0.08, 3)`: a sphere gives its own radius,
+  a blunt heat shield about 2.4 times its base radius (Apollo), a pointed nose a small fraction.
+
+This rule exists because of the game's mesher: run on finned and winged vehicles (section 8), the span-based sizes
+of the first version gave a finned launcher a 3.7 m "body" for a 1.5 m hull, flared its streamers outward and
+tripled its wake.
+
+### 4.5 Expected looks (acceptance targets for the checks)
+
+| Case | Expectation |
+| --- | --- |
+| Earth, 7.5 km/s at 70 km, R_n 1 m | B ≈ 0.4, pink to orange-pink, hull about 1900 K |
+| Earth, 7.4 km/s at 100 km, R_n 4.5 m | Onset: B ≈ 0.01, diffuse |
+| Earth, 10.5 km/s at 60 km (lunar return) | B ≈ 0.8, lavender-white |
+| Earth, 2 km/s anywhere; 3 km/s at 40 km | No plasma; at 3 km/s a dull-orange nose once the wall has heated |
+| Mars, 5.5 km/s at 30 km | B ≈ 0.4, blue |
+| Titan, 5.1 km/s | B ≈ 0.8, violet (CN) |
+| Jupiter, 15 km/s | Dark |
+| Jupiter, 39 to 47 km/s | Saturated, magenta-white to blue-white |
+
+## 5. Runtime (`src/Runtime`, `src/Mod.cs`)
+
+### 5.1 Plasma mesh lifecycle
+
+- Source: `vehicle.Parts.Aerodynamics?.Mesh` (`KSA.Aero.AeroMesh`), polled once per frame per vehicle; change is
+  detected by reference identity of the `AeroMesh` (the wrapper object is recycled). Only the managed, immutable
+  members are read: `Vertices`, `SolidPanels`, `SheetPanels`. `Surface` and `GetSurfaceFlow()` are pool-backed
+  native memory shared with physics workers and must not be touched.
+- The mesh is null for at least a frame after every structural change in flight: keep drawing the previous plasma
+  mesh until the new one is ready. Drop it when the vehicle is disposed.
+- On change, copy positions and triangulate solids and sheets on the main thread (cheap), then bake on a worker:
+  `PlasmaMeshBuilder.Build(positions, solidIndices, sheetIndices, options)` (welding, sheet slabs, refinement,
+  smooth normals, sharpness), `FlowExposureBaker.Bake`, `PlasmaVertexPacker.Pack`. At most two bakes run at once;
+  a newer mesh cancels an older bake of the same vehicle.
+- The finished bake is uploaded on the main thread in the frame hook (`PlasmaRenderer.CreateMesh`) and the old
+  GPU mesh is retired through the game's `RetiredResourceQueue`.
+- Each frame `FlowFootprintCalculator.Compute(mesh, flow, exposure)` gives the cross radius, front extent,
+  bounding ellipse, wake station, frontal area and bluntness for the current flow direction, from which the body
+  radius and wake scale of 4.4 follow. It is recomputed only
+  when the smoothed flow direction has turned by more than half a degree.
+- While no plasma mesh exists (first frames, colliderless vehicles, failed builds) the vehicle gets a wake only,
+  with the footprint of its bounding box (`Vehicle.BoundingBoxHalfExtentsAsmb` about
+  `Props.GeometricCenterAsmb`).
+- Effect state lives in a `ConditionalWeakTable<Vehicle, VehicleEffect>` plus a list for sweeping. A vehicle gets
+  one only once it reaches Mach 2.5 in an atmosphere (or is being previewed); it is swept, and its GPU mesh
+  retired, 10 s after its wall has cooled or it was last in frame, or when the vehicle is disposed.
+- Per-world state (effects, bakes, atmosphere cache) is reset on `Program.OnGameLoaded` and whenever
+  `Universe.CurrentSystem` changes.
+
+### 5.2 Flight-state sampling
+
+Per `research/atmosphere-data.md`, "Recommended data path":
+
+- Body `vehicle.Parent`; atmosphere `body.GetPhysicalAtmosphere()` (re-fetched every frame); skip when null, when
+  `Height <= 0`, or when the barometric altitude is above `Height` (values outside are stale).
+- Density, pressure, temperature and speed of sound from `vehicle.PhysicsEnvironment` when it belongs to this
+  body and the density is positive, otherwise from `atm.ComputeConditionsAtAltitude(alt)` and
+  `Mixture.ComputeSpeedOfSound(T)`.
+- Air-relative velocity `vehicle.GetSurfaceVelocityCci()`, rotated to assembly axes
+  (`.Transform(body.GetCci2Cce()).Transform(vehicle.Body2Cce.Inverse())`). The flow direction is its negation,
+  normalised, low-pass filtered (0.1 s).
+- Mixture components from `atm.Mixture.Components` (`component.Gas.Substance.Id`, `MoleFraction`); the
+  per-mixture constants are cached by `Mixture.Id` and cleared when a game is loaded.
+- Vehicles in ground contact are skipped.
+- Time bases: the wall temperature advances with the simulation step (`Universe.GetLastSimStep().DeltaTime`,
+  counted once per new step, so it is zero while paused and scales with time warp); the streak phase advances
+  with player time and stops while `Universe.IsPaused()`.
+
+### 5.3 Settings (`src/Core/Settings`, JSON at `<mod folder>/settings.json`)
+
+Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave, as purr2d2 does.
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| Enabled | true | |
+| Intensity | 1.0 | 0 to 3 |
+| Trail length | 1.0 | 0 to 3 |
+| Hull glow | 1.0 | 0 to 2 |
+| Quality | Medium | Low (4 layers, 3 tubes, bake 64), Medium (6, 4, 96), High (8, 5, 128) |
+| Cast light | true | |
+| Preview | off | Forces an entry on the controlled vehicle from a speed (0.5 to 50 km/s) and a density (1e-7 to 1 kg/m³) slider and a flow direction (along the velocity, nose first, tail first, belly first), for looking at the effect without flying one. Uses the body's atmosphere, or Earth air where there is none. Never saved as on |
+| Debug timings | false | |
+
+### 5.4 UI
+
+- A `falling-star` menu (`Program.DrawProgramMenusHook()` postfix): Enabled, Settings.
+- A settings window in `[StarMapAfterGui]` following the `imgui-design` skill: look controls, preview controls,
+  and a diagnostics section for the controlled vehicle (atmosphere, speed, Mach, density, heating in W/cm², shock
+  temperature, brightness B, wall temperature, mesh vertex and triangle counts, bake time, draws last frame, last
+  error, "Copy diagnostics").
+
+### 5.5 Loader contract
+
+`[StarMapMod] FallingStar.Mod` with `[StarMapBeforeMain]`, `[StarMapAfterGui]` and `[StarMapUnload]` only. The
+"all mods loaded" moment is taken from the mod's own postfix on `ModLibrary.LoadAll(IContentLoadProgress)`,
+installed in BeforeMain, because StarMap releases up to 0.5.2 cannot forward `ImmediateLoad`/`AllModsLoaded` on
+this game build. The Unload hook runs after the device is gone and must not touch the GPU.
+
+Other hooks: `Program.OnGameLoaded()` postfix (reset per-world caches), `SaveSystemRestart.RestartInto(string,
+string)` prefix (flush settings).
+
+## 6. Renderer (`src/Rendering`)
+
+`PlasmaRenderer` owns every Vulkan object the mod creates. Recipe and API references: `research/rendering.md`
+sections 2, 4, 6 and R1 to R8.
+
+- **Pipelines**: two per `(Samples, ColorFormat, DepthFormat)` of a view's `OffscreenTarget` (sheath, wake),
+  created in `BeginFrame` only, never while recording. A view whose pipelines do not exist yet is skipped for
+  that frame. Both: triangle list, no culling, depth test `GreaterOrEqual` without writes
+  (`RenderingPresets.ReverseZDepthStencil.DepthTestNoWrite`), blend One/One on RGB with the alpha write masked
+  off, `target.SetupGraphicsPipeline(ref info)`, one pipeline layout with a single 128-byte push-constant range
+  for both stages.
+- **Draw** (per view): filter `viewport.Visible && !Program.EditorFlag && Type is Main or Secondary`; per item
+  build the mesh-to-clip matrix `Translate(meshCentre) * vehicle.GetMatrixAsmb2Ego(camera) * camera.MVP.viewProjection`
+  (row vectors), the camera position in the mesh frame (the camera is the Ego origin), cull with
+  `camera.IsSphereOutsideFrustum`, pick layer counts from the projected size, then barrier, `BeginRendering` with
+  Load/Store on the target's colour and depth attachments, `Program.SetViewport`, draw, `EndRendering` in
+  `finally`.
+- **Level of detail**: the sheath is skipped below about 3 pixels of projected radius (the wake still draws);
+  layer and tube counts fall with projected size.
+- **Meshes**: `SimpleVkMesh` with `renderer.Allocator`, uploaded through a short-lived `StagingPool`; replaced
+  meshes go to `RetiredResourceQueue`.
+- **Lights**: two unshadowed point lights per glowing vehicle, one ahead of the nose in the shock colour and one
+  at the wake neck in the wake colour, each with intensity `0.5 · radiance · R²` (the game's punctual lights fall
+  off as intensity / distance²).
+
+## 7. Source map
+
+```text
+src/
+  Mod.cs                         StarMap entry
+  Core/                          plain .NET, linked into the checks
+    Geometry/                    plasma mesh build, flow exposure bake, footprint, flow frame, vertex packing
+    Gpu/                         PlasmaPush, PlasmaPacking, PlasmaFrameParams, PlasmaPushBuilder
+    Physics/                     species data, shock gas, entry model, palette, look mapping
+    Settings/                    settings model and autosaver
+  Runtime/                       hooks, per-vehicle state, sampling, mesh lifecycle, UI
+    AeroMeshExtractor.cs         the only reader of the game's aero mesh; also compiled into the aero host tool
+  Rendering/                     PlasmaRenderer
+Assets/                          falling-star.xml, shaders
+tests/core/                      console check project (PASS lines, non-zero exit on failure)
+tests/shared/                    procedural shapes, atmosphere fixtures and the reader for the game's aero mesh export
+tools/
+  preview/                       WebGL2 look-dev harness driven by headless Chrome (not a game harness)
+  PreviewData/                   exports meshes prepared by the real geometry code
+  PreviewScenarios/              exports looks computed by the real entry model
+  check_shaders.py               glslc, spirv-val, push-constant layout against the C# struct
+  validate.py                    stage layout, manifest, asset paths, version agreement
+  check-release-archive.py       zip content equals the stage
+  inspect_host.cs                Harmony targets and entry contract against the game DLLs
+  aero_host.py, AeroHost/        the game's aero mesher run from the DLLs, its output through the mod's mesh path
+```
+
+## 8. Verification without the game
+
+| Check | Command |
+| --- | --- |
+| Core logic | `dotnet run --project tests/core/FallingStar.CoreChecks.csproj -c Release` |
+| Build against the game DLLs | `dotnet build FallingStar.slnx -c Release` (0 warnings) |
+| Shaders | `python3 tools/check_shaders.py` |
+| Stage and archive | `python3 tools/validate.py --stage`, `python3 tools/check-release-archive.py` |
+| Hook signatures | `dotnet run --file tools/inspect_host.cs -- <KSA.dll> <FallingStar.dll>` |
+| Aero mesh path | `python3 tools/aero_host.py` |
+| Look | `dotnet run --project tools/PreviewData -c Release`, `dotnet run --project tools/PreviewScenarios -c Release`, `python3 tools/preview/render.py --sheet` |
+
+`tools/check_all.sh` runs all of these except the look renders.
+
+### 8.1 The game's aero mesher without the game
+
+`tools/aero_host.py` compiles `tools/AeroHost` with the mod's core and `src/Runtime/AeroMeshExtractor.cs` against
+the game DLLs and runs it as a console program: no game process, window or GPU. It builds vehicle shape sets,
+runs them through the game's own `AerodynamicsBuilder` (the build a part tree starts), then through the code the
+mod runs in flight: extraction, `PlasmaMeshBuilder`, `FlowExposureBaker`, `PlasmaVertexPacker`,
+`FlowFootprintCalculator`. It checks, per vehicle: finite geometry, bounds, outward normals at all six extremes,
+the baked exposure against exact rays on the game's panels from six directions, footprints for three flight
+attitudes, the body radius, and that the export reads back as the same mesh. `KSA.dll` is IL-only but flagged
+x64; on other machines the script loads a copy with neutral header flags from `artifacts/` (ignored, never
+shipped).
+
+What the vehicles are: four **stand-ins** (capsule, finned launcher with boosters, winged glider, boxy lander)
+assembled from the game's collider kinds (box, sphere, capsule, cylinder, convex hull) at stock-like sizes, using
+the game's own shape conventions. They are not stock parts: the parts' collision hulls ship with the game's
+binary assets, which the DLL snapshot does not contain. The mesher, panel layout, junctions between parts, thin
+plates and triangulation are the game's.
+
+Each mesh is exported to `artifacts/aero/` with the game's own writers, in the format of its `dumpaero` terminal
+command. `tools/PreviewData` and `tools/PreviewScenarios` pick the exports up (`scenarios.aero.json`: every mesh
+nose first, tail first and belly first at 40 degrees), so they can be rendered:
+
+```text
+python3 tools/aero_host.py
+dotnet run --project tools/PreviewData -c Release
+dotnet run --project tools/PreviewScenarios -c Release
+python3 tools/preview/render.py --scenarios artifacts/preview/scenarios.aero.json --sheet --cols 3 --name aero
+```
+
+**Real vehicles.** In the game, the terminal command `dumpaero` writes the edited or controlled vehicle's aero
+mesh (`.obj`) and shapes (`.shapes.json`) to `<Documents>/exports/aero/`. Copy that folder anywhere and run
+`python3 tools/aero_host.py --dumps <folder>` to put the real shapes through the mesher and every check above;
+the preview tools take the folder with `--aero <folder>` (or drop the `.obj` files into `artifacts/aero/`).
+The preview assumes nose +X and belly +Z in the vehicle frame.
+
+What the mesher showed about its own output, which the effect inherits because it follows the aero mesh:
+
+- Panels are about an eighth of the vehicle's section wide (0.4 to 0.65 m for these vehicles), far coarser than
+  the visible hull. The mod refines edges but cannot add shape the panels do not have.
+- A shape thinner than a quarter of a panel becomes a zero-thickness plate (fins, wings); a plate can stop short
+  of its free edges (the launcher's fins by 0.35 m, two thirds of a panel).
+- A solid between a quarter and one panel width thick can vanish away from where it joins other parts: a 12 cm
+  thick box wing of 5.5 m half span was meshed only out to 2.7 m, around its junctions with the fuselage and
+  nacelles. (The stand-in glider now uses a 7 cm wing, which the mesher treats as a plate.)
+- Junctions between parts are bumpy patches, not fillets.
+
+## 9. Open until tested in the game
+
+- Barrier and `BeginRendering` behaviour when re-opening the scene target after the stock pass (pattern proven
+  by purr2d2 on earlier builds, verified for this build by code reading only).
+- Winding and depth conventions are sidestepped (no culling, depth test only), but the skin layer sits a few
+  centimetres off the aero mesh, which follows colliders rather than the visible hull: expect places where hull
+  glow hides inside the model or floats off it.
+- The glow is added after the atmosphere composite, so it is not dimmed by clouds or haze in front of it.
+- Brightness calibration (`L0`, `L1`, the radiance scale) and every emitter efficiency are estimates; they are
+  gathered in `LookTuning` and the species table for tuning by eye.
+- Whether vehicles outside the physics bubble publish aero meshes promptly; how long the null gap lasts after
+  staging.
+- The aero meshes of real stock vehicles. The mesher has been run headlessly (8.1), but only on stand-in shapes;
+  the stock parts' collision hulls were not available. `dumpaero` exports close this gap without a harness.
+- Keyframe-animated deployables do not rebuild the aero mesh, so the sheath ignores them.
+- The plasma lights: their intensity scale was derived from the game's light shader, not seen; they cast no
+  shadows, so they also light surfaces the hull would shade (cabin interiors included).
+- Assumed vehicle axes for the preview's direction choice: +X nose, +Z belly.
+- Whether the mod's folder is found through `ModLibrary.Find("falling-star")` (it falls back to the assembly's
+  directory), and that `Program.Dispose` runs before the loader's unload hook.
+- The look was calibrated in `tools/preview`, which reproduces the game's exposure, tone curve and bloom from the
+  decompiled shaders; the real post-processing chain may differ in detail (auto-exposure, bloom tuning per scene).

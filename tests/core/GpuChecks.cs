@@ -1,0 +1,164 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using FallingStar.Gpu;
+
+namespace FallingStar.CoreChecks;
+
+/// <summary>
+/// Checks for src/Core/Gpu: the push-constant layout (DESIGN 2.2), shared-exponent radiance packing, tuning bits
+/// and the push builders.
+/// </summary>
+public static class GpuChecks
+{
+    public static void Run(CheckRunner checks)
+    {
+        Layout(checks);
+        Radiance(checks);
+        Tune(checks);
+        Builders(checks);
+    }
+
+    private static void Layout(CheckRunner checks)
+    {
+        checks.Group("gpu: push-constant layout");
+        checks.Check(Unsafe.SizeOf<PlasmaPush>() == 128 && Marshal.SizeOf<PlasmaPush>() == 128 && PlasmaPush.ByteSize == 128, "PlasmaPush is 128 bytes");
+        foreach ((string field, int offset) in new[]
+                 {
+                     (nameof(PlasmaPush.ModelToClip), 0), (nameof(PlasmaPush.CamPhase), 64), (nameof(PlasmaPush.FlowTrail), 80),
+                     (nameof(PlasmaPush.Body), 96), (nameof(PlasmaPush.Shock), 112), (nameof(PlasmaPush.Wake), 116),
+                     (nameof(PlasmaPush.Hull), 120), (nameof(PlasmaPush.Tune), 124),
+                 })
+        {
+            checks.Check((int)Marshal.OffsetOf<PlasmaPush>(field) == offset, $"{field} at offset {offset}");
+        }
+
+        // Unmanaged layout equals the managed one (what the renderer uploads).
+        var push = new PlasmaPush { Shock = 0x11111111u, Wake = 0x22222222u, Hull = 0x33333333u, Tune = 0x44444444u };
+        push.Body = new Vector4(1, 2, 3, 4);
+        Span<byte> bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref push, 1));
+        checks.Check(BitConverter.ToUInt32(bytes[112..]) == 0x11111111u && BitConverter.ToUInt32(bytes[124..]) == 0x44444444u &&
+                     BitConverter.ToSingle(bytes[96..]) == 1f && BitConverter.ToSingle(bytes[108..]) == 4f, "bytes land at the documented offsets");
+    }
+
+    private static void Radiance(CheckRunner checks)
+    {
+        checks.Group("gpu: radiance packing");
+        Vector3[] hues = [new(1f, 0.22f, 0.32f), new(0.2f, 0.45f, 1f), Vector3.One, new(0f, 0f, 1f), new(0.5f, 1f, 0f), new(1f, 0.001f, 0.6f)];
+        bool roundTrip = true;
+        float worst = 0f;
+        for (double log = -3.0; log <= Math.Log10(6.0e4) + 1e-9; log += 0.05)
+        {
+            float magnitude = (float)Math.Pow(10.0, log);
+            foreach (Vector3 hue in hues)
+            {
+                Vector3 input = hue * magnitude;
+                Vector3 output = PlasmaPacking.UnpackRadiance(PlasmaPacking.PackRadiance(input));
+                float peak = MathF.Max(input.X, MathF.Max(input.Y, input.Z));
+                float error = MathF.Max(MathF.Abs(output.X - input.X), MathF.Max(MathF.Abs(output.Y - input.Y), MathF.Abs(output.Z - input.Z))) / peak;
+                worst = MathF.Max(worst, error);
+                roundTrip &= error <= 0.005f;
+            }
+        }
+
+        checks.Check(roundTrip, $"round trip within 0.5 % of the peak channel for 1e-3..6e4 (worst {worst:P2})");
+        checks.Check(PlasmaPacking.PackRadiance(Vector3.Zero) == 0u && PlasmaPacking.UnpackRadiance(0u) == Vector3.Zero, "zero packs to zero");
+        Vector3 invalid = PlasmaPacking.UnpackRadiance(PlasmaPacking.PackRadiance(new Vector3(float.NaN, -1f, float.PositiveInfinity)));
+        checks.Check(invalid == Vector3.Zero, "NaN, negative and infinite channels pack as 0");
+        Vector3 mixed = PlasmaPacking.UnpackRadiance(PlasmaPacking.PackRadiance(new Vector3(2f, float.NaN, -3f)));
+        checks.Check(MathF.Abs(mixed.X - 2f) < 0.01f && mixed.Y == 0f && mixed.Z == 0f, "invalid channels zeroed, valid ones kept");
+        Vector3 huge = PlasmaPacking.UnpackRadiance(PlasmaPacking.PackRadiance(new Vector3(1e9f, 1f, 0f)));
+        checks.Check(float.IsFinite(huge.X) && huge.X <= PlasmaPacking.MaxRadiance && huge.X > 0.99f * PlasmaPacking.MaxRadiance, "values above the maximum clamp to it");
+        uint packed = PlasmaPacking.PackRadiance(new Vector3(1f, 0.5f, 0.25f));
+        checks.Check(packed >> 27 is > 0 and <= 31 && (packed & 511u) >= 256u, "exponent in the top 5 bits, red mantissa normalised");
+    }
+
+    private static void Tune(CheckRunner checks)
+    {
+        checks.Group("gpu: tuning bits");
+        checks.Check(PlasmaPacking.PackTune(5, 0f, 0f, 0f, 0) == 5u, "layers in bits 0-3");
+        checks.Check(PlasmaPacking.PackTune(2, 1f, 0f, 0f, 0) == (2u | (63u << 4)), "raggedness in bits 4-9");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 1f, 0f, 0) == (2u | (63u << 10)), "contrast in bits 10-15");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 1.575f, 0) == (2u | (63u << 16)), "neck in bits 16-21");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 0.55f, 0) == (2u | (22u << 16)), "neck in steps of 0.025");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 0f, 255) == (2u | (255u << 22)), "seed in bits 22-29");
+        checks.Check((PlasmaPacking.PackTune(15, 1f, 1f, 1.575f, 255) >> 30) == 0u, "bits 30-31 unused");
+        checks.Check((PlasmaPacking.PackTune(0, 0f, 0f, 0f, 0) & 15u) == 2u && (PlasmaPacking.PackTune(99, 0f, 0f, 0f, 0) & 15u) == 15u, "layers clamped to 2..15");
+        checks.Check(PlasmaPacking.PackTune(4, float.NaN, -1f, float.PositiveInfinity, 256) == 4u, "invalid fields pack as 0, seed wraps");
+
+        bool roundTrip = true;
+        for (int layers = 2; layers <= 15; layers++)
+        {
+            for (int k = 0; k <= 20; k++)
+            {
+                float r = k / 20f, c = 1f - k / 20f, neck = k * 0.075f;
+                int seed = (k * 37 + layers) & 255;
+                var tune = PlasmaPacking.UnpackTune(PlasmaPacking.PackTune(layers, r, c, neck, seed));
+                roundTrip &= tune.Layers == layers && MathF.Abs(tune.Raggedness - r) <= 0.5f / 63f + 1e-6f &&
+                             MathF.Abs(tune.Contrast - c) <= 0.5f / 63f + 1e-6f && MathF.Abs(tune.NeckRatio - neck) <= 0.0125f + 1e-6f && tune.Seed == seed;
+            }
+        }
+
+        checks.Check(roundTrip, "PackTune / UnpackTune round trip");
+    }
+
+    private static void Builders(CheckRunner checks)
+    {
+        checks.Group("gpu: push builders");
+        var frame = new PlasmaFrameParams
+        {
+            FlowDirection = new Vector3(0f, 3f, 4f),
+            Phase = 17.25f,
+            ReferenceRadius = 2.05f,
+            FrontExtent = 1.2f,
+            Standoff = 0.18f,
+            FlankLength = 4.5f,
+            WakeMajor = 2.05f,
+            WakeMinor = 1.6f,
+            WakeAngle = 0.4f,
+            WakeStation = -0.7f,
+            WakeLength = 41f,
+            ShockRadiance = new Vector3(2.3f, 0.5f, 0.74f),
+            WakeRadiance = new Vector3(2.7f, 1.2f, 0.9f),
+            HullRadiance = new Vector3(1f, 0.21f, 0f),
+            Raggedness = 0.45f,
+            StreakContrast = 0.6f,
+            NeckRatio = 0.55f,
+            Seed = 9,
+        };
+        Matrix4x4 matrix = Matrix4x4.CreateScale(2f) * Matrix4x4.CreateTranslation(1f, 2f, 3f);
+        Vector3 camera = new(5f, 6f, 7f);
+
+        PlasmaPush sheath = PlasmaPushBuilder.Sheath(frame, matrix, camera, 2f, 6);
+        Vector3 flow = new(sheath.FlowTrail.X, sheath.FlowTrail.Y, sheath.FlowTrail.Z);
+        checks.Check(Vector3.Distance(flow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f, "sheath flow direction normalised");
+        checks.Check(sheath.FlowTrail.W == 4.5f, "sheath FlowTrail.W is the flank length");
+        checks.Check(sheath.Body == new Vector4(2.05f, 1.2f, 0.18f, 0f), "sheath Body: reference radius, front extent, standoff, 0");
+        checks.Check(sheath.ModelToClip == matrix && sheath.CamPhase == new Vector4(camera, 17.25f), "matrix, camera and phase passed through");
+        checks.Check(Near(PlasmaPacking.UnpackRadiance(sheath.Shock), frame.ShockRadiance * 2f) && Near(PlasmaPacking.UnpackRadiance(sheath.Wake), frame.WakeRadiance * 2f) &&
+                     Near(PlasmaPacking.UnpackRadiance(sheath.Hull), frame.HullRadiance * 2f), "radiance scaled by the brightness factor");
+        var sheathTune = PlasmaPacking.UnpackTune(sheath.Tune);
+        checks.Check(sheathTune.Layers == 6 && sheathTune.Seed == 9 && MathF.Abs(sheathTune.NeckRatio - 0.55f) < 1e-6f && MathF.Abs(sheathTune.Contrast - 0.6f) < 0.01f,
+            "sheath tuning: layer count, seed, neck, contrast");
+
+        PlasmaPush wake = PlasmaPushBuilder.Wake(frame, matrix, camera, 1f, 4);
+        checks.Check(wake.FlowTrail.W == 41f, "wake FlowTrail.W is the wake length");
+        checks.Check(wake.Body == new Vector4(2.05f, 1.6f, 0.4f, -0.7f), "wake Body: major, minor, angle, station");
+        checks.Check(PlasmaPacking.UnpackTune(wake.Tune).Layers == 5, "wake encodes tubes + 1 in the layer bits");
+        checks.Check(Near(PlasmaPacking.UnpackRadiance(wake.Shock), frame.ShockRadiance), "wake radiance unscaled at factor 1");
+
+        PlasmaFrameParams degenerate = frame with { FlowDirection = Vector3.Zero, ReferenceRadius = 0f, FlankLength = -3f, Standoff = -1f, WakeMajor = 0f, WakeMinor = -2f, WakeLength = -5f };
+        PlasmaPush s2 = PlasmaPushBuilder.Sheath(degenerate, matrix, camera, float.NaN, 6);
+        PlasmaPush w2 = PlasmaPushBuilder.Wake(degenerate, matrix, camera, -1f, 3);
+        checks.Check(s2.FlowTrail.X == 0f && s2.FlowTrail.Y == 0f && s2.FlowTrail.Z == 1f, "zero flow falls back to +Z");
+        checks.Check(s2.FlowTrail.W == 0f && s2.Body.X == 1e-3f && s2.Body.Z == 0f, "negative lengths clamp, radius floored at 1 mm");
+        checks.Check(w2.FlowTrail.W == 0f && w2.Body.X == 1e-3f && w2.Body.Y == 1e-3f, "wake lengths and axes clamp");
+        checks.Check(s2.Shock == 0u && w2.Shock == 0u, "NaN or negative brightness factor gives no radiance");
+    }
+
+    private static bool Near(Vector3 actual, Vector3 expected)
+    {
+        float peak = MathF.Max(expected.X, MathF.Max(expected.Y, expected.Z));
+        return Vector3.Distance(actual, expected) <= 0.005f * peak + 1e-6f;
+    }
+}

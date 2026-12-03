@@ -1,0 +1,422 @@
+using System.Globalization;
+using System.Text;
+using Brutal.ImGuiApi;
+using Brutal.Numerics;
+using FallingStar.Settings;
+using KSA;
+
+namespace FallingStar.Runtime;
+
+internal sealed partial class ReentryRuntime
+{
+    private const string WindowTitle = "falling-star | Settings";
+
+    private static readonly float4 ErrorColor = new(1f, 0.3f, 0.3f, 1f);
+
+    private bool _windowVisible;
+
+    /// <summary>What the controlled vehicle saw this frame, for the diagnostics section. Plain values and references
+    /// to existing strings only: filling it never allocates.</summary>
+    private struct ControlledDiagnostics
+    {
+        public bool Valid;
+        public bool Preview;
+        public FlightStatus Status;
+        public bool FromPhysics;
+        public IParentBody? Body;
+        public string? MixtureId;
+        public string? GasSource;
+        public string? GasFault;
+        public double Altitude;
+        public double Speed;
+        public double Mach;
+        public double Density;
+        public bool Evaluated;
+        public double HeatFlux;
+        public double ShockTemperature;
+        public double Brightness;
+        public double WallTemperature;
+        public double Standoff;
+        public double DrawnStandoff;
+        public double NoseRadius;
+        public bool Submitted;
+        public bool WakeOnly;
+        public PlasmaMeshState MeshState;
+        public int MeshVertices;
+        public int MeshTriangles;
+        public double BakeMilliseconds;
+        public string? MeshError;
+    }
+
+    /// <summary>Frame-hook cost while "Debug timings" is on, ms.</summary>
+    private struct FrameTimings
+    {
+        public double Last;
+        public double Average;
+        public double Peak;
+        public double PeakLastSecond;
+        public double WindowStart;
+
+        public void Record(double milliseconds, double nowSeconds)
+        {
+            Last = milliseconds;
+            Average = Average <= 0.0 ? milliseconds : Average + 0.05 * (milliseconds - Average);
+            if (milliseconds > Peak) Peak = milliseconds;
+            if (nowSeconds - WindowStart < 1.0) return;
+            PeakLastSecond = Peak;
+            Peak = 0.0;
+            WindowStart = nowSeconds;
+        }
+    }
+
+    private void BeginDiagnostics(Vehicle vehicle, FlightStatus status, in FlightSample sample, bool preview)
+    {
+        _diagnostics = default;
+        _diagnostics.Valid = true;
+        _diagnostics.Preview = preview;
+        _diagnostics.Status = status;
+        _diagnostics.FromPhysics = sample.FromPhysics;
+        _diagnostics.Body = sample.Body;
+        _diagnostics.Altitude = sample.Altitude;
+        _diagnostics.Speed = sample.AirSpeed;
+        if (status != FlightStatus.NoAtmosphere)
+        {
+            _diagnostics.Density = sample.Stream.Density;
+            _diagnostics.Mach = sample.Stream.SpeedOfSound > 0.0 ? sample.AirSpeed / sample.Stream.SpeedOfSound : 0.0;
+        }
+    }
+
+    private void EndDiagnostics(VehicleEffect effect)
+    {
+        _diagnostics.WallTemperature = effect.WallTemperature;
+        _diagnostics.MeshState = effect.MeshState;
+        _diagnostics.MeshVertices = effect.Mesh?.VertexCount ?? 0;
+        _diagnostics.MeshTriangles = effect.Mesh?.TriangleCount ?? 0;
+        _diagnostics.BakeMilliseconds = effect.BakeMilliseconds;
+        _diagnostics.MeshError = effect.MeshError;
+    }
+
+    // ------------------------------------------------------------------ menu (Program.DrawProgramMenusHook postfix)
+
+    internal void DrawMenu()
+    {
+        if (_disposed || !ImGuiHelper.BeginMenu("falling-star")) return;
+        try
+        {
+            ((IGameViewportLifecycle)Program.HoveredViewport).SetMenuBarInUse(true);
+            if (ImGui.MenuItem("Enabled", default(ImString), _settings.Enabled, _ready)) SetEnabled(!_settings.Enabled);
+            if (ImGui.MenuItem("Settings", default(ImString), _windowVisible)) _windowVisible = !_windowVisible;
+        }
+        finally
+        {
+            ImGui.EndMenu();
+        }
+    }
+
+    private void SetEnabled(bool enabled)
+    {
+        _settings.Enabled = enabled;
+        if (!enabled) _settings.PreviewEnabled = false;
+    }
+
+    // ------------------------------------------------------------------ settings window ([StarMapAfterGui])
+
+    internal void DrawUi()
+    {
+        if (_disposed || !_windowVisible || !Program.DrawUI) return;
+        try
+        {
+            ImGui.SetNextWindowViewport(ImGui.GetMainViewport().ID);
+            ImGui.SetNextWindowSize(new float2(430, 520), ImGuiCond.FirstUseEver);
+            ImGui.SetNextWindowSizeConstraints(new float2(360, 240), new float2(float.MaxValue));
+            bool draw = ImGui.Begin(WindowTitle, ref _windowVisible);
+            try
+            {
+                if (draw) DrawWindowContents();
+            }
+            finally
+            {
+                ImGui.End();
+            }
+        }
+        catch (Exception error)
+        {
+            RuntimeLog.ReportOnce("Settings window", error);
+        }
+    }
+
+    private void DrawWindowContents()
+    {
+        if (_fault is not null) ImGui.TextColored(ErrorColor, _fault);
+        if (_renderer.Failed) ImGui.TextColored(ErrorColor, "Rendering stopped: " + (_renderer.LastError ?? "unknown error"));
+        if (_autosaver.LastError is { } saveError) ImGui.TextColored(ErrorColor, "Could not save settings: " + saveError);
+
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new float2(6, 6));
+        try
+        {
+            DrawEffectSettings();
+            DrawPreviewSettings();
+            DrawDiagnostics();
+        }
+        finally
+        {
+            ImGui.PopStyleVar();
+        }
+
+        ImGui.Separator();
+        if (ImGui.Button("  Reset to defaults  ")) ResetSettings();
+        ImGui.SetItemTooltip("Restores every falling-star setting to its default; saved automatically.");
+    }
+
+    private void DrawEffectSettings()
+    {
+        ImGui.SeparatorText("Effect");
+        if (!BeginSettingsTable("##effect")) return;
+        try
+        {
+            bool enabled = _settings.Enabled;
+            float intensity = _settings.Intensity;
+            float trail = _settings.TrailLength;
+            float hullGlow = _settings.HullGlow;
+            int quality = (int)_settings.Quality;
+            bool castLight = _settings.CastLight;
+            bool changed = false;
+
+            Row("Enabled", "Draw re-entry plasma on vehicles flying through an atmosphere.");
+            if (ImGui.Checkbox("##Enabled", ref enabled)) { SetEnabled(enabled); }
+
+            Row("Intensity", "Brightness of the shock layer and trail. 1 is the calibrated look.");
+            changed |= ImGui.SliderFloat("##Intensity", ref intensity, 0f, FallingStarSettings.MaxIntensity, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+
+            Row("Trail length", "Length of the glowing wake behind the vehicle. 1 is the calibrated look.");
+            changed |= ImGui.SliderFloat("##TrailLength", ref trail, 0f, FallingStarSettings.MaxTrailLength, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+
+            Row("Hull glow", "Incandescence of the heated hull. 0 turns it off.");
+            changed |= ImGui.SliderFloat("##HullGlow", ref hullGlow, 0f, FallingStarSettings.MaxHullGlow, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+
+            Row("Quality", "Sheath layers, wake tubes and the resolution of the flow-exposure bake. Changing it rebakes vehicle shapes.");
+            changed |= ImGui.Combo("##Quality", ref quality, "Low\0Medium\0High\0\0");
+
+            Row("Cast light", "Lets the plasma light up the vehicle and its surroundings.");
+            changed |= ImGui.Checkbox("##CastLight", ref castLight);
+
+            if (changed)
+            {
+                _settings.Intensity = intensity;
+                _settings.TrailLength = trail;
+                _settings.HullGlow = hullGlow;
+                _settings.Quality = (PlasmaQuality)quality;
+                _settings.CastLight = castLight;
+                _settings.Validate();
+            }
+        }
+        finally
+        {
+            ImGui.EndTable();
+        }
+    }
+
+    private void DrawPreviewSettings()
+    {
+        ImGui.SeparatorText("Preview");
+        ImGui.TextDisabled("Shows the plasma on the controlled vehicle as if it were entering at the speed and air density below. Never saved as on.");
+        if (!BeginSettingsTable("##preview")) return;
+        try
+        {
+            bool preview = _settings.PreviewEnabled;
+            float speed = _settings.PreviewSpeedKms;
+            float density = _settings.PreviewDensity;
+            int flow = (int)_settings.PreviewFlow;
+            bool changed = false;
+
+            Row("Preview", "Overrides the controlled vehicle's flight state. Uses the current body's air, or Earth air where there is none; the hull is shown at its steady temperature.");
+            ImGui.BeginDisabled(!_settings.Enabled);
+            changed |= ImGui.Checkbox("##Preview", ref preview);
+            ImGui.EndDisabled();
+
+            Row("Speed", "Air speed, km/s (LEO return about 7.8, lunar return about 11, Galileo at Jupiter about 47).");
+            changed |= ImGui.SliderFloat("##PreviewSpeed", ref speed, FallingStarSettings.MinPreviewSpeedKms,
+                FallingStarSettings.MaxPreviewSpeedKms, "%.1f km/s", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+
+            Row("Air density", "Free-stream density, kg/m^3 (Earth: about 1e-6 at 100 km, 1e-4 at 65 km, 1.2 at sea level).");
+            changed |= ImGui.SliderFloat("##PreviewDensity", ref density, FallingStarSettings.MinPreviewDensity,
+                FallingStarSettings.MaxPreviewDensity, "%.2e kg/m^3", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+
+            Row("Direction", "Where the air comes from. The vehicle's +X axis is taken as its nose and +Z as its belly. Along velocity falls back to nose first below 5 m/s.");
+            changed |= ImGui.Combo("##PreviewFlow", ref flow, "Along velocity\0Tail first\0Nose first\0Belly first\0\0");
+
+            if (changed)
+            {
+                _settings.PreviewEnabled = preview && _settings.Enabled;
+                _settings.PreviewSpeedKms = speed;
+                _settings.PreviewDensity = density;
+                _settings.PreviewFlow = (PreviewFlow)flow;
+                _settings.Validate();
+            }
+        }
+        finally
+        {
+            ImGui.EndTable();
+        }
+    }
+
+    private void DrawDiagnostics()
+    {
+        bool open = ImGui.CollapsingHeader("Diagnostics");
+        ImGui.SameLine();
+        ImGui.TextDisabled("(?)");
+        ImGui.SetItemTooltip("The controlled vehicle's entry state as falling-star computes it, plus renderer counters.");
+        if (!open) return;
+
+        bool timings = _settings.DebugTimings;
+        if (ImGui.Checkbox("Debug timings", ref timings))
+        {
+            _settings.DebugTimings = timings;
+            _timings = default;
+        }
+
+        ImGui.SetItemTooltip("Measures the per-frame update (sampling, physics, mesh upkeep).");
+        if (_settings.DebugTimings)
+            ImGui.Text($"Frame hook: {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak (1 s)");
+
+        if (!BeginSettingsTable("##diagnostics")) return;
+        try
+        {
+            ref readonly ControlledDiagnostics d = ref _diagnostics;
+            if (!d.Valid)
+            {
+                Value("Vehicle", "no controlled vehicle in view");
+            }
+            else
+            {
+                Value("Body", d.Body?.Id ?? "none");
+                Value("Atmosphere", d.MixtureId ?? (d.Status == FlightStatus.NoAtmosphere ? "none here" : "not modelled"));
+                Value("State", d.Preview ? "preview" : d.Status == FlightStatus.InAtmosphere ? "free flight in air"
+                    : d.Status == FlightStatus.GroundContact ? "touching the ground" : "outside the atmosphere");
+                Row("Altitude", null); ImGui.Text($"{d.Altitude / 1000.0:F2} km");
+                Row("Speed", null); ImGui.Text($"{d.Speed:F0} m/s");
+                Row("Mach", null); ImGui.Text($"{d.Mach:F2}");
+                Row("Density", d.FromPhysics ? "From the flight solver." : "From the atmosphere model.");
+                ImGui.Text($"{d.Density:G3} kg/m^3");
+                if (d.Evaluated)
+                {
+                    Row("Heating", "Stagnation-point convective heating."); ImGui.Text($"{d.HeatFlux * 1e-4:F1} W/cm^2");
+                    Row("Shock temperature", null); ImGui.Text($"{d.ShockTemperature:F0} K");
+                    Row("Brightness B", null); ImGui.Text($"{d.Brightness:F3}");
+                    Row("Standoff", "Physical shock standoff, and as drawn."); ImGui.Text($"{d.Standoff:G3} m (drawn {d.DrawnStandoff:G3} m)");
+                    Row("Nose radius", null); ImGui.Text($"{d.NoseRadius:F2} m");
+                    Value("Drawn", d.Submitted ? (d.WakeOnly ? "wake only (no shape yet)" : "sheath and wake") : "nothing (too faint)");
+                }
+
+                Row("Wall temperature", null); ImGui.Text($"{d.WallTemperature:F0} K");
+                Row("Shock gas", d.GasFault); ImGui.Text($"{d.GasSource ?? "-"}");
+                Row("Mesh", d.MeshError); ImGui.Text($"{MeshStateName(d.MeshState)}: {d.MeshVertices} verts, {d.MeshTriangles} tris, bake {d.BakeMilliseconds:F0} ms");
+            }
+
+            Row("Effects tracked", null); ImGui.Text($"{_effects.Count} (bakes: {_meshes.Waiting} queued, {_meshes.Running} running)");
+            Row("Draws last frame", null); ImGui.Text($"{_renderer.DrawsLastFrame} ({_submittedThisFrame} submitted)");
+            Row("Pipelines", null); ImGui.Text($"{_renderer.PipelineCount}");
+            Row("Last error", null);
+            string? lastError = _renderer.LastError ?? RuntimeLog.LastError;
+            if (lastError is null) ImGui.TextDisabled("none");
+            else ImGui.TextWrapped(lastError);
+        }
+        finally
+        {
+            ImGui.EndTable();
+        }
+
+        if (ImGui.Button("  Copy diagnostics  ")) ImGui.SetClipboardText(DiagnosticsText());
+    }
+
+    private static bool BeginSettingsTable(string id)
+    {
+        if (!ImGui.BeginTable(id, 2, ImGuiTableFlags.NoPadOuterX)) return false;
+        ImGui.TableSetupColumn("##label", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFontSize() * 9f);
+        ImGui.TableSetupColumn("##value", ImGuiTableColumnFlags.WidthStretch);
+        return true;
+    }
+
+    /// <summary>Starts a table row with a label (and an optional tooltip on it) and moves to the value column.</summary>
+    private static void Row(string label, string? tooltip)
+    {
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.AlignTextToFramePadding();
+        ImGui.Text(label);
+        if (tooltip is not null && ImGui.IsItemHovered())
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 26f);
+            ImGui.Text(tooltip);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
+
+        ImGui.TableNextColumn();
+        ImGui.SetNextItemWidth(-1f);
+    }
+
+    private static void Value(string label, string value)
+    {
+        Row(label, null);
+        ImGui.Text(value);
+    }
+
+    private static string MeshStateName(PlasmaMeshState state) => state switch
+    {
+        PlasmaMeshState.Baking => "baking",
+        PlasmaMeshState.Ready => "ready",
+        PlasmaMeshState.Empty => "empty (no colliders)",
+        PlasmaMeshState.Failed => "failed",
+        _ => "none",
+    };
+
+    private void ResetSettings()
+    {
+        _settings.ResetToDefaults();
+        _settings.PreviewEnabled = false;
+        _settings.Validate();
+        _timings = default;
+    }
+
+    /// <summary>Plain-text diagnostics for the clipboard (allocates; only on request).</summary>
+    private string DiagnosticsText()
+    {
+        CultureInfo c = CultureInfo.InvariantCulture;
+        ref readonly ControlledDiagnostics d = ref _diagnostics;
+        var text = new StringBuilder(1024);
+        text.Append(c, $"falling-star {typeof(ReentryRuntime).Assembly.GetName().Version}; KSA {typeof(Vehicle).Assembly.GetName().Version}\n");
+        text.Append(c, $"Settings: {SettingsFile.Serialize(_settings).ReplaceLineEndings(" ")}\n");
+        if (d.Valid)
+        {
+            text.Append(c, $"Body {d.Body?.Id ?? "none"}, atmosphere {d.MixtureId ?? "none"}, state {d.Status}{(d.Preview ? " (preview)" : "")}, ")
+                .Append(c, $"values from {(d.FromPhysics ? "flight solver" : "atmosphere model")}\n");
+            text.Append(c, $"Altitude {d.Altitude:F0} m, speed {d.Speed:F1} m/s, Mach {d.Mach:F3}, density {d.Density:G4} kg/m^3\n");
+            if (d.Evaluated)
+            {
+                text.Append(c, $"Heating {d.HeatFlux * 1e-4:F2} W/cm^2, shock {d.ShockTemperature:F0} K, B {d.Brightness:F4}, ")
+                    .Append(c, $"standoff {d.Standoff:G4} m (drawn {d.DrawnStandoff:G4} m), nose radius {d.NoseRadius:F3} m, ")
+                    .Append(c, $"drawn {(d.Submitted ? d.WakeOnly ? "wake only" : "sheath and wake" : "nothing")}\n");
+            }
+
+            text.Append(c, $"Wall {d.WallTemperature:F0} K; shock gas: {d.GasSource ?? "-"}{(d.GasFault is null ? "" : " (" + d.GasFault + ")")}\n");
+            text.Append(c, $"Mesh {MeshStateName(d.MeshState)}: {d.MeshVertices} verts, {d.MeshTriangles} tris, bake {d.BakeMilliseconds:F1} ms")
+                .Append(d.MeshError is null ? "\n" : "; " + d.MeshError + "\n");
+        }
+        else
+        {
+            text.Append("No controlled vehicle in view.\n");
+        }
+
+        text.Append(c, $"Effects {_effects.Count}, bakes queued {_meshes.Waiting}, running {_meshes.Running}, uploaded {_meshes.Uploaded}; ")
+            .Append(c, $"draws last frame {_renderer.DrawsLastFrame}, submitted {_submittedThisFrame}, pipelines {_renderer.PipelineCount}; ")
+            .Append(c, $"atmospheres cached {_atmospheres.Count}\n");
+        if (_settings.DebugTimings)
+            text.Append(c, $"Frame hook {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak\n");
+        text.Append("Renderer: ").Append(_renderer.Failed ? "failed" : "ok").Append(", last error: ").Append(_renderer.LastError ?? "none").Append('\n');
+        text.Append("Last error: ").Append(RuntimeLog.LastError ?? "none").Append('\n');
+        if (_fault is not null) text.Append(_fault).Append('\n');
+        return text.ToString();
+    }
+}

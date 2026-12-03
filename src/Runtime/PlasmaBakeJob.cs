@@ -1,0 +1,109 @@
+using System.Diagnostics;
+using System.Numerics;
+using FallingStar.Geometry;
+
+namespace FallingStar.Runtime;
+
+/// <summary>
+/// One background bake: <see cref="PlasmaMeshBuilder.Build(ReadOnlySpan{Vector3}, ReadOnlySpan{int}, ReadOnlySpan{int}, PlasmaMeshOptions?)"/>,
+/// <see cref="FlowExposureBaker.Bake"/> and <see cref="PlasmaVertexPacker.Pack"/> on plain arrays copied on the main
+/// thread. The worker touches no game object. Exceptions are captured into <see cref="Error"/>, never rethrown.
+/// </summary>
+internal sealed class PlasmaBakeJob
+{
+    private readonly Vector3[] _positions;
+    private readonly int[] _solidIndices;
+    private readonly int[] _sheetIndices;
+    private readonly PlasmaMeshOptions _options;
+    private readonly int _resolution;
+    private readonly CancellationTokenSource _cancellation = new();
+    private bool _completed;
+    private bool _started;
+    private bool _finished;
+
+    internal PlasmaBakeJob(VehicleEffect owner, Vector3[] positions, int[] solidIndices, int[] sheetIndices,
+        PlasmaMeshOptions options, int resolution)
+    {
+        Owner = owner;
+        _positions = positions;
+        _solidIndices = solidIndices;
+        _sheetIndices = sheetIndices;
+        _options = options;
+        _resolution = resolution;
+    }
+
+    internal VehicleEffect Owner { get; }
+
+    internal bool Started => _started;
+
+    /// <summary>True once the worker has stopped (finished, failed or cancelled).</summary>
+    internal bool IsCompleted => Volatile.Read(ref _completed);
+
+    internal bool IsCancelled => _cancellation.IsCancellationRequested;
+
+    // Results, valid once IsCompleted is true.
+    internal PlasmaMeshData? Mesh { get; private set; }
+    internal FlowExposure? Exposure { get; private set; }
+    internal PlasmaVertex[]? Vertices { get; private set; }
+    internal Exception? Error { get; private set; }
+    internal double Milliseconds { get; private set; }
+
+    /// <summary>Starts the worker (main thread).</summary>
+    internal void Start()
+    {
+        if (_started) return;
+        _started = true;
+        Task.Run(Run);
+    }
+
+    /// <summary>Asks a queued or running bake to stop; its result will be discarded (main thread).</summary>
+    internal void Cancel()
+    {
+        if (_finished) return;
+        _cancellation.Cancel();
+    }
+
+    /// <summary>Releases the cancellation source once the worker has stopped (main thread).</summary>
+    internal void Finish()
+    {
+        if (_finished) return;
+        _finished = true;
+        _cancellation.Dispose();
+    }
+
+    private void Run()
+    {
+        long start = Stopwatch.GetTimestamp();
+        try
+        {
+            CancellationToken token = _cancellation.Token;
+            token.ThrowIfCancellationRequested();
+            PlasmaMeshData mesh = PlasmaMeshBuilder.Build(_positions, _solidIndices, _sheetIndices, _options);
+            token.ThrowIfCancellationRequested();
+            if (mesh.TriangleCount == 0)
+            {
+                Mesh = mesh;
+                return;
+            }
+
+            FlowExposure exposure = FlowExposureBaker.Bake(mesh, _resolution, token);
+            token.ThrowIfCancellationRequested();
+            Vertices = PlasmaVertexPacker.Pack(mesh, exposure);
+            Exposure = exposure;
+            Mesh = mesh;
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded or abandoned: the result is discarded.
+        }
+        catch (Exception error)
+        {
+            Error = error;
+        }
+        finally
+        {
+            Milliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Volatile.Write(ref _completed, true);
+        }
+    }
+}

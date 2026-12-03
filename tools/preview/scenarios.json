@@ -1,0 +1,217 @@
+{
+  "options": {
+    "tileW": 1280,
+    "tileH": 720
+  },
+  "defaults": {
+    "time": 3.7,
+    "exposure": 1.0,
+    "cam": {
+      "az": 90,
+      "el": 8,
+      "dist": 34,
+      "fov": 40,
+      "lead": 3.5
+    },
+    "plasma": {
+      "layers": 6,
+      "standoff": 0.12,
+      "trail": 18.0,
+      "rarefied": 0.0,
+      "scroll": 5.0,
+      "shock": [
+        1.0,
+        0.42,
+        0.34
+      ],
+      "shockGain": 3.2,
+      "wake": [
+        1.0,
+        0.32,
+        0.12
+      ],
+      "wakeGain": 4.0,
+      "hull": [
+        1.0,
+        0.35,
+        0.08
+      ],
+      "hullGain": 1.6,
+      "ragged": 0.45,
+      "contrast": 0.85,
+      "neck": 0.55,
+      "seed": 1.0,
+      "flank": 2.0,
+      "wakeLayers": 4
+    }
+  },
+  "scenarios": [
+    {
+      "name": "capsule-side",
+      "mesh": "capsule",
+      "flow": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "capsule-front",
+      "mesh": "capsule",
+      "flow": [
+        0,
+        0,
+        1
+      ],
+      "cam": {
+        "az": 205,
+        "el": 18,
+        "dist": 16,
+        "lead": 0.5
+      }
+    },
+    {
+      "name": "capsule-rear",
+      "mesh": "capsule",
+      "flow": [
+        0,
+        0,
+        1
+      ],
+      "cam": {
+        "az": 20,
+        "el": 14,
+        "dist": 30,
+        "lead": 2.0
+      }
+    },
+    {
+      "name": "capsule-aoa",
+      "mesh": "capsule",
+      "flow": [
+        0,
+        0.34,
+        0.94
+      ]
+    },
+    {
+      "name": "stage-side",
+      "mesh": "stage",
+      "flow": [
+        0,
+        0,
+        1
+      ],
+      "cam": {
+        "dist": 46,
+        "lead": 3.0
+      }
+    },
+    {
+      "name": "stage-nose-first",
+      "mesh": "stage",
+      "flow": [
+        0,
+        0,
+        -1
+      ],
+      "cam": {
+        "dist": 46,
+        "lead": 3.0
+      }
+    },
+    {
+      "name": "glider-belly",
+      "mesh": "glider",
+      "flow": [
+        0,
+        0.64,
+        -0.77
+      ],
+      "cam": {
+        "az": 60,
+        "el": 4,
+        "dist": 40,
+        "lead": 1.5
+      },
+      "plasma": {
+        "trail": 9.0
+      }
+    },
+    {
+      "name": "glider-under",
+      "mesh": "glider",
+      "flow": [
+        0,
+        0.64,
+        -0.77
+      ],
+      "cam": {
+        "az": 140,
+        "el": -28,
+        "dist": 34,
+        "lead": 0.5
+      },
+      "plasma": {
+        "trail": 9.0
+      }
+    },
+    {
+      "name": "sphere-side",
+      "mesh": "sphere",
+      "flow": [
+        0,
+        0,
+        1
+      ],
+      "cam": {
+        "dist": 22
+      }
+    },
+    {
+      "name": "finned-side",
+      "mesh": "finned",
+      "flow": [
+        0,
+        0.17,
+        0.985
+      ],
+      "cam": {
+        "az": 70,
+        "el": 14,
+        "dist": 46,
+        "lead": 3.0
+      }
+    },
+    {
+      "name": "capsule-chase",
+      "mesh": "capsule",
+      "flow": [
+        0,
+        0,
+        1
+      ],
+      "cam": {
+        "az": 6,
+        "el": 9,
+        "dist": 20,
+        "lead": 0
+      }
+    },
+    {
+      "name": "glider-chase",
+      "mesh": "glider",
+      "flow": [
+        0,
+        0.64,
+        -0.77
+      ],
+      "cam": {
+        "az": 172,
+        "el": 38,
+        "dist": 30,
+        "lead": 0
+      }
+    }
+  ]
+}

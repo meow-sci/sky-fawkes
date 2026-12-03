@@ -1,0 +1,691 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Brutal;
+using Brutal.Numerics;
+using Brutal.VulkanApi;
+using Brutal.VulkanApi.Abstractions;
+using Core;
+using FallingStar.Geometry;
+using FallingStar.Gpu;
+using KSA;
+using KSA.Rendering;
+using KSA.Rendering.Lighting;
+using RenderCore;
+using RenderCore.Mesh;
+
+namespace FallingStar.Rendering;
+
+/// <summary>
+/// Owns every Vulkan object the mod creates (pipeline layout, per-target pipelines, sheath meshes) and records the
+/// plasma draws into the game's frame. All methods run on the main thread and never throw: the first failure in
+/// pipeline creation, drawing or disposal latches <see cref="Failed"/>, logs once and turns the renderer into a no-op.
+/// </summary>
+/// <remarks>
+/// Frame contract (DESIGN section 3): <see cref="BeginFrame"/> then <see cref="Submit"/>, <see cref="CreateMesh"/> and
+/// <see cref="RetireMesh"/> from the <c>Program.OnFrameEditor</c> postfix; <see cref="SubmitLights"/> from the
+/// <c>Program.UpdateRenderingResources</c> prefix; <see cref="Draw"/> from the
+/// <c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix; <see cref="Dispose"/> from the <c>Program.Dispose</c>
+/// prefix. Shader modules belong to the game and are never destroyed here.
+/// </remarks>
+internal sealed unsafe partial class PlasmaRenderer
+{
+    private const string SheathVertexShaderId = "FallingStar_Plasma_Vert";
+    private const string WakeVertexShaderId = "FallingStar_PlasmaWake_Vert";
+    private const string FragmentShaderId = "FallingStar_Plasma_Frag";
+    private const VkShaderStageFlags PushStages = VkShaderStageFlags.VertexBit | VkShaderStageFlags.FragmentBit;
+
+    // Two unshadowed point lights per glowing vehicle. KSA's punctual lights give an irradiance of
+    // intensity / distance^2 inside their range (Lighting/PunctualLighting.glsl), so a glowing region of radiance L
+    // and radius R is a light of intensity about L * R^2 times a view factor. The gains are deliberately low: the
+    // lights have no shadows, so they also reach surfaces the hull would really shade.
+
+    /// <summary>Light range in body radii.</summary>
+    private const float LightRangeRadii = 5f;
+
+    private const float MinLightRadius = 0.5f;
+
+    /// <summary>The shock light stands at least this many reference radii ahead of the nose, so it washes over the
+    /// windward side instead of burning a spot into it.</summary>
+    private const float ShockLightLeadRadii = 0.75f;
+
+    /// <summary>The wake light sits this many major radii behind the wake station (at the neck, the brightest part).</summary>
+    private const float WakeLightTrailRadii = 1.5f;
+
+    /// <summary>Light intensity per unit of radiance and square metre of body cross-section radius squared.</summary>
+    private const float LightAreaGain = 0.5f;
+
+    private readonly record struct PassKey(VkSampleCountFlags Samples, VkFormat Color, VkFormat Depth);
+
+    private readonly record struct PipelinePair(VkPipeline Sheath, VkPipeline Wake);
+
+    private readonly List<PlasmaDrawItem> _items = new(16);
+    private readonly Dictionary<PassKey, PipelinePair> _pipelines = new();
+    private readonly HashSet<PlasmaGpuMesh> _meshes = new();
+    private VkShaderModule _sheathVertex;
+    private VkShaderModule _wakeVertex;
+    private VkShaderModule _fragment;
+    private bool _hasShaders;
+    private VkPipelineLayout _layout;
+    private bool _hasLayout;
+    private bool _failed;
+    private bool _lightsFailed;
+    private bool _disposed;
+    private int _drawsThisFrame;
+
+    /// <summary>Latched after the first GPU-path failure; every method is then a no-op.</summary>
+    public bool Failed => _failed;
+
+    /// <summary>The most recent error message (also printed to the console once).</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>Draw calls recorded during the previous frame, all views.</summary>
+    public int DrawsLastFrame { get; private set; }
+
+    /// <summary>Pipelines created so far (two per distinct view target).</summary>
+    public int PipelineCount => _pipelines.Count * 2;
+
+    /// <summary>
+    /// Main thread, outside command recording, once per frame before any <see cref="Submit"/>. Clears the draw list
+    /// and makes sure the layout and a sheath/wake pipeline pair exist for every visible plasma view's target.
+    /// </summary>
+    public void BeginFrame()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        DrawsLastFrame = _drawsThisFrame;
+        _drawsThisFrame = 0;
+        _items.Clear();
+        _viewDraws.Clear();
+        if (_failed)
+        {
+            return;
+        }
+
+        try
+        {
+            EnsurePipelines();
+        }
+        catch (Exception ex)
+        {
+            Fail("pipeline creation", ex);
+        }
+    }
+
+    /// <summary>Queues one vehicle for this frame's lights and draws. Cheap; no allocation once the list has grown.</summary>
+    public void Submit(in PlasmaDrawItem item)
+    {
+        if (_disposed || _failed || item.Vehicle is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _items.Add(item);
+        }
+        catch (Exception ex)
+        {
+            Report("draw submission", ex);
+        }
+    }
+
+    /// <summary>
+    /// Uploads a sheath mesh into device-local memory (main thread, outside command recording; waits for this upload
+    /// only). Returns null on empty or invalid input or on failure, with <see cref="LastError"/> set.
+    /// </summary>
+    public PlasmaGpuMesh? CreateMesh(ReadOnlySpan<PlasmaVertex> vertices, ReadOnlySpan<int> indices)
+    {
+        if (_disposed || _failed)
+        {
+            return null;
+        }
+
+        if (vertices.IsEmpty || indices.IsEmpty)
+        {
+            Report("mesh upload", "empty mesh");
+            return null;
+        }
+
+        if (indices.Length % 3 != 0)
+        {
+            Report("mesh upload", $"index count {indices.Length} is not a multiple of 3");
+            return null;
+        }
+
+        int vertexCount = vertices.Length;
+        foreach (int index in indices)
+        {
+            if ((uint)index >= (uint)vertexCount)
+            {
+                Report("mesh upload", $"index {index} out of range for {vertexCount} vertices");
+                return null;
+            }
+        }
+
+        try
+        {
+            return Upload(vertices, indices);
+        }
+        catch (Exception ex)
+        {
+            Report("mesh upload", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Deferred destruction: the mesh is never drawn again and is freed by the game's <c>RetiredResourceQueue</c> once
+    /// no frame in flight can use it. Null, already retired or already released meshes are ignored. Works after a
+    /// failure too, so memory is still reclaimed.
+    /// </summary>
+    public void RetireMesh(PlasmaGpuMesh? mesh)
+    {
+        if (mesh is null || mesh.IsRetired || _disposed)
+        {
+            return;
+        }
+
+        mesh.MarkRetired();
+        try
+        {
+            RetiredResourceQueue.Retire(mesh);
+        }
+        catch (Exception ex)
+        {
+            // Not queued: it stays tracked and is released by Dispose after the device has idled.
+            Report("mesh retirement", ex);
+        }
+    }
+
+    /// <summary>
+    /// Called from a prefix on <c>Program.UpdateRenderingResources(int)</c> (after the game clears its lights and
+    /// before it writes them). Adds one point light per queued item with a positive intensity to every plasma view.
+    /// A failure disables lights only.
+    /// </summary>
+    public void SubmitLights()
+    {
+        if (_disposed || _failed || _lightsFailed || _items.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            SubmitLightsCore();
+        }
+        catch (Exception ex)
+        {
+            _lightsFailed = true;
+            Report("light submission", ex);
+        }
+    }
+
+    /// <summary>
+    /// Called from a prefix on <c>Program.Dispose()</c>, before the game destroys the device: waits for the device
+    /// to idle and destroys pipelines, the layout and every mesh still alive. Idempotent.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _items.Clear();
+        _viewDraws.Clear();
+        try
+        {
+            ReleaseGpuObjects();
+        }
+        catch (Exception ex)
+        {
+            Fail("disposal", ex);
+        }
+    }
+
+    /// <summary>Called by <see cref="PlasmaGpuMesh.Release"/>.</summary>
+    internal void Forget(PlasmaGpuMesh mesh) => _meshes.Remove(mesh);
+
+    private static bool IsPlasmaView(IViewport viewport) =>
+        viewport.Visible
+        && !Program.EditorFlag
+        && viewport.Type is ViewportType.Main or ViewportType.Secondary
+        && viewport.HasAny(ViewportOptionFlags.RenderVehicles);
+
+    private static PassKey Key(RenderTarget target) => new(
+        target.Samples,
+        target.ColorImage?.Format ?? VkFormat.Undefined,
+        target.DepthImage?.Format ?? VkFormat.Undefined);
+
+    private void EnsurePipelines()
+    {
+        if (Program.GetRenderer() is not { } renderer)
+        {
+            return;
+        }
+
+        if (!_hasShaders)
+        {
+            _sheathVertex = ResolveShader(SheathVertexShaderId);
+            _wakeVertex = ResolveShader(WakeVertexShaderId);
+            _fragment = ResolveShader(FragmentShaderId);
+            _hasShaders = true;
+        }
+
+        if (!_hasLayout)
+        {
+            var range = new VkPushConstantRange
+            {
+                StageFlags = PushStages,
+                Offset = ByteSize.Zero,
+                Size = ByteSize.Of<PlasmaPush>(),
+            };
+            _layout = renderer.Device.CreatePipelineLayout(
+                default(ReadOnlySpan<VkDescriptorSetLayout>), new ReadOnlySpan<VkPushConstantRange>(ref range), null);
+            _hasLayout = true;
+        }
+
+        foreach (IViewport viewport in ViewportRegistry.Views)
+        {
+            if (!IsPlasmaView(viewport) || viewport.OffscreenTarget is not { } target)
+            {
+                continue;
+            }
+
+            PassKey key = Key(target);
+            if (_pipelines.ContainsKey(key))
+            {
+                continue;
+            }
+
+            VkPipeline sheath = BuildPipeline(renderer, target, sheath: true);
+            try
+            {
+                VkPipeline wake = BuildPipeline(renderer, target, sheath: false);
+                _pipelines.Add(key, new PipelinePair(sheath, wake));
+            }
+            catch
+            {
+                renderer.Device.DestroyPipeline(sheath, null);
+                throw;
+            }
+        }
+    }
+
+    private static VkShaderModule ResolveShader(string id)
+    {
+        if (!ModLibrary.TryGet(id, out ShaderReference? reference) || reference is null)
+        {
+            throw new InvalidOperationException(
+                $"shader asset '{id}' is not registered (check Assets/falling-star.xml and mod.toml assets)");
+        }
+
+        if (reference.Shader is not { } module)
+        {
+            throw new InvalidOperationException(
+                $"shader asset '{id}' did not compile (see the game's content errors)");
+        }
+
+        return module;
+    }
+
+    private VkPipeline BuildPipeline(Renderer renderer, RenderTarget target, bool sheath)
+    {
+        VkPipelineColorBlendAttachmentState blendAttachment = PlasmaBlendState.CreateAttachment();
+        var blendState = new VkPipelineColorBlendStateCreateInfo
+        {
+            AttachmentCount = 1,
+            Attachments = &blendAttachment,
+        };
+
+        Span<VkPipelineShaderStageCreateInfo> stages = stackalloc VkPipelineShaderStageCreateInfo[2];
+        stages[0] = new VkPipelineShaderStageCreateInfo
+        {
+            Name = Presets.Entrypoint.Main,
+            Stage = VkShaderStageFlags.VertexBit,
+            Module = sheath ? _sheathVertex : _wakeVertex,
+        };
+        stages[1] = new VkPipelineShaderStageCreateInfo
+        {
+            Name = Presets.Entrypoint.Main,
+            Stage = VkShaderStageFlags.FragmentBit,
+            Module = _fragment,
+        };
+
+        // Stack-local vertex input (as purr2d2 does): one 32-byte interleaved binding for the sheath, none for the
+        // wake, whose lattice is generated from gl_VertexIndex.
+        var binding = new VkVertexInputBindingDescription
+        {
+            Binding = 0,
+            Stride = (ByteSize32)PlasmaVertex.SizeInBytes,
+            InputRate = VkVertexInputRate.Vertex,
+        };
+        VkVertexInputAttributeDescription* attributes = stackalloc VkVertexInputAttributeDescription[4];
+        attributes[0] = Attribute(0, VkFormat.R32G32B32SFloat, PlasmaVertex.PositionOffset);
+        attributes[1] = Attribute(1, VkFormat.R32G32B32SFloat, PlasmaVertex.NormalOffset);
+        attributes[2] = Attribute(2, VkFormat.R8G8B8A8UNorm, PlasmaVertex.ExposurePositiveOffset);
+        attributes[3] = Attribute(3, VkFormat.R8G8B8A8UNorm, PlasmaVertex.ExposureNegativeOffset);
+        var vertexInput = sheath
+            ? new VkPipelineVertexInputStateCreateInfo
+            {
+                VertexBindingDescriptionCount = 1,
+                VertexBindingDescriptions = &binding,
+                VertexAttributeDescriptionCount = 4,
+                VertexAttributeDescriptions = attributes,
+            }
+            : new VkPipelineVertexInputStateCreateInfo();
+
+        fixed (VkPipelineShaderStageCreateInfo* stagePointer = stages)
+        {
+            var info = new VkGraphicsPipelineCreateInfo
+            {
+                Layout = _layout,
+                StageCount = 2,
+                Stages = stagePointer,
+                DynamicState = renderer.DynamicStateInfo,
+                ViewportState = renderer.ViewportState,
+                VertexInputState = &vertexInput,
+                InputAssemblyState = Presets.InputAssembly.TriangleList,
+                RasterizationState = Presets.Rasterization.Fill.CullNone,
+                DepthStencilState = RenderingPresets.ReverseZDepthStencil.DepthTestNoWrite,
+                ColorBlendState = &blendState,
+            };
+
+            // Formats and sample count of this view's target; pipelines are cached per key, never per extent.
+            target.SetupGraphicsPipeline(ref info);
+            return renderer.Device.CreateGraphicsPipeline(PipelineCaches.Shared, info, null);
+        }
+    }
+
+    private static VkVertexInputAttributeDescription Attribute(int location, VkFormat format, int offset) => new()
+    {
+        Location = location,
+        Binding = 0,
+        Format = format,
+        Offset = (ByteSize32)offset,
+    };
+
+    private PlasmaGpuMesh? Upload(ReadOnlySpan<PlasmaVertex> vertices, ReadOnlySpan<int> indices)
+    {
+        if (Program.GetRenderer() is not { } renderer)
+        {
+            Report("mesh upload", "the game renderer is not available");
+            return null;
+        }
+
+        // SimpleVkMesh only reads these spans (BuildBuffer -> VkUtils.StageAndUploadToBuffer copies them into staging
+        // memory), so dropping readonly here never writes caller memory.
+        Span<PlasmaVertex> vertexData = MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(vertices), vertices.Length);
+        Span<int> indexData = MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(indices), indices.Length);
+
+        SimpleVkMesh? native = null;
+        StagingPool? pool = null;
+        CommandBuffer commands = default;
+        bool recording = false;
+        try
+        {
+            native = new SimpleVkMesh(renderer, vertices.Length, indices.Length, renderer.Allocator);
+            pool = renderer.Allocator.CreateStagingPool(renderer.Graphics, 1);
+            commands = pool.NextCommandBuffer();
+            commands.Begin(VkCommandBufferUsageFlags.OneTimeSubmitBit);
+            recording = true;
+            native.SetVertices(pool, MeshAttribute.Interleaved, vertexData, commands);
+            native.SetIndices(pool, indexData, commands);
+
+            // Make the copies visible to vertex input of every later submission on this queue (as purr2d2 does).
+            var barrier = new VkMemoryBarrier
+            {
+                SrcAccessMask = VkAccessFlags.TransferWriteBit,
+                DstAccessMask = VkAccessFlags.VertexAttributeReadBit | VkAccessFlags.IndexReadBit,
+            };
+            commands.PipelineBarrier(VkPipelineStageFlags.TransferBit, VkPipelineStageFlags.VertexInputBit,
+                VkDependencyFlags.None, new ReadOnlySpan<VkMemoryBarrier>(ref barrier), default, default);
+            commands.End();
+            recording = false;
+        }
+        catch (Exception ex)
+        {
+            // Nothing has been submitted yet.
+            AbandonUnsubmittedUpload(native, pool, commands, recording, ex);
+            return null;
+        }
+
+        try
+        {
+            // Submits on the graphics queue and waits on this pool's own fence only (no device idle).
+            pool.Dispose();
+        }
+        catch (Exception ex)
+        {
+            // Completion is unknown (device lost or wait failed): keep the buffers rather than free in-use memory.
+            Fail("mesh upload submission", ex);
+            return null;
+        }
+
+        var mesh = new PlasmaGpuMesh(this, native, vertices.Length, indices.Length);
+        _meshes.Add(mesh);
+        return mesh;
+    }
+
+    private void AbandonUnsubmittedUpload(SimpleVkMesh? native, StagingPool? pool, CommandBuffer commands, bool recording, Exception error)
+    {
+        Report("mesh upload", error);
+        if (pool is not null)
+        {
+            if (recording)
+            {
+                try
+                {
+                    commands.End();
+                }
+                catch (Exception ex)
+                {
+                    // A command buffer that cannot be ended must never be submitted, which StagingPool.Dispose
+                    // would do. Leak the pool and buffers instead.
+                    Fail("mesh upload cleanup", ex);
+                    return;
+                }
+            }
+
+            try
+            {
+                // Submits whatever copies were recorded and waits for them, so the buffers are idle when freed.
+                pool.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Fail("mesh upload cleanup", ex);
+                return;
+            }
+        }
+
+        try
+        {
+            native?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Report("mesh upload cleanup", ex);
+        }
+    }
+
+    private void SubmitLightsCore()
+    {
+        bool any = false;
+        foreach (ref readonly PlasmaDrawItem item in CollectionsMarshal.AsSpan(_items))
+        {
+            if (item.LightIntensity > 0f)
+            {
+                any = true;
+                break;
+            }
+        }
+
+        if (!any || Program.LightSystem is not { } lights)
+        {
+            return;
+        }
+
+        Span<PlasmaDrawItem> items = CollectionsMarshal.AsSpan(_items);
+        foreach (IViewport viewport in ViewportRegistry.Views)
+        {
+            if (!IsPlasmaView(viewport) || viewport.LightMode == ViewportLightMode.None)
+            {
+                continue;
+            }
+
+            Camera camera = viewport.GetCamera();
+            for (int i = 0; i < items.Length; i++)
+            {
+                ref readonly PlasmaDrawItem item = ref items[i];
+                if (!(item.LightIntensity > 0f) || !float.IsFinite(item.LightIntensity)
+                    || item.Vehicle is not { IsDisposed: false } vehicle)
+                {
+                    continue;
+                }
+
+                ref readonly PlasmaFrameParams frame = ref item.Frame;
+                float shockPeak = Peak(frame.ShockRadiance);
+                if (!(shockPeak > 0f))
+                {
+                    continue;
+                }
+
+                Vector3 flow = FlowOrDefault(frame.FlowDirection);
+                double4x4 asmb2Ego = vehicle.GetMatrixAsmb2Ego(camera);
+                float reference = MathF.Max(MinLightRadius, NonNegative(frame.ReferenceRadius));
+                float major = MathF.Max(MinLightRadius, NonNegative(frame.WakeMajor));
+
+                // Shock layer: ahead of the nose, in the shock colour.
+                float lead = NonNegative(frame.FrontExtent) + MathF.Max(NonNegative(frame.Standoff), ShockLightLeadRadii * reference);
+                AddLight(lights, viewport, in asmb2Ego, item.MeshCenterAsmb - flow * lead, LightRangeRadii * reference,
+                    item.LightColor, item.LightIntensity * LightAreaGain * reference * reference);
+
+                // Wake: behind the body at the neck, in the wake colour, scaled by the wake's radiance.
+                float wakePeak = Peak(frame.WakeRadiance);
+                if (wakePeak > 0f && frame.WakeLength > 0f)
+                {
+                    float trail = frame.WakeStation + MathF.Min(WakeLightTrailRadii * major, NonNegative(frame.WakeLength));
+                    AddLight(lights, viewport, in asmb2Ego, item.MeshCenterAsmb + flow * trail, LightRangeRadii * major,
+                        frame.WakeRadiance / wakePeak, item.LightIntensity * (wakePeak / shockPeak) * LightAreaGain * major * major);
+                }
+            }
+        }
+    }
+
+    private static void AddLight(ILightSystem lights, IViewport viewport, in double4x4 asmb2Ego, Vector3 positionAsmb, float range,
+        Vector3 color, float intensity)
+    {
+        double3 positionEgo = TransformPoint(positionAsmb, in asmb2Ego);
+        if (!IsFinite(positionEgo) || !float.IsFinite(range) || !(range > 0f) || !float.IsFinite(intensity) || !(intensity > 0f))
+        {
+            return;
+        }
+
+        var lightColor = new float3(NonNegative(color.X), NonNegative(color.Y), NonNegative(color.Z));
+        lights.CreateLightInstance(Light.CreatePointLight(positionEgo, range, lightColor, intensity), viewport);
+    }
+
+    private static float Peak(Vector3 value) => NonNegative(MathF.Max(value.X, MathF.Max(value.Y, value.Z)));
+
+    private void ReleaseGpuObjects()
+    {
+        if (!_hasLayout && _pipelines.Count == 0 && _meshes.Count == 0)
+        {
+            return;
+        }
+
+        if (Program.GetRenderer() is not { } renderer)
+        {
+            // No renderer means no device: nothing can be freed safely.
+            _pipelines.Clear();
+            _meshes.Clear();
+            _hasLayout = false;
+            return;
+        }
+
+        DeviceEx device = renderer.Device;
+        device.WaitIdle();
+
+        Exception? first = null;
+        var meshes = new PlasmaGpuMesh[_meshes.Count];
+        _meshes.CopyTo(meshes);
+        _meshes.Clear();
+        foreach (PlasmaGpuMesh mesh in meshes)
+        {
+            try
+            {
+                mesh.Release();
+            }
+            catch (Exception ex)
+            {
+                first ??= ex;
+            }
+        }
+
+        foreach (PipelinePair pair in _pipelines.Values)
+        {
+            try
+            {
+                device.DestroyPipeline(pair.Sheath, null);
+                device.DestroyPipeline(pair.Wake, null);
+            }
+            catch (Exception ex)
+            {
+                first ??= ex;
+            }
+        }
+
+        _pipelines.Clear();
+        if (_hasLayout)
+        {
+            _hasLayout = false;
+            device.DestroyPipelineLayout(_layout, null);
+        }
+
+        if (first is not null)
+        {
+            throw first;
+        }
+    }
+
+    private void Fail(string operation, Exception error)
+    {
+        _failed = true;
+        _items.Clear();
+        _viewDraws.Clear();
+        Report(operation, error);
+    }
+
+    private void Report(string operation, Exception error) => Report(operation, $"{error.GetType().Name}: {error.Message}");
+
+    private void Report(string operation, string detail)
+    {
+        string message = $"{operation} failed: {detail}";
+        if (message != LastError)
+        {
+            Console.WriteLine($"[falling-star] {message}");
+        }
+
+        LastError = message;
+    }
+
+    private static Vector3 FlowOrDefault(Vector3 flow)
+    {
+        float length = flow.Length();
+        return length > 1e-6f && float.IsFinite(length) ? flow / length : Vector3.UnitZ;
+    }
+
+    /// <summary>Row-vector point transform, <c>(p, 1) * m</c>, in double.</summary>
+    private static double3 TransformPoint(Vector3 p, in double4x4 m) =>
+        m.X.XYZ * p.X + m.Y.XYZ * p.Y + m.Z.XYZ * p.Z + m.Translation;
+
+    private static float NonNegative(float value) => float.IsFinite(value) ? MathF.Max(value, 0f) : 0f;
+
+    private static bool IsFinite(double3 value) =>
+        double.IsFinite(value.X) && double.IsFinite(value.Y) && double.IsFinite(value.Z);
+}

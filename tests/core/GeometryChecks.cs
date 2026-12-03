@@ -1,0 +1,871 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using FallingStar.Geometry;
+using FallingStar.TestSupport;
+using Mesh = (System.Numerics.Vector3[] Positions, int[] Indices);
+
+namespace FallingStar.CoreChecks;
+
+/// <summary>Checks for src/Core/Geometry: mesh preparation, sheet slabs, refinement, exposure bake,
+/// flow frame, footprint and vertex packing.</summary>
+public static class GeometryChecks
+{
+    private const float Open = 0.6f;
+    private const float Closed = 0.4f;
+
+    public static void Run(CheckRunner checks)
+    {
+        checks.Group("geometry: hard-edged cube soup", () => CubeSoup(checks));
+        checks.Group("geometry: weld reliability", () => WeldReliability(checks));
+        checks.Group("geometry: sphere normals and topology", () => SphereTopology(checks));
+        checks.Group("geometry: winding repair", () => WindingRepair(checks));
+        checks.Group("geometry: degenerate and non-finite input", () => DegenerateInput(checks));
+        checks.Group("geometry: empty input", () => EmptyInput(checks));
+        checks.Group("geometry: sharpness", () => Sharpness(checks));
+        checks.Group("geometry: sheet slabs", () => SheetSlabs(checks));
+        checks.Group("geometry: refinement", () => Refinement(checks));
+        checks.Group("exposure: sphere", () => SphereExposure(checks));
+        checks.Group("exposure: shielded stack", () => ShieldedStackExposure(checks));
+        checks.Group("exposure: sheet slab and partial shadow", () => SlabAndShadowExposure(checks));
+        checks.Group("flow frame", () => FlowFrameChecks(checks));
+        checks.Group("footprint", () => Footprint(checks));
+        checks.Group("vertex: layout", () => VertexLayout(checks));
+        checks.Group("vertex: pack round trip", () => PackRoundTrip(checks));
+        checks.Group("timing", () => Timing(checks));
+    }
+
+    // ------------------------------------------------------------------ mesh preparation
+
+    private static void CubeSoup(CheckRunner checks)
+    {
+        Mesh soup = TestShapes.Unindex(TestShapes.Box(new Vector3(-1f), new Vector3(1f)));
+        checks.Check(soup.Positions.Length == 36 && soup.Indices.Length == 0, "cube soup has 36 unindexed input vertices");
+
+        PlasmaMeshData mesh = PlasmaMeshBuilder.Build(soup.Positions, soup.Indices);
+        checks.Check(mesh.VertexCount == 8, $"cube soup welds to 8 vertices (got {mesh.VertexCount})");
+        checks.Check(mesh.TriangleCount == 12, $"cube keeps 12 triangles (got {mesh.TriangleCount})");
+
+        float worst = 1f;
+        for (int i = 0; i < mesh.VertexCount; i++)
+        {
+            Vector3 p = mesh.Positions[i];
+            Vector3 diagonal = Vector3.Normalize(new Vector3(MathF.Sign(p.X), MathF.Sign(p.Y), MathF.Sign(p.Z)));
+            worst = MathF.Min(worst, Vector3.Dot(mesh.Normals[i], diagonal));
+        }
+
+        checks.Check(worst > 0.9999f, $"corner normals lie along the diagonals (min dot {worst:F6})");
+        checks.Check(AllUnit(mesh.Normals), "normals are unit length");
+        checks.Check(IsClosed(mesh), "every welded edge is shared by exactly two consistently wound triangles");
+        checks.Near(SignedVolume(mesh), 8.0, 1e-4, "cube signed volume");
+        checks.Check(mesh.BoundsMin == new Vector3(-1f) && mesh.BoundsMax == new Vector3(1f) && mesh.Center == Vector3.Zero,
+            "cube bounds and centre");
+        checks.Near(mesh.BoundRadius, Math.Sqrt(3.0), 1e-5, "bound radius is half the bounds diagonal");
+        checks.Near(mesh.VertexAreas.Sum(), 24.0, 1e-4, "vertex areas sum to the surface area");
+        checks.Check(mesh.Sharpness.All(s => MathF.Abs(s - 0.5f) < 1e-3f), "cube corner sharpness is 0.5");
+
+        int[] sequential = Enumerable.Range(0, 36).ToArray();
+        PlasmaMeshData indexed = PlasmaMeshBuilder.Build(soup.Positions, sequential);
+        checks.Check(indexed.VertexCount == 8 && indexed.TriangleCount == 12, "same soup with sequential indices gives 8 / 12");
+    }
+
+    private static void WeldReliability(CheckRunner checks)
+    {
+        const float weld = 0.002f;
+        var rng = new Rng(11);
+        int merged = 0, separated = 0;
+        const int trials = 2000;
+        for (int i = 0; i < trials; i++)
+        {
+            Vector3 p = rng.InCube(3f);
+            Vector3 direction = rng.OnSphere();
+            var welder = new VertexWelder(4, weld);
+            int a = welder.Add(p);
+            if (welder.Add(p + direction * (weld * 0.995f)) == a) merged++;
+            if (welder.Add(p + direction * (weld * 1.05f)) != a) separated++;
+        }
+
+        checks.Check(merged == trials, $"points just inside the weld distance always merge ({merged}/{trials}, any cell position)");
+        checks.Check(separated == trials, $"points just outside the weld distance never merge ({separated}/{trials})");
+
+        Mesh soup = TestShapes.Unindex(TestShapes.Box(new Vector3(-1f), new Vector3(1f)));
+        Vector3[] offsets = [Vector3.Zero, new(0.0013f, 0.0027f, 0.0041f), new(12.3456f, -7.89f, 100.001f)];
+        bool allEight = true;
+        foreach (Vector3 offset in offsets)
+        {
+            var jittered = new Vector3[soup.Positions.Length];
+            for (int i = 0; i < jittered.Length; i++)
+            {
+                jittered[i] = soup.Positions[i] + offset + rng.InCube(0.0005f);
+            }
+
+            allEight &= PlasmaMeshBuilder.Build(jittered, []).VertexCount == 8;
+        }
+
+        checks.Check(allEight, "a jittered (+-0.5 mm) cube soup welds to 8 vertices at several offsets");
+
+        Mesh twoCubes = TestShapes.Merge(
+            TestShapes.Box(new Vector3(-1f), new Vector3(1f)),
+            TestShapes.Box(new Vector3(-1f + 0.003f), new Vector3(1f + 0.003f)));
+        checks.Check(PlasmaMeshBuilder.Build(twoCubes.Positions, twoCubes.Indices).VertexCount == 16,
+            "corners 3 mm apart (> weld distance) stay separate");
+    }
+
+    private static void SphereTopology(CheckRunner checks)
+    {
+        var center = new Vector3(3f, -1f, 0.5f);
+        Mesh sphere = TestShapes.Translate(TestShapes.Sphere(2f, 16, 32), center);
+        Mesh soup = TestShapes.Unindex(sphere);
+        PlasmaMeshData mesh = PlasmaMeshBuilder.Build(soup.Positions, soup.Indices);
+        checks.Check(mesh.VertexCount == sphere.Positions.Length,
+            $"sphere soup welds back to {sphere.Positions.Length} vertices (got {mesh.VertexCount})");
+        checks.Check(mesh.TriangleCount == sphere.Indices.Length / 3, "sphere keeps every triangle");
+        float worst = MinRadialDot(mesh, _ => center);
+        checks.Check(worst > 0.995f, $"sphere normals are radial (min dot {worst:F5})");
+        checks.Check(IsClosed(mesh), "every welded edge is shared by exactly two consistently wound triangles");
+        checks.Near(SignedVolume(mesh), 4.0 / 3.0 * Math.PI * 8.0, 0.05 * 4.0 / 3.0 * Math.PI * 8.0, "sphere volume within 5%");
+    }
+
+    private static void WindingRepair(CheckRunner checks)
+    {
+        Mesh sphere = TestShapes.Sphere(1.5f, 12, 24);
+        Mesh inverted = TestShapes.Invert(sphere);
+
+        PlasmaMeshData repaired = PlasmaMeshBuilder.Build(inverted.Positions, inverted.Indices);
+        checks.Check(MinRadialDot(repaired, _ => Vector3.Zero) > 0.99f, "inverted sphere: normals repaired to point outward");
+        checks.Check(SignedVolume(repaired) > 0.0, "inverted sphere: volume positive after repair");
+        checks.Check(IsClosed(repaired), "inverted sphere: still closed and consistently wound");
+
+        PlasmaMeshData raw = PlasmaMeshBuilder.Build(inverted.Positions, inverted.Indices, new PlasmaMeshOptions { FixOrientation = false });
+        checks.Check(MaxRadialDot(raw, _ => Vector3.Zero) < -0.99f && SignedVolume(raw) < 0.0,
+            "FixOrientation = false keeps the inward winding");
+
+        var offset = new Vector3(5f, 0f, 0f);
+        Mesh mixed = TestShapes.Merge(sphere, TestShapes.Translate(inverted, offset));
+        PlasmaMeshData both = PlasmaMeshBuilder.Build(mixed.Positions, mixed.Indices);
+        float worst = MinRadialDot(both, p => p.X > 2.5f ? offset : Vector3.Zero);
+        checks.Check(worst > 0.99f, $"two shells, one inverted: each oriented outward independently (min dot {worst:F4})");
+
+        Mesh invertedSoup = TestShapes.Unindex(TestShapes.Invert(TestShapes.Box(new Vector3(-1f), new Vector3(1f))));
+        PlasmaMeshData cube = PlasmaMeshBuilder.Build(invertedSoup.Positions, invertedSoup.Indices);
+        checks.Check(MinRadialDot(cube, _ => Vector3.Zero) > 0.99f && SignedVolume(cube) > 0.0, "inverted cube soup repaired");
+    }
+
+    private static void DegenerateInput(CheckRunner checks)
+    {
+        Mesh box = TestShapes.Box(new Vector3(-1f), new Vector3(1f));
+        var positions = new List<Vector3>(box.Positions)
+        {
+            new(float.NaN, 0f, 0f),                       // 8
+            new(float.PositiveInfinity, 0f, 0f),          // 9
+            box.Positions[0] + new Vector3(1e-4f, 0f, 0f), // 10: welds onto 0
+            (box.Positions[0] + box.Positions[1]) * 0.5f, // 11: collinear with 0-1
+            new(1e20f, 0f, 0f),                           // 12: absurd but finite
+        };
+        var indices = new List<int>(box.Indices);
+        indices.AddRange([0, 0, 1, 0, 1, 8, 0, 9, 1, 0, 1, 10, 0, 1, 11, 0, 1, 999, -1, 0, 1, 0, 1, 12, 2, 5]);
+        PlasmaMeshData mesh = PlasmaMeshBuilder.Build(positions.ToArray(), indices.ToArray());
+        checks.Check(mesh.VertexCount == 8 && mesh.TriangleCount == 12,
+            $"bad triangles dropped: repeated, NaN, Inf, welded-away, collinear, out of range, partial (got {mesh.VertexCount} / {mesh.TriangleCount})");
+        checks.Check(mesh.Normals.All(n => float.IsFinite(n.X) && float.IsFinite(n.Y) && float.IsFinite(n.Z)) && IsClosed(mesh),
+            "remaining mesh is finite and closed");
+
+        Mesh soup = TestShapes.Unindex(box);
+        var soupPositions = new List<Vector3>(soup.Positions)
+        {
+            new(float.NaN, 1f, 1f), new(0f, 0f, 0f), new(1f, 0f, 0f), // NaN triangle
+            new(5f, 5f, 5f), new(6f, 6f, 6f),                         // trailing partial triangle
+        };
+        PlasmaMeshData soupMesh = PlasmaMeshBuilder.Build(soupPositions.ToArray(), []);
+        checks.Check(soupMesh.VertexCount == 8 && soupMesh.TriangleCount == 12, "soup: NaN triangle and trailing vertices dropped");
+
+        PlasmaMeshData collinear = PlasmaMeshBuilder.Build([new(0f, 0f, 0f), new(1f, 0f, 0f), new(2f, 0f, 0f)], []);
+        checks.Check(collinear.VertexCount == 0 && collinear.TriangleCount == 0, "all-degenerate input gives an empty mesh");
+
+        bool oddOptions = true;
+        foreach (float weld in new[] { -1f, float.NaN, 0f })
+        {
+            PlasmaMeshData m = PlasmaMeshBuilder.Build(soup.Positions, [], new PlasmaMeshOptions { WeldDistance = weld });
+            oddOptions &= m.VertexCount == 8 && m.TriangleCount == 12;
+        }
+
+        checks.Check(oddOptions, "weld distance -1 / NaN / 0 merges exact duplicates only");
+        PlasmaMeshData huge = PlasmaMeshBuilder.Build(soup.Positions, [], new PlasmaMeshOptions { WeldDistance = float.PositiveInfinity });
+        checks.Check(huge.TriangleCount == 0, "infinite weld distance collapses everything without throwing");
+    }
+
+    private static void EmptyInput(CheckRunner checks)
+    {
+        PlasmaMeshData empty = PlasmaMeshBuilder.Build([], []);
+        checks.Check(empty.VertexCount == 0 && empty.TriangleCount == 0 && empty.Positions.Length == 0 &&
+                     empty.Normals.Length == 0 && empty.Sharpness.Length == 0 && empty.Indices.Length == 0 &&
+                     empty.VertexAreas.Length == 0,
+            "empty input gives an empty, valid mesh");
+        checks.Check(empty.Center == Vector3.Zero && empty.BoundRadius == 0f && empty.BoundsMin == Vector3.Zero, "empty bounds are zero");
+
+        FlowExposure exposure = FlowExposureBaker.Bake(empty);
+        checks.Check(exposure.Positive.Length == 0 && exposure.Negative.Length == 0, "baking an empty mesh gives empty exposure");
+        checks.Check(PlasmaVertexPacker.Pack(empty, exposure).Length == 0, "packing an empty mesh gives no vertices");
+        FlowFootprint footprint = FlowFootprintCalculator.Compute(empty, Vector3.UnitX);
+        checks.Check(footprint.FrontExtent == 0f && footprint.CrossRadius == 0f && footprint.FrontalArea == 0f &&
+                     footprint.MajorRadius == 1e-3f && footprint.Bluntness == 0f,
+            "footprint of an empty mesh is zero (radii at their 1e-3 floor)");
+
+        checks.Check(PlasmaMeshBuilder.Build([Vector3.Zero, Vector3.UnitX], []).TriangleCount == 0, "two positions, no triangle");
+        checks.Check(PlasmaMeshBuilder.Build([Vector3.Zero, Vector3.UnitX, Vector3.UnitY], [0, 1]).TriangleCount == 0,
+            "partial index triple ignored");
+        checks.Check(PlasmaMeshBuilder.Build([], [], []).TriangleCount == 0, "sheet overload with no input");
+    }
+
+    private static void Sharpness(CheckRunner checks)
+    {
+        // Flat base (several rings, so interior base vertices only see flat neighbours), cylinder, cone and a
+        // 0.3 m hemispherical nose.
+        Mesh bullet = TestShapes.Lathe(
+            [
+                (0.0, 0.0), (0.4, 0.0), (0.8, 0.0), (1.2, 0.0), (1.6, 0.0), (2.0, 0.0), (2.0, 1.5), (2.0, 3.0),
+                (2.0, 4.5), (2.0, 6.0), (1.15, 7.35), (0.3, 8.7), (0.277, 8.815), (0.212, 8.912), (0.115, 8.977), (0.0, 9.0),
+            ],
+            32);
+        foreach (float maxEdge in new[] { 0f, 0.3f })
+        {
+            PlasmaMeshData mesh = PlasmaMeshBuilder.Build(bullet.Positions, bullet.Indices, new PlasmaMeshOptions { MaxEdgeLength = maxEdge });
+            int tip = 0;
+            float flat = 0f;
+            for (int i = 0; i < mesh.VertexCount; i++)
+            {
+                Vector3 p = mesh.Positions[i];
+                if (p.Z > mesh.Positions[tip].Z) tip = i;
+                if (MathF.Abs(p.Z) < 1e-4f && new Vector2(p.X, p.Y).Length() < 1.3f) flat = MathF.Max(flat, mesh.Sharpness[i]);
+            }
+
+            string label = maxEdge > 0f ? $"refined to {maxEdge} m" : "unrefined";
+            checks.Check(mesh.Sharpness[tip] > 0.9f && flat < 0.05f && mesh.Sharpness[tip] - flat > 0.5f,
+                $"{label}: small-radius nose is sharper than the flat base (nose {mesh.Sharpness[tip]:F3}, flat max {flat:F3})");
+            checks.Check(mesh.Sharpness.All(s => s >= 0f && s <= 1f), $"{label}: sharpness within 0..1");
+        }
+    }
+
+    private static void SheetSlabs(CheckRunner checks)
+    {
+        const float thickness = 0.04f;
+
+        // Lone square sheet, two triangles.
+        Mesh square = TestShapes.Quad(new Vector3(-1f, -1f, 0f), new Vector3(2f, 0f, 0f), new Vector3(0f, 2f, 0f));
+        PlasmaMeshData slab = PlasmaMeshBuilder.Build(square.Positions, [], square.Indices);
+        checks.Check(slab.VertexCount == 8 && slab.TriangleCount == 12,
+            $"square sheet becomes a closed slab of 8 vertices / 12 triangles (got {slab.VertexCount} / {slab.TriangleCount})");
+        checks.Check(IsClosed(slab), "slab: every welded edge shared by exactly two consistently wound triangles");
+        checks.Near(SignedVolume(slab), 4.0 * thickness, 1e-4, "slab volume = area x thickness (positive)");
+        bool sidesOpposite = true, rimOutward = true;
+        for (int i = 0; i < slab.VertexCount; i++)
+        {
+            Vector3 p = slab.Positions[i], n = slab.Normals[i];
+            sidesOpposite &= p.Z > 0f ? n.Z > 0.5f : n.Z < -0.5f;
+            var inPlane = new Vector2(n.X, n.Y);
+            rimOutward &= Vector2.Dot(inPlane, Vector2.Normalize(new Vector2(p.X, p.Y))) > 0.5f;
+        }
+
+        checks.Check(sidesOpposite, "slab: vertex normals on the two faces point to opposite sides");
+        checks.Check(rimOutward, "slab: rim normals point outward in the sheet plane");
+        checks.Check(FaceNormalsOpposite(slab), "slab: front and back face normals are exactly opposite");
+
+        // Subdivided sheet with arbitrary (alternating) winding.
+        Mesh fine = TestShapes.Subdivide(square, 3);
+        int[] mixedWinding = (int[])fine.Indices.Clone();
+        for (int t = 3; t + 2 < mixedWinding.Length; t += 6)
+        {
+            (mixedWinding[t + 1], mixedWinding[t + 2]) = (mixedWinding[t + 2], mixedWinding[t + 1]);
+        }
+
+        PlasmaMeshData fineSlab = PlasmaMeshBuilder.Build(fine.Positions, [], mixedWinding);
+        checks.Check(IsClosed(fineSlab), "mixed-winding subdivided sheet: closed, consistently wound slab");
+        checks.Near(SignedVolume(fineSlab), 4.0 * thickness, 1e-4, "mixed-winding sheet: slab volume");
+        bool interiorFaces = true;
+        for (int i = 0; i < fineSlab.VertexCount; i++)
+        {
+            Vector3 p = fineSlab.Positions[i];
+            if (MathF.Abs(p.X) < 0.9f && MathF.Abs(p.Y) < 0.9f)
+            {
+                interiorFaces &= p.Z > 0f ? fineSlab.Normals[i].Z > 0.999f : fineSlab.Normals[i].Z < -0.999f;
+            }
+        }
+
+        checks.Check(interiorFaces, "mixed-winding sheet: interior normals are +n on the front face and -n on the back");
+
+        PlasmaMeshData thick = PlasmaMeshBuilder.Build(square.Positions, [], square.Indices, new PlasmaMeshOptions { SheetThickness = 0.1f });
+        checks.Near(SignedVolume(thick), 0.4, 1e-4, "SheetThickness = 0.1 m gives a 0.1 m slab");
+        PlasmaMeshData coarseWeld = PlasmaMeshBuilder.Build(square.Positions, [], square.Indices, new PlasmaMeshOptions { WeldDistance = 0.5f });
+        checks.Check(coarseWeld.VertexCount == 8 && IsClosed(coarseWeld), "a weld distance above the slab thickness is clamped (faces stay apart)");
+
+        // Fin sheet sharing two root vertex indices (a vertical box edge) with a box hull.
+        Mesh box = TestShapes.Box(new Vector3(-1f), new Vector3(1f));
+        Vector3[] withFin = [.. box.Positions, new(2f, 2f, -1f), new(2f, 2f, 1f)];
+        int[] fin = [2, 8, 9, 2, 9, 6];
+        PlasmaMeshData alone = PlasmaMeshBuilder.Build(box.Positions, box.Indices);
+        PlasmaMeshData finned = PlasmaMeshBuilder.Build(withFin, box.Indices, fin);
+        float worstCorner = 1f;
+        int matched = 0;
+        for (int i = 0; i < alone.VertexCount; i++)
+        {
+            int j = Array.IndexOf(finned.Positions, alone.Positions[i]);
+            if (j >= 0)
+            {
+                matched++;
+                worstCorner = MathF.Min(worstCorner, Vector3.Dot(alone.Normals[i], finned.Normals[j]));
+            }
+        }
+
+        checks.Check(matched == 8 && worstCorner > 0.99999f,
+            $"fin on a box edge leaves the box corner normals unchanged ({matched} corners, min dot {worstCorner:F6})");
+        checks.Check(finned.VertexCount == 16 && finned.TriangleCount == 24 && IsClosed(finned),
+            $"box + fin slab: 16 vertices, 24 triangles, closed (got {finned.VertexCount} / {finned.TriangleCount})");
+        checks.Near(SignedVolume(finned), 8.0 + 2.0 * Math.Sqrt(2.0) * thickness, 1e-3, "box + fin slab volume");
+
+        var finnedStage = TestShapes.FinnedStage();
+        PlasmaMeshData stage = PlasmaMeshBuilder.Build(finnedStage.Positions, finnedStage.SolidIndices, finnedStage.SheetIndices);
+        PlasmaMeshData bare = PlasmaMeshBuilder.Build(finnedStage.Positions, finnedStage.SolidIndices);
+        checks.Check(IsClosed(stage) && stage.TriangleCount > bare.TriangleCount && SignedVolume(stage) > SignedVolume(bare),
+            $"finned stage: closed, fins add slabs ({bare.TriangleCount} -> {stage.TriangleCount} triangles)");
+    }
+
+    private static void Refinement(CheckRunner checks)
+    {
+        Mesh box = TestShapes.Box(new Vector3(-2f, -2f, -0.5f), new Vector3(2f, 2f, 0.5f));
+        PlasmaMeshData coarse = PlasmaMeshBuilder.Build(box.Positions, box.Indices);
+        PlasmaMeshData refined = PlasmaMeshBuilder.Build(box.Positions, box.Indices, new PlasmaMeshOptions { MaxEdgeLength = 0.5f });
+        checks.Check(coarse.TriangleCount == 12, "refinement off leaves the triangle count unchanged");
+        float longest = LongestEdge(refined);
+        checks.Check(longest <= 0.5f + 1e-5f, $"4 x 4 x 1 box refined to 0.5 m: longest edge {longest:F4} ({refined.TriangleCount} triangles)");
+        checks.Check(IsClosed(refined), "refined box is still closed and consistently wound");
+        checks.Near(SignedVolume(refined), 16.0, 1e-3, "refined box keeps its volume");
+        checks.Check(refined.BoundsMin == coarse.BoundsMin && refined.BoundsMax == coarse.BoundsMax, "refined box keeps its bounds");
+        checks.Near(refined.VertexAreas.Sum(), 2.0 * (16.0 + 4.0 + 4.0), 1e-3, "refined box vertex areas sum to the surface area");
+
+        PlasmaMeshData capped = PlasmaMeshBuilder.Build(box.Positions, box.Indices,
+            new PlasmaMeshOptions { MaxEdgeLength = 0.01f, MaxTriangles = 2000 });
+        checks.Check(capped.TriangleCount <= 2000 && capped.TriangleCount > 12 && IsClosed(capped),
+            $"triangle cap honoured with whole passes only ({capped.TriangleCount} <= 2000, closed)");
+
+        Mesh sphere = TestShapes.Sphere(1f, 12, 24);
+        PlasmaMeshData overCap = PlasmaMeshBuilder.Build(sphere.Positions, sphere.Indices,
+            new PlasmaMeshOptions { MaxEdgeLength = 0.01f, MaxTriangles = 100 });
+        checks.Check(overCap.TriangleCount == sphere.Indices.Length / 3, "input above the cap is left as is (never decimated)");
+
+        var finnedStage = TestShapes.FinnedStage();
+        PlasmaMeshData finned = PlasmaMeshBuilder.Build(finnedStage.Positions, finnedStage.SolidIndices, finnedStage.SheetIndices,
+            new PlasmaMeshOptions { MaxEdgeLength = 0.8f });
+        checks.Check(IsClosed(finned) && LongestEdge(finned) <= 0.8f + 1e-5f, "refined finned stage (slabs included) is closed");
+    }
+
+    // ------------------------------------------------------------------ exposure
+
+    private static void SphereExposure(CheckRunner checks)
+    {
+        PlasmaMeshData mesh = Build(TestShapes.PreviewSphere());
+        FlowExposure exposure = FlowExposureBaker.Bake(mesh);
+        checks.Check(exposure.Positive.Length == mesh.VertexCount * 3 && exposure.Negative.Length == mesh.VertexCount * 3,
+            "exposure has 3 bytes per vertex per sign");
+        string[] names = ["X", "Y", "Z"];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            foreach (int sign in new[] { 1, -1 })
+            {
+                byte[] values = sign > 0 ? exposure.Positive : exposure.Negative;
+                float minFacing = 1f, maxAway = 0f;
+                int facingCount = 0, awayCount = 0;
+                for (int i = 0; i < mesh.VertexCount; i++)
+                {
+                    float n = sign * Component(mesh.Normals[i], axis);
+                    float open = values[3 * i + axis] / 255f;
+                    if (n > 0.3f) { minFacing = MathF.Min(minFacing, open); facingCount++; }
+                    if (n < -0.3f) { maxAway = MathF.Max(maxAway, open); awayCount++; }
+                }
+
+                string direction = (sign > 0 ? "+" : "-") + names[axis];
+                checks.Check(facingCount > 0 && minFacing >= Open,
+                    $"sphere: vertices facing {direction} are open toward {direction} (min {minFacing:F2} over {facingCount})");
+                checks.Check(awayCount > 0 && maxAway <= Closed,
+                    $"sphere: vertices facing away from {direction} are closed toward {direction} (max {maxAway:F2} over {awayCount})");
+            }
+        }
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        bool threw = false;
+        try
+        {
+            FlowExposureBaker.Bake(mesh, 96, cancelled.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            threw = true;
+        }
+
+        checks.Check(threw, "a cancelled token stops the bake");
+    }
+
+    private static void ShieldedStackExposure(CheckRunner checks)
+    {
+        PlasmaMeshData stack = Build(TestShapes.ShieldedStack());
+        PlasmaMeshData lone = Build(TestShapes.ShieldedStack(includeShield: false));
+        FlowExposure stackExposure = FlowExposureBaker.Bake(stack);
+        FlowExposure loneExposure = FlowExposureBaker.Bake(lone);
+
+        static bool IsWall(Vector3 p, Vector3 n) =>
+            MathF.Abs(n.Z) < 0.1f && p.Z > -3.5f && p.Z < 1.2f && new Vector2(p.X, p.Y).Length() < 1.5f;
+
+        Range(stack, stackExposure.Positive, 2, IsWall, out float stackMin, out float stackMax, out int wallCount);
+        checks.Check(wallCount > 0 && stackMax <= Closed,
+            $"stack: cylinder wall is closed toward +Z, the shield side (max {stackMax:F2} over {wallCount})");
+        Range(lone, loneExposure.Positive, 2, IsWall, out float loneMin, out _, out int loneCount);
+        checks.Check(loneCount > 0 && loneMin >= Open, $"lone cylinder: edge-on wall is open toward +Z (min {loneMin:F2})");
+        Range(lone, loneExposure.Negative, 2, IsWall, out float loneNegMin, out _, out _);
+        checks.Check(loneNegMin >= Open, $"lone cylinder: edge-on wall is open toward -Z (min {loneNegMin:F2})");
+        Range(stack, stackExposure.Negative, 2, IsWall, out float stackNegMin, out _, out _);
+        checks.Check(stackNegMin >= Open, $"stack: wall is open toward -Z, away from the shield (min {stackNegMin:F2})");
+
+        string[] names = ["X", "Y"];
+        for (int axis = 0; axis < 2; axis++)
+        {
+            int a = axis;
+            Range(stack, stackExposure.Positive, axis, (p, n) => IsWall(p, n) && Component(n, a) > 0.3f, out float positiveMin, out _, out int pc);
+            Range(stack, stackExposure.Negative, axis, (p, n) => IsWall(p, n) && Component(n, a) < -0.3f, out float negativeMin, out _, out int nc);
+            checks.Check(pc > 0 && nc > 0 && positiveMin >= Open && negativeMin >= Open,
+                $"stack: wall is open toward +-{names[axis]} where it faces them (min {positiveMin:F2} / {negativeMin:F2})");
+        }
+
+        Range(stack, stackExposure.Positive, 2, (p, n) => n.Z > 0.9f && p.Z > 2.3f, out float shieldMin, out _, out _);
+        checks.Check(shieldMin >= Open, $"stack: shield front face is open toward +Z (min {shieldMin:F2})");
+    }
+
+    private static void SlabAndShadowExposure(CheckRunner checks)
+    {
+        Mesh sheet = TestShapes.Subdivide(TestShapes.Quad(new Vector3(-1f, -1f, 0f), new Vector3(2f, 0f, 0f), new Vector3(0f, 2f, 0f)), 3);
+        PlasmaMeshData slab = PlasmaMeshBuilder.Build(sheet.Positions, [], sheet.Indices);
+        FlowExposure exposure = FlowExposureBaker.Bake(slab);
+        Range(slab, exposure.Positive, 2, (_, n) => n.Z > 0.9f, out float frontOpen, out _, out int frontCount);
+        Range(slab, exposure.Negative, 2, (_, n) => n.Z > 0.9f, out _, out float frontClosed, out _);
+        Range(slab, exposure.Negative, 2, (_, n) => n.Z < -0.9f, out float backOpen, out _, out int backCount);
+        Range(slab, exposure.Positive, 2, (_, n) => n.Z < -0.9f, out _, out float backClosed, out _);
+        checks.Check(frontCount > 0 && frontOpen >= Open && frontClosed <= Closed,
+            $"slab front face: open toward its side, closed toward the other (min {frontOpen:F2}, max {frontClosed:F2})");
+        checks.Check(backCount > 0 && backOpen >= Open && backClosed <= Closed,
+            $"slab back face: open toward its side, closed toward the other (min {backOpen:F2}, max {backClosed:F2})");
+
+        // A 2 x 4 box hovering over half of a 4 x 4 x 1 box's top face.
+        Mesh scene = TestShapes.Merge(
+            TestShapes.Box(new Vector3(-2f, -2f, -0.5f), new Vector3(2f, 2f, 0.5f)),
+            TestShapes.Box(new Vector3(-2f, -2f, 1.5f), new Vector3(0f, 2f, 2.5f)));
+        PlasmaMeshData coarse = Build(scene);
+        int coarseFace = coarse.Positions.Count(p => MathF.Abs(p.Z - 0.5f) < 1e-4f);
+        checks.Check(coarseFace == 4, $"unrefined: the large top face has only its {coarseFace} corner vertices");
+
+        PlasmaMeshData refined = PlasmaMeshBuilder.Build(scene.Positions, scene.Indices, new PlasmaMeshOptions { MaxEdgeLength = 0.5f });
+        FlowExposure shadow = FlowExposureBaker.Bake(refined);
+        int open = 0, closed = 0, wrong = 0;
+        for (int i = 0; i < refined.VertexCount; i++)
+        {
+            Vector3 p = refined.Positions[i];
+            if (MathF.Abs(p.Z - 0.5f) > 1e-4f || refined.Normals[i].Z < 0.9f)
+            {
+                continue;
+            }
+
+            float value = shadow.Positive[3 * i + 2] / 255f;
+            if (value >= Open) open++;
+            if (value <= Closed) closed++;
+            if ((p.X < -0.3f && value > Closed) || (p.X > 0.3f && value < Open)) wrong++;
+        }
+
+        checks.Check(open > 0 && closed > 0 && wrong == 0,
+            $"refined: the large face is partly shadowed toward +Z ({open} open, {closed} closed, {wrong} on the wrong side)");
+    }
+
+    // ------------------------------------------------------------------ flow frame and footprint
+
+    private static void FlowFrameChecks(CheckRunner checks)
+    {
+        var rng = new Rng(3);
+        Vector3 minusA = -FlowFrame.ReferenceA;
+        float worstUnit = 0f, worstOrtho = 0f, worstHanded = 1f, worstCross = 0f, worstTurn = 0f;
+        int continuityCount = 0;
+        const float step = 0.5f * MathF.PI / 180f;
+        for (int i = 0; i < 400; i++)
+        {
+            Vector3 f = rng.OnSphere();
+            FlowFrame.Compute(f, out Vector3 e1, out Vector3 e2);
+            worstUnit = MathF.Max(worstUnit, MathF.Max(MathF.Abs(e1.Length() - 1f), MathF.Abs(e2.Length() - 1f)));
+            worstOrtho = MathF.Max(worstOrtho, MathF.Max(MathF.Abs(Vector3.Dot(e1, f)),
+                MathF.Max(MathF.Abs(Vector3.Dot(e2, f)), MathF.Abs(Vector3.Dot(e1, e2)))));
+            worstHanded = MathF.Min(worstHanded, Vector3.Dot(Vector3.Cross(e1, e2), f));
+            worstCross = MathF.Max(worstCross, (Vector3.Cross(f, e1) - e2).Length());
+
+            // Continuity away from -A (outside a 45 degree cone around it).
+            if (Vector3.Dot(f, minusA) < MathF.Cos(MathF.PI / 4f))
+            {
+                Vector3 side = Vector3.Normalize(Vector3.Cross(f, rng.OnSphere()));
+                Vector3 g = f * MathF.Cos(step) + side * MathF.Sin(step);
+                FlowFrame.Compute(g, out Vector3 g1, out _);
+                worstTurn = MathF.Max(worstTurn, MathF.Acos(Math.Clamp(Vector3.Dot(e1, g1), -1f, 1f)) * 180f / MathF.PI);
+                continuityCount++;
+            }
+        }
+
+        checks.Check(worstUnit < 1e-5f, $"frame axes are unit length over 400 directions (worst {worstUnit:E1})");
+        checks.Check(worstOrtho < 1e-5f, $"e1, e2 and flow are mutually orthogonal (worst {worstOrtho:E1})");
+        checks.Check(worstHanded > 0.9999f && worstCross < 1e-6f, "frame is right-handed: cross(flow, e1) == e2");
+        checks.Check(continuityCount > 200 && worstTurn < 2f,
+            $"a 0.5 degree flow change turns e1 by < 2 degrees away from -A (worst {worstTurn:F3} over {continuityCount})");
+
+        FlowFrame.Compute(Vector3.UnitZ, out Vector3 z1, out Vector3 z2);
+        FlowFrame.Compute(Vector3.Zero, out Vector3 zero1, out Vector3 zero2);
+        FlowFrame.Compute(new Vector3(float.NaN, 0f, 1f), out Vector3 nan1, out _);
+        FlowFrame.Compute(new Vector3(0f, 0f, 7f), out Vector3 long1, out _);
+        checks.Check(zero1 == z1 && zero2 == z2 && nan1 == z1 && (long1 - z1).Length() < 1e-6f,
+            "zero / NaN flow falls back to +Z and non-unit flow is normalised");
+
+        // Shader formula reproduced in float for +Z: k = dot(f,B)/max(1+dot(f,A),1e-4), e1 = normalize(B - (A+f)k).
+        Vector3 a = FlowFrame.ReferenceA, b = FlowFrame.ReferenceB;
+        float k = Vector3.Dot(Vector3.UnitZ, b) / MathF.Max(1f + Vector3.Dot(Vector3.UnitZ, a), 1e-4f);
+        Vector3 expected = Vector3.Normalize(b - (a + Vector3.UnitZ) * k);
+        checks.Check((expected - z1).Length() < 1e-6f, "matches the fsFlowFrame formula");
+        FlowFrame.Compute(minusA, out Vector3 antipode, out _);
+        checks.Check(float.IsFinite(antipode.X) && MathF.Abs(antipode.Length() - 1f) < 1e-5f, "flow == -A still yields a finite frame");
+    }
+
+    private static void Footprint(CheckRunner checks)
+    {
+        PlasmaMeshData cylinder = Build(TestShapes.Cylinder(1f, 3f, 40, 6));
+        FlowFootprint axial = FlowFootprintCalculator.Compute(cylinder, Vector3.UnitZ);
+        checks.Near(axial.FrontExtent, 3.0, 1e-4, "cylinder, flow +Z: front extent");
+        checks.Near(axial.BackExtent, 3.0, 1e-4, "cylinder, flow +Z: back extent");
+        checks.Near(axial.CrossRadius, 1.0, 1e-4, "cylinder, flow +Z: cross radius");
+        checks.Check(MathF.Abs(axial.MajorRadius - 1f) < 0.01f && MathF.Abs(axial.MinorRadius - 1f) < 0.01f,
+            $"cylinder, flow +Z: circular cross-section ({axial.MajorRadius:F4} x {axial.MinorRadius:F4})");
+        FlowFootprint side = FlowFootprintCalculator.Compute(cylinder, Vector3.UnitX);
+        checks.Near(side.FrontExtent, 1.0, 1e-4, "cylinder, flow +X: front extent");
+        checks.Near(side.BackExtent, 1.0, 1e-4, "cylinder, flow +X: back extent");
+        checks.Near(side.CrossRadius, Math.Sqrt(10.0), 1e-4, "cylinder, flow +X: cross radius");
+        checks.Check(FlowFootprintCalculator.Compute(cylinder, new Vector3(0f, 0f, -7f)) == FlowFootprintCalculator.Compute(cylinder, -Vector3.UnitZ),
+            "non-unit flow direction is normalised");
+        checks.Check(FlowFootprintCalculator.Compute(cylinder, Vector3.Zero) == axial &&
+                     FlowFootprintCalculator.Compute(cylinder, new Vector3(float.NaN, 1f, 0f)) == axial,
+            "zero / NaN flow direction falls back to +Z");
+
+        // Cone, apex +Z; flow mostly along +Z: the base reaches upstream further than the apex reaches downstream.
+        PlasmaMeshData cone = Build(TestShapes.Lathe([(0.0, 0.0), (1.0, 0.0), (0.0, 2.0)], 40));
+        FlowFootprint oblique = FlowFootprintCalculator.Compute(cone, new Vector3(0f, 0.6f, 0.8f));
+        checks.Near(oblique.FrontExtent, 1.4, 1e-4, "cone, oblique flow: front extent (upstream reach)");
+        checks.Near(oblique.BackExtent, 0.8, 1e-4, "cone, oblique flow: back extent (downstream reach)");
+
+        PlasmaMeshData sphere = Build(TestShapes.Sphere(1f, 32, 64));
+        Vector3 flow = Vector3.Normalize(new Vector3(0.3f, -0.5f, 0.81f));
+        FlowFootprint ball = FlowFootprintCalculator.Compute(sphere, flow);
+        checks.Check(MathF.Abs(ball.MajorRadius - 1f) < 0.01f && MathF.Abs(ball.MinorRadius - 1f) < 0.01f && MathF.Abs(ball.CrossRadius - 1f) < 0.01f,
+            $"sphere: major = minor = cross radius = r ({ball.MajorRadius:F4}, {ball.MinorRadius:F4}, {ball.CrossRadius:F4})");
+        checks.Near(ball.FrontalArea, Math.PI, 0.03 * Math.PI, "sphere: frontal area ~ pi r^2");
+        checks.Near(ball.Bluntness, 2.0 / 3.0, 0.03, "sphere: bluntness ~ 2/3");
+        checks.Check(ball.WakeStation >= 0f && ball.WakeStation <= 0.45f,
+            $"sphere: wake leaves just behind the equator (station {ball.WakeStation:F3} r; the 0.9 r band ends at 0.436 r)");
+
+        Mesh longBox = TestShapes.Box(new Vector3(-0.5f, -1f, -3f), new Vector3(0.5f, 1f, 3f));
+        PlasmaMeshData bar = PlasmaMeshBuilder.Build(longBox.Positions, longBox.Indices,
+            new PlasmaMeshOptions { MaxEdgeLength = 0.1f, MaxTriangles = 100000 });
+        FlowFootprint box = FlowFootprintCalculator.Compute(bar, Vector3.UnitZ);
+        FlowFrame.Compute(Vector3.UnitZ, out Vector3 e1, out Vector3 e2);
+        Vector3 majorAxis = e1 * MathF.Cos(box.MajorAngle) + e2 * MathF.Sin(box.MajorAngle);
+        checks.Check(MathF.Abs(box.MajorRadius - 1f) < 1e-3f && MathF.Abs(box.MinorRadius - 0.5f) < 1e-3f,
+            $"1 x 2 x 6 box along its long axis: semi-axes 1.0 and 0.5 ({box.MajorRadius:F4}, {box.MinorRadius:F4})");
+        checks.Check(MathF.Abs(Vector3.Dot(majorAxis, Vector3.UnitY)) > 0.999f && box.MajorAngle > -MathF.PI / 2f && box.MajorAngle <= MathF.PI / 2f,
+            $"box: major axis lies along the wider cross axis (angle {box.MajorAngle:F4} rad)");
+        checks.Check(box.Bluntness > 0.9f, $"box: flat face square to the flow is blunt ({box.Bluntness:F3})");
+        // Rim vertices carry 45 degree normals and a share of the side faces: about +1.2 h per metre of rim.
+        checks.Near(box.FrontalArea, 2.0, 0.16, "box: frontal area ~ 2 m^2 (refined to 0.1 m)");
+        checks.Near(box.WakeStation, 3.0, 1e-3, "box: wake station at the downstream end");
+
+        PlasmaMeshData capsule = Build(TestShapes.Capsule());
+        FlowFootprint shield = FlowFootprintCalculator.Compute(capsule, Vector3.UnitZ);
+        float cz = capsule.Center.Z;
+        checks.Check(shield.WakeStation >= -0.5f - cz - 0.05f && shield.WakeStation <= -0.2f - cz + 0.05f,
+            $"capsule, flow +Z: wake station at the shoulder ({shield.WakeStation:F3} from the centre; shoulder ring {-0.5f - cz:F3}, far end {2.6f - cz:F3})");
+
+        PlasmaMeshData stack = Build(TestShapes.ShieldedStack());
+        FlowExposure exposure = FlowExposureBaker.Bake(stack);
+        FlowFootprint shieldedRaw = FlowFootprintCalculator.Compute(stack, -Vector3.UnitZ);
+        FlowFootprint shieldedOpen = FlowFootprintCalculator.Compute(stack, -Vector3.UnitZ, exposure);
+        checks.Check(shieldedOpen.FrontalArea < 0.95f * shieldedRaw.FrontalArea && shieldedOpen.FrontalArea > 0.8f * MathF.PI * 9f,
+            $"shielded stack, flow from the shield side: exposure-weighted frontal area {shieldedOpen.FrontalArea:F2} < unweighted {shieldedRaw.FrontalArea:F2}");
+        FlowFootprint tailRaw = FlowFootprintCalculator.Compute(stack, Vector3.UnitZ);
+        FlowFootprint tailOpen = FlowFootprintCalculator.Compute(stack, Vector3.UnitZ, exposure);
+        float hidden = tailRaw.FrontalArea - tailOpen.FrontalArea;
+        checks.Check(hidden > 0.5f * MathF.PI && hidden < 1.5f * MathF.PI,
+            $"shielded stack, flow from the open end: only the shield's back face behind the cylinder (~pi m^2) is hidden ({hidden:F2} m^2)");
+    }
+
+    // ------------------------------------------------------------------ vertices
+
+    private static void VertexLayout(CheckRunner checks)
+    {
+        checks.Check(Unsafe.SizeOf<PlasmaVertex>() == 32 && Marshal.SizeOf<PlasmaVertex>() == 32 && PlasmaVertex.SizeInBytes == 32,
+            "PlasmaVertex is 32 bytes");
+        checks.Check(Offset(nameof(PlasmaVertex.Position)) == 0 && PlasmaVertex.PositionOffset == 0, "Position at offset 0");
+        checks.Check(Offset(nameof(PlasmaVertex.Normal)) == 12 && PlasmaVertex.NormalOffset == 12, "Normal at offset 12");
+        checks.Check(Offset(nameof(PlasmaVertex.OpenPosX)) == 24 && Offset(nameof(PlasmaVertex.OpenPosY)) == 25 &&
+                     Offset(nameof(PlasmaVertex.OpenPosZ)) == 26 && Offset(nameof(PlasmaVertex.Sharpness)) == 27 &&
+                     PlasmaVertex.ExposurePositiveOffset == 24,
+            "OpenPosX/Y/Z, Sharpness at offsets 24..27");
+        checks.Check(Offset(nameof(PlasmaVertex.OpenNegX)) == 28 && Offset(nameof(PlasmaVertex.OpenNegY)) == 29 &&
+                     Offset(nameof(PlasmaVertex.OpenNegZ)) == 30 && Offset(nameof(PlasmaVertex.Reserved)) == 31 &&
+                     PlasmaVertex.ExposureNegativeOffset == 28,
+            "OpenNegX/Y/Z, Reserved at offsets 28..31");
+    }
+
+    private static void PackRoundTrip(CheckRunner checks)
+    {
+        PlasmaMeshData mesh = Build(TestShapes.Translate(TestShapes.Capsule(), new Vector3(4f, -2f, 7f)));
+        FlowExposure exposure = FlowExposureBaker.Bake(mesh, 48);
+        PlasmaVertex[] open = PlasmaVertexPacker.Pack(mesh, null);
+        PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, exposure);
+
+        bool geometry = open.Length == mesh.VertexCount, openBytes = true, exposureBytes = true;
+        for (int i = 0; i < open.Length; i++)
+        {
+            PlasmaVertex v = open[i];
+            geometry &= v.Position == mesh.Positions[i] - mesh.Center && v.Normal == mesh.Normals[i] &&
+                        v.Sharpness == (byte)(Math.Clamp(mesh.Sharpness[i], 0f, 1f) * 255f + 0.5f) && v.Reserved == 255;
+            openBytes &= v.OpenPosX == 255 && v.OpenPosY == 255 && v.OpenPosZ == 255 && v.OpenNegX == 255 && v.OpenNegY == 255 && v.OpenNegZ == 255;
+            PlasmaVertex p = packed[i];
+            exposureBytes &= p.OpenPosX == exposure.Positive[3 * i] && p.OpenPosY == exposure.Positive[3 * i + 1] &&
+                             p.OpenPosZ == exposure.Positive[3 * i + 2] && p.OpenNegX == exposure.Negative[3 * i] &&
+                             p.OpenNegY == exposure.Negative[3 * i + 1] && p.OpenNegZ == exposure.Negative[3 * i + 2];
+        }
+
+        checks.Check(geometry, "pack: positions relative to the centre, normals, sharpness byte, reserved 255");
+        checks.Check(openBytes, "pack without exposure: fully open (255)");
+        checks.Check(exposureBytes, "pack with exposure: bytes copied per axis and sign");
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        foreach (PlasmaVertex v in packed)
+        {
+            min = Vector3.Min(min, v.Position);
+            max = Vector3.Max(max, v.Position);
+        }
+
+        checks.Check((min + max).Length() < 1e-4f, "packed positions are centred on the body centre");
+
+        PlasmaVertexPacker.ApplyExposure(open, exposure);
+        checks.Check(open.AsSpan().SequenceEqual(packed), "ApplyExposure on an open pack equals packing with exposure");
+
+        ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(packed.AsSpan());
+        PlasmaVertex first = packed[0];
+        checks.Check(bytes.Length == packed.Length * 32 && BitConverter.ToSingle(bytes[..4]) == first.Position.X &&
+                     BitConverter.ToSingle(bytes[12..16]) == first.Normal.X && bytes[24] == first.OpenPosX &&
+                     bytes[27] == first.Sharpness && bytes[28] == first.OpenNegX && bytes[31] == 255,
+            "raw bytes follow the documented vertex layout");
+
+        bool threw = false;
+        try
+        {
+            PlasmaVertexPacker.ApplyExposure(open.AsSpan(1), exposure);
+        }
+        catch (ArgumentException)
+        {
+            threw = true;
+        }
+
+        checks.Check(threw, "ApplyExposure rejects a vertex count mismatch");
+    }
+
+    // ------------------------------------------------------------------ timing
+
+    private static void Timing(CheckRunner checks)
+    {
+        Mesh warm = TestShapes.Sphere(1f, 12, 24);
+        FlowExposureBaker.Bake(PlasmaMeshBuilder.Build(warm.Positions, warm.Indices, new PlasmaMeshOptions { MaxEdgeLength = 0.3f }));
+
+        Mesh sphere = TestShapes.Sphere(1f, 101, 100);
+        Mesh soup = TestShapes.Unindex(sphere);
+        double buildIndexed = Median(() => PlasmaMeshBuilder.Build(sphere.Positions, sphere.Indices));
+        double buildSoup = Median(() => PlasmaMeshBuilder.Build(soup.Positions, soup.Indices));
+        PlasmaMeshData mesh = PlasmaMeshBuilder.Build(sphere.Positions, sphere.Indices);
+        double bake = Median(() => FlowExposureBaker.Bake(mesh, 96));
+        checks.Info($"{mesh.TriangleCount} triangles: Build indexed {buildIndexed:F2} ms, Build soup ({soup.Positions.Length} vertices) {buildSoup:F2} ms, Bake(96) {bake:F2} ms");
+        checks.Check(buildIndexed < 200.0 && buildSoup < 200.0, "Build of ~20k triangles within 10x the 20 ms target");
+        checks.Check(bake < 400.0, "Bake(96) of ~20k triangles within 10x the 40 ms target");
+
+        var finned = TestShapes.FinnedStage();
+        var refine = new PlasmaMeshOptions { MaxEdgeLength = 0.8f };
+        double refinedBuild = Median(() => PlasmaMeshBuilder.Build(finned.Positions, finned.SolidIndices, finned.SheetIndices, refine));
+        PlasmaMeshData refinedMesh = PlasmaMeshBuilder.Build(finned.Positions, finned.SolidIndices, finned.SheetIndices, refine);
+        double refinedBake = Median(() => FlowExposureBaker.Bake(refinedMesh, 96));
+        checks.Info($"finned stage, refined to 0.8 m: {refinedMesh.VertexCount} vertices / {refinedMesh.TriangleCount} triangles, Build {refinedBuild:F2} ms, Bake(96) {refinedBake:F2} ms");
+        checks.Check(refinedBuild < 200.0 && refinedBake < 400.0, "refined finned stage within 10x the targets");
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static PlasmaMeshData Build(Mesh mesh) => PlasmaMeshBuilder.Build(mesh.Positions, mesh.Indices);
+
+    private static double Median(Func<object> action, int runs = 7)
+    {
+        var times = new double[runs];
+        for (int i = 0; i < runs; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            GC.KeepAlive(action());
+            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        Array.Sort(times);
+        return times[runs / 2];
+    }
+
+    private static int Offset(string field) => (int)Marshal.OffsetOf<PlasmaVertex>(field);
+
+    private static float Component(Vector3 v, int axis) => axis == 0 ? v.X : axis == 1 ? v.Y : v.Z;
+
+    private static void Range(PlasmaMeshData mesh, byte[] values, int axis, Func<Vector3, Vector3, bool> select,
+        out float min, out float max, out int count)
+    {
+        min = 1f;
+        max = 0f;
+        count = 0;
+        for (int i = 0; i < mesh.VertexCount; i++)
+        {
+            if (!select(mesh.Positions[i], mesh.Normals[i]))
+            {
+                continue;
+            }
+
+            float value = values[3 * i + axis] / 255f;
+            min = MathF.Min(min, value);
+            max = MathF.Max(max, value);
+            count++;
+        }
+    }
+
+    private static bool AllUnit(Vector3[] normals) => normals.All(n => MathF.Abs(n.Length() - 1f) < 1e-5f);
+
+    private static float MinRadialDot(PlasmaMeshData mesh, Func<Vector3, Vector3> center)
+    {
+        float worst = 1f;
+        for (int i = 0; i < mesh.VertexCount; i++)
+        {
+            Vector3 p = mesh.Positions[i];
+            worst = MathF.Min(worst, Vector3.Dot(mesh.Normals[i], Vector3.Normalize(p - center(p))));
+        }
+
+        return worst;
+    }
+
+    private static float MaxRadialDot(PlasmaMeshData mesh, Func<Vector3, Vector3> center)
+    {
+        float worst = -1f;
+        for (int i = 0; i < mesh.VertexCount; i++)
+        {
+            Vector3 p = mesh.Positions[i];
+            worst = MathF.Max(worst, Vector3.Dot(mesh.Normals[i], Vector3.Normalize(p - center(p))));
+        }
+
+        return worst;
+    }
+
+    /// <summary>Every undirected edge used by exactly two triangles, each directed edge exactly once.</summary>
+    private static bool IsClosed(PlasmaMeshData mesh)
+    {
+        var undirected = new Dictionary<(int, int), int>();
+        var directed = new HashSet<(int, int)>();
+        int[] idx = mesh.Indices;
+        for (int t = 0; t < idx.Length; t += 3)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                int a = idx[t + k], b = idx[t + (k + 1) % 3];
+                if (!directed.Add((a, b)))
+                {
+                    return false;
+                }
+
+                (int, int) key = a < b ? (a, b) : (b, a);
+                undirected[key] = undirected.GetValueOrDefault(key) + 1;
+            }
+        }
+
+        return idx.Length > 0 && undirected.Values.All(count => count == 2);
+    }
+
+    private static double SignedVolume(PlasmaMeshData mesh)
+    {
+        double sum = 0.0;
+        int[] idx = mesh.Indices;
+        for (int t = 0; t < idx.Length; t += 3)
+        {
+            Vector3 a = mesh.Positions[idx[t]], b = mesh.Positions[idx[t + 1]], c = mesh.Positions[idx[t + 2]];
+            sum += Vector3.Dot(a, Vector3.Cross(b, c));
+        }
+
+        return sum / 6.0;
+    }
+
+    private static float LongestEdge(PlasmaMeshData mesh)
+    {
+        float longest = 0f;
+        int[] idx = mesh.Indices;
+        for (int t = 0; t < idx.Length; t += 3)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                longest = MathF.Max(longest, Vector3.Distance(mesh.Positions[idx[t + k]], mesh.Positions[idx[t + (k + 1) % 3]]));
+            }
+        }
+
+        return longest;
+    }
+
+    /// <summary>Slab of a sheet in the z = 0 plane: face normals are +Z above and -Z below.</summary>
+    private static bool FaceNormalsOpposite(PlasmaMeshData mesh)
+    {
+        int front = 0, back = 0;
+        int[] idx = mesh.Indices;
+        for (int t = 0; t < idx.Length; t += 3)
+        {
+            Vector3 a = mesh.Positions[idx[t]], b = mesh.Positions[idx[t + 1]], c = mesh.Positions[idx[t + 2]];
+            Vector3 n = Vector3.Normalize(Vector3.Cross(b - a, c - a));
+            if (a.Z > 0f && b.Z > 0f && c.Z > 0f) front += n.Z > 0.99999f ? 1 : -1000;
+            if (a.Z < 0f && b.Z < 0f && c.Z < 0f) back += n.Z < -0.99999f ? 1 : -1000;
+        }
+
+        return front > 0 && back > 0;
+    }
+
+    /// <summary>Small deterministic generator (xorshift32) so checks are reproducible across runtimes.</summary>
+    private sealed class Rng(uint seed)
+    {
+        private uint state = seed == 0 ? 1u : seed;
+
+        public float Next()
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            return (state >> 8) * (1f / 16777216f);
+        }
+
+        /// <summary>Uniform in [-h, h]^3.</summary>
+        public Vector3 InCube(float half) => new((Next() * 2f - 1f) * half, (Next() * 2f - 1f) * half, (Next() * 2f - 1f) * half);
+
+        public Vector3 OnSphere()
+        {
+            while (true)
+            {
+                Vector3 v = InCube(1f);
+                float lengthSq = v.LengthSquared();
+                if (lengthSq > 1e-4f && lengthSq <= 1f)
+                {
+                    return v / MathF.Sqrt(lengthSq);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,593 @@
+<!doctype html>
+<!--
+  Falling Star look-dev harness.
+
+  Renders the shipped plasma shader core (Assets/Shaders/Content/FallingStar/PlasmaCore.glsl) with
+  WebGL2 so the effect can be inspected without the game. render.py injects the
+  shader source and the scenario list, then drives a headless browser.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>falling-star preview</title>
+<style>
+  html, body { margin: 0; background: #000; }
+  canvas { display: block; }
+  #log { color: #f66; font: 12px monospace; white-space: pre-wrap; position: absolute; left: 4px; top: 4px; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="log"></div>
+<script id="plasma-core" type="x-shader/x-glsl">/*__PLASMA_CORE__*/</script>
+<script>
+"use strict";
+const SCENARIOS = /*__SCENARIOS__*/[];
+const OPTIONS = /*__OPTIONS__*/{};
+// Meshes prepared by the mod's own geometry code (tools/PreviewData); when a mesh is
+// missing here the procedural stand-ins below are used instead.
+const BAKED = /*__MESHES__*/null;
+
+const logEl = document.getElementById("log");
+function fail(msg) { logEl.textContent += msg + "\n"; document.title = "ERROR"; throw new Error(msg); }
+
+// ---------------------------------------------------------------- math ----
+const V = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  len: (a) => Math.hypot(a[0], a[1], a[2]),
+  norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+};
+
+function perspective(fovY, aspect, near, far) {
+  const f = 1 / Math.tan(fovY / 2), nf = 1 / (near - far);
+  return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+}
+function lookAt(eye, target, up) {
+  const z = V.norm(V.sub(eye, target)), x = V.norm(V.cross(up, z)), y = V.cross(z, x);
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -V.dot(x, eye), -V.dot(y, eye), -V.dot(z, eye), 1];
+}
+function matMul(a, b) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = s;
+  }
+  return o;
+}
+
+// -------------------------------------------------------------- meshes ----
+// A surface of revolution around +Z from a list of [radius, z] profile points.
+function lathe(profile, segments) {
+  const pos = [], idx = [], rings = [];
+  for (const [r, z] of profile) {
+    if (r <= 1e-6) { rings.push({ pole: true, start: pos.length / 3 }); pos.push(0, 0, z); }
+    else {
+      rings.push({ pole: false, start: pos.length / 3 });
+      for (let i = 0; i < segments; i++) {
+        const a = (i / segments) * Math.PI * 2;
+        pos.push(Math.cos(a) * r, Math.sin(a) * r, z);
+      }
+    }
+  }
+  for (let k = 0; k + 1 < rings.length; k++) {
+    const a = rings[k], b = rings[k + 1];
+    for (let i = 0; i < segments; i++) {
+      const j = (i + 1) % segments;
+      if (a.pole && !b.pole) idx.push(a.start, b.start + j, b.start + i);
+      else if (!a.pole && b.pole) idx.push(a.start + i, a.start + j, b.start);
+      else if (!a.pole && !b.pole) {
+        idx.push(a.start + i, a.start + j, b.start + j);
+        idx.push(a.start + i, b.start + j, b.start + i);
+      }
+    }
+  }
+  return { pos, idx };
+}
+function box(min, max) {
+  const [x0, y0, z0] = min, [x1, y1, z1] = max;
+  const pos = [x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1];
+  const idx = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7];
+  return { pos, idx };
+}
+// Subdivide every triangle n times (keeps the surface, adds vertices for streaks).
+function subdivide(mesh, n) {
+  let { pos, idx } = mesh;
+  for (let it = 0; it < n; it++) {
+    const cache = new Map(), out = [];
+    pos = pos.slice();
+    const mid = (a, b) => {
+      const key = a < b ? a + ":" + b : b + ":" + a;
+      let m = cache.get(key);
+      if (m === undefined) {
+        m = pos.length / 3;
+        pos.push((pos[a * 3] + pos[b * 3]) / 2, (pos[a * 3 + 1] + pos[b * 3 + 1]) / 2, (pos[a * 3 + 2] + pos[b * 3 + 2]) / 2);
+        cache.set(key, m);
+      }
+      return m;
+    };
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t], b = idx[t + 1], c = idx[t + 2], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+      out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+    }
+    idx = out;
+  }
+  return { pos, idx };
+}
+function merge(parts) {
+  const pos = [], idx = [];
+  for (const p of parts) {
+    const base = pos.length / 3;
+    for (const v of p.pos) pos.push(v);
+    for (const i of p.idx) idx.push(i + base);
+  }
+  return { pos, idx };
+}
+function orient(mesh) {
+  // Make every triangle face away from its part's centroid (good enough for these convex-ish test parts).
+  return mesh;
+}
+// Per-vertex sharpness in 0..1: how tightly the surface curves at a vertex
+// relative to the size of the whole mesh (mirrors the mod's mesh preparation).
+function sharpness(mesh, normals, boundRadius) {
+  const { pos, idx } = mesh, count = pos.length / 3;
+  const sum = new Float32Array(count), num = new Float32Array(count);
+  const edge = (a, b) => {
+    const dp = Math.hypot(pos[a * 3] - pos[b * 3], pos[a * 3 + 1] - pos[b * 3 + 1], pos[a * 3 + 2] - pos[b * 3 + 2]);
+    const dn = Math.hypot(normals[a * 3] - normals[b * 3], normals[a * 3 + 1] - normals[b * 3 + 1], normals[a * 3 + 2] - normals[b * 3 + 2]);
+    if (dp < 1e-6) return;
+    const k = dn / dp;
+    sum[a] += k; num[a] += 1; sum[b] += k; num[b] += 1;
+  };
+  for (let t = 0; t < idx.length; t += 3) { edge(idx[t], idx[t + 1]); edge(idx[t + 1], idx[t + 2]); edge(idx[t + 2], idx[t]); }
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const kappa = num[i] > 0 ? sum[i] / num[i] : 0;
+    out[i] = Math.min(1, 0.5 * Math.sqrt(kappa * boundRadius));
+  }
+  return out;
+}
+// Angle-weighted smooth normals over an indexed mesh.
+function smoothNormals(mesh) {
+  const { pos, idx } = mesh, n = new Float32Array(pos.length);
+  const P = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+  for (let t = 0; t < idx.length; t += 3) {
+    const tri = [idx[t], idx[t + 1], idx[t + 2]], p = tri.map(P);
+    const fn = V.norm(V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0])));
+    for (let k = 0; k < 3; k++) {
+      const a = V.norm(V.sub(p[(k + 1) % 3], p[k])), b = V.norm(V.sub(p[(k + 2) % 3], p[k]));
+      const w = Math.acos(Math.max(-1, Math.min(1, V.dot(a, b))));
+      n[tri[k] * 3] += fn[0] * w; n[tri[k] * 3 + 1] += fn[1] * w; n[tri[k] * 3 + 2] += fn[2] * w;
+    }
+  }
+  for (let i = 0; i < n.length; i += 3) {
+    const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1;
+    n[i] /= l; n[i + 1] /= l; n[i + 2] /= l;
+  }
+  return n;
+}
+
+const MESHES = {
+  sphere() {
+    const prof = [], N = 20;
+    for (let i = 0; i <= N; i++) { const a = (i / N) * Math.PI; prof.push([Math.sin(a) * 1.5, Math.cos(a) * 1.5]); }
+    prof[0][0] = 0; prof[N][0] = 0;
+    return lathe(prof.reverse(), 36);
+  },
+  // Blunt capsule: heat shield toward -Z.
+  capsule() {
+    const prof = [[0, -1.05]];
+    for (let i = 1; i <= 6; i++) { const a = (i / 6) * 0.42; prof.push([Math.sin(a) * 4.9, -1.05 + (1 - Math.cos(a)) * 4.9]); }
+    prof.push([2.05, -0.5], [1.9, -0.2], [1.45, 0.7], [1.0, 1.6], [0.62, 2.3], [0.55, 2.55], [0, 2.6]);
+    return lathe(prof, 40);
+  },
+  // Slender stage: nose toward +Z, engines toward -Z.
+  stage() {
+    const prof = [[0, -9.2], [0.9, -9.2], [1.25, -8.2], [1.85, -8.0], [1.85, -4], [1.85, 0], [1.85, 4], [1.85, 6.5],
+      [1.7, 7.6], [1.3, 8.7], [0.75, 9.6], [0.25, 10.1], [0, 10.2]];
+    return lathe(prof, 36);
+  },
+  // Winged glider: nose toward +Z, belly toward -Y.
+  glider() {
+    const body = [[0, -7.5], [1.1, -7.5], [1.45, -6.8], [1.5, -2], [1.5, 2], [1.4, 4.2], [1.05, 5.8], [0.55, 6.9], [0, 7.3]];
+    const fuselage = lathe(body, 28);
+    const wingL = subdivide(box([-6.2, -1.35, -6.8], [-1.0, -1.0, -0.5]), 3);
+    const wingR = subdivide(box([1.0, -1.35, -6.8], [6.2, -1.0, -0.5]), 3);
+    const fin = subdivide(box([-0.15, 1.0, -7.2], [0.15, 3.6, -4.2]), 2);
+    return merge([fuselage, wingL, wingR, fin]);
+  },
+};
+
+// ---------------------------------------------------------------- GL ------
+const canvas = document.getElementById("view");
+const cols = OPTIONS.cols || 1, tileW = OPTIONS.tileW || 1280, tileH = OPTIONS.tileH || 720;
+const rows = Math.ceil(SCENARIOS.length / cols);
+canvas.width = cols * tileW; canvas.height = rows * tileH;
+const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false, alpha: false });
+if (!gl) fail("WebGL2 unavailable");
+if (!gl.getExtension("EXT_color_buffer_float")) fail("EXT_color_buffer_float unavailable");
+gl.getExtension("OES_texture_float_linear");
+
+function shader(type, src, label) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fail(label + ":\n" + gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs, label, attribs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, vs, label + ".vert"));
+  gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs, label + ".frag"));
+  (attribs || []).forEach((name, i) => gl.bindAttribLocation(p, i, name));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) fail(label + " link:\n" + gl.getProgramInfoLog(p));
+  return p;
+}
+
+const CORE = document.getElementById("plasma-core").textContent;
+// The same five parameters the game passes as one 128-byte push-constant block.
+const PARAMS = `
+uniform mat4 uModelToClip;
+uniform vec4 uCamPhase;
+uniform vec4 uFlowTrail;
+uniform vec4 uBody;
+uniform highp uvec4 uPacked;
+`;
+const HEAD = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+
+const plasmaProg = program(
+  HEAD + PARAMS + CORE + `
+in vec3 inPosition; in vec3 inNormal; in vec4 inExpPos; in vec4 inExpNeg;
+out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
+void main() {
+  FsVertexResult r = fsPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceID));
+  gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
+}`,
+  HEAD + PARAMS + CORE + `
+in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
+out vec4 outColor;
+void main() { outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+  "plasma", ["inPosition", "inNormal", "inExpPos", "inExpNeg"]);
+
+const wakeProg = program(
+  HEAD + PARAMS + CORE + `
+out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
+void main() {
+  FsVertexResult r = fsWakeVertex(gl_VertexID, float(gl_InstanceID));
+  gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
+}`,
+  HEAD + PARAMS + CORE + `
+in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
+out vec4 outColor;
+void main() { outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+  "wake", []);
+const WAKE_VERTEX_COUNT = 24 * 20 * 6;   // FS_WAKE_VERTEX_COUNT
+const emptyVao = gl.createVertexArray();
+
+const hullProg = program(
+  HEAD + `
+uniform mat4 uModelToClip; in vec3 inPosition; out vec3 vPos;
+void main() { vPos = inPosition; gl_Position = uModelToClip * vec4(inPosition, 1.0); }`,
+  HEAD + `
+uniform vec3 uSun; uniform vec3 uAlbedo; uniform vec3 uAmbient; in vec3 vPos; out vec4 outColor;
+void main() {
+  vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
+  float d = max(dot(n, uSun), 0.0);
+  outColor = vec4(uAlbedo * (uAmbient + d * 2.2), 1.0);
+}`, "hull", ["inPosition"]);
+
+const QUAD_VS = HEAD + `
+out vec2 vUv;
+void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+const skyProg = program(QUAD_VS, HEAD + `
+uniform vec3 uTop; uniform vec3 uBottom; in vec2 vUv; out vec4 outColor;
+void main() { outColor = vec4(mix(uBottom, uTop, smoothstep(0.0, 1.0, vUv.y)), 1.0); }`, "sky");
+const blurProg = program(QUAD_VS, HEAD + `
+uniform sampler2D uTex; uniform vec2 uStep; uniform float uThreshold; in vec2 vUv; out vec4 outColor;
+void main() {
+  vec3 acc = vec3(0.0); float wsum = 0.0;
+  for (int i = -6; i <= 6; i++) {
+    float w = exp(-float(i * i) / 18.0);
+    vec3 c = texture(uTex, vUv + uStep * float(i)).rgb;
+    c *= step(uThreshold, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+    acc += c * w; wsum += w;
+  }
+  outColor = vec4(acc / wsum, 1.0);
+}`, "blur");
+// Display transform. "game" reproduces the game's default SDR output: fixed exposure, a filmic
+// curve that is close to linear and clips each channel at about 1.17, then display gamma. The
+// table is that curve sampled at radiance = (i/32)^2 * 1.6 (before exposure).
+const toneProg = program(QUAD_VS, HEAD + `
+uniform sampler2D uScene; uniform sampler2D uBloomA; uniform sampler2D uBloomB; uniform sampler2D uHaze;
+uniform float uExposure; uniform float uBloomAdd; uniform float uBloomMix; uniform int uMode;
+in vec2 vUv; out vec4 outColor;
+const float CURVE[33] = float[33](0.0, 0.00027, 0.00181, 0.00545, 0.01193, 0.0219, 0.03599, 0.05477, 0.07843,
+  0.10534, 0.13519, 0.1679, 0.20337, 0.24152, 0.28223, 0.32539, 0.37086, 0.41852, 0.46821, 0.51977, 0.57302,
+  0.62778, 0.68384, 0.74097, 0.79895, 0.85752, 0.91639, 0.97527, 1.0, 1.0, 1.0, 1.0, 1.0);
+float curve(float x) {
+  float t = sqrt(clamp(x / 1.6, 0.0, 1.0)) * 32.0;
+  int i = min(int(t), 31);
+  return mix(CURVE[i], CURVE[i + 1], t - float(i));
+}
+void main() {
+  vec3 scene = texture(uScene, vUv).rgb;
+  vec3 bright = texture(uBloomA, vUv).rgb * 0.5 + texture(uBloomB, vUv).rgb * 0.5;
+  vec3 c = mix(scene, texture(uHaze, vUv).rgb, uBloomMix) + bright * uBloomAdd;
+  if (uMode == 0) {
+    c = vec3(curve(c.r), curve(c.g), curve(c.b));
+  } else {
+    c *= uExposure;
+    float peak = max(c.r, max(c.g, c.b));
+    c = mix(c, vec3(peak), smoothstep(1.5, 12.0, peak) * 0.75);
+    c = c / (1.0 + c);
+  }
+  outColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+}`, "tone");
+
+function target(w, h, depth) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  if (depth) {
+    const rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+  }
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) fail("framebuffer incomplete");
+  return { tex, fbo, w, h };
+}
+const scene = target(tileW, tileH, true);
+const bw = tileW >> 2, bh = tileH >> 2, bw2 = tileW >> 4, bh2 = tileH >> 4;
+const blurA = target(bw, bh), blurB = target(bw, bh), blurC = target(bw2, bh2), blurD = target(bw2, bh2);
+const hazeA = target(bw2, bh2), hazeB = target(bw2, bh2);
+
+const meshCache = new Map();
+function meshSource(name) {
+  const baked = BAKED && BAKED.meshes && BAKED.meshes[name];
+  if (baked) {
+    return { pos: baked.positions, normals: new Float32Array(baked.normals), idx: baked.indices,
+      expPos: new Float32Array(baked.expPos), expNeg: new Float32Array(baked.expNeg), baked: true };
+  }
+  if (!MESHES[name]) fail("unknown mesh " + name);
+  const m = MESHES[name](), normals = smoothNormals(m), count = m.pos.length / 3;
+  let min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < m.pos.length; i += 3) for (let k = 0; k < 3; k++) {
+    min[k] = Math.min(min[k], m.pos[i + k]); max[k] = Math.max(max[k], m.pos[i + k]);
+  }
+  const sharp = sharpness(m, normals, 0.5 * Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]));
+  const expPos = new Float32Array(count * 4).fill(1), expNeg = new Float32Array(count * 4).fill(1);
+  for (let i = 0; i < count; i++) expPos[i * 4 + 3] = sharp[i];
+  return { pos: m.pos, normals, idx: m.idx, expPos, expNeg, baked: false };
+}
+function gpuMesh(name) {
+  if (meshCache.has(name)) return meshCache.get(name);
+  const m = meshSource(name), count = m.pos.length / 3;
+  // The shader's mesh frame has the body centre at the origin.
+  let min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < m.pos.length; i += 3) for (let k = 0; k < 3; k++) {
+    min[k] = Math.min(min[k], m.pos[i + k]); max[k] = Math.max(max[k], m.pos[i + k]);
+  }
+  const centre = V.mul(V.add(min, max), 0.5);
+  const pos = new Float32Array(m.pos.length);
+  for (let i = 0; i < m.pos.length; i += 3) for (let k = 0; k < 3; k++) pos[i + k] = m.pos[i + k] - centre[k];
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const buf = (data, loc, size) => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  };
+  buf(pos, 0, 3); buf(m.normals, 1, 3); buf(m.expPos, 2, 4); buf(m.expNeg, 3, 4);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(m.idx), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  const out = { vao, indexCount: m.idx.length, vertexCount: count, pos, idx: m.idx, expPos: m.expPos, expNeg: m.expNeg, baked: m.baked };
+  meshCache.set(name, out);
+  return out;
+}
+
+// Shared-exponent HDR colour (9-bit mantissas, 5-bit exponent), as the mod packs it.
+function packColor(rgb) {
+  const c = rgb.map((v) => Math.min(Math.max(v, 0), 65408));
+  const peak = Math.max(c[0], c[1], c[2]);
+  let e = Math.max(-16, Math.floor(Math.log2(Math.max(peak, 1e-30)))) + 16;
+  let scale = Math.pow(2, e - 24);
+  if (Math.round(peak / scale) === 512) { e += 1; scale *= 2; }
+  const m = c.map((v) => Math.min(Math.round(v / scale), 511));
+  return ((e << 27) | (m[2] << 18) | (m[1] << 9) | m[0]) >>> 0;
+}
+function packTune(p) {
+  const q = (v, n) => Math.min(Math.max(Math.round(v), 0), n);
+  return ((q(p.seed || 0, 255) << 22) | (q(p.neck / 0.025, 63) << 16) | (q(p.contrast * 63, 63) << 10)
+    | (q(p.ragged * 63, 63) << 4) | q(p.layers, 15)) >>> 0;
+}
+
+function u4(prog, name, v) { gl.uniform4f(gl.getUniformLocation(prog, name), v[0], v[1], v[2], v[3]); }
+function u3(prog, name, v) { gl.uniform3f(gl.getUniformLocation(prog, name), v[0], v[1], v[2]); }
+function quad() { gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+function draw(sc, tileX, tileY) {
+  const mesh = gpuMesh(sc.mesh);
+  const flow = V.norm(sc.flow);
+  const center = [0, 0, 0];
+  // Largest distance from the flow axis; extents along the flow.
+  let radius = 0, lo = 1e9, hi = -1e9;
+  for (let i = 0; i < mesh.pos.length; i += 3) {
+    const rel = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
+    const a = V.dot(rel, flow);
+    radius = Math.max(radius, V.len(V.sub(rel, V.mul(flow, a))));
+    lo = Math.min(lo, a); hi = Math.max(hi, a);
+  }
+  // The same frame the shader builds around the flow axis (fsFlowFrame).
+  const FA = [0.36, 0.48, 0.8], FB = [0.8, -0.6, 0.0];
+  const k = V.dot(flow, FB) / Math.max(1 + V.dot(flow, FA), 1e-4);
+  const e1 = V.norm(V.sub(FB, V.mul(V.add(FA, flow), k))), e2 = V.cross(flow, e1);
+  // Cross-section seen along the flow as an ellipse (principal axes of the projected vertices).
+  let sxx = 0, sxy = 0, syy = 0;
+  for (let i = 0; i < mesh.pos.length; i += 3) {
+    const rel = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
+    const x = V.dot(rel, e1), y = V.dot(rel, e2);
+    sxx += x * x; sxy += x * y; syy += y * y;
+  }
+  let psi = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  let major = 0, minor = 0;
+  for (let i = 0; i < mesh.pos.length; i += 3) {
+    const rel = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
+    const x = V.dot(rel, e1), y = V.dot(rel, e2);
+    major = Math.max(major, Math.abs(x * Math.cos(psi) + y * Math.sin(psi)));
+    minor = Math.max(minor, Math.abs(y * Math.cos(psi) - x * Math.sin(psi)));
+  }
+  // Frontal area: projected area of the triangles facing the flow, weighted by their baked exposure.
+  // The mod's FlowFootprintCalculator does the same per vertex; this estimate serves hand-written scenarios.
+  const up = V.mul(flow, -1), sq = [up[0] * up[0], up[1] * up[1], up[2] * up[2]];
+  const openAt = (v) => {
+    let o = 0;
+    for (let c = 0; c < 3; c++) o += sq[c] * (up[c] >= 0 ? mesh.expPos[4 * v + c] : mesh.expNeg[4 * v + c]);
+    return o;
+  };
+  let area = 0;
+  for (let t = 0; t < mesh.idx.length; t += 3) {
+    const ia = mesh.idx[t], ib = mesh.idx[t + 1], ic = mesh.idx[t + 2];
+    const a = [mesh.pos[3 * ia], mesh.pos[3 * ia + 1], mesh.pos[3 * ia + 2]];
+    const b = [mesh.pos[3 * ib], mesh.pos[3 * ib + 1], mesh.pos[3 * ib + 2]];
+    const c = [mesh.pos[3 * ic], mesh.pos[3 * ic + 1], mesh.pos[3 * ic + 2]];
+    const facing = 0.5 * V.dot(V.cross(V.sub(b, a), V.sub(c, a)), up);
+    if (facing > 0) area += facing * (openAt(ia) + openAt(ib) + openAt(ic)) / 3;
+  }
+  // Body radius: the disc of the frontal area (edge-on fins and wings add span, not area). The wake column is
+  // the bounding ellipse shrunk to that area, and leaves the body at the rearmost vertex outside 0.9 of it.
+  let reference = Math.min(Math.max(Math.sqrt(area / Math.PI), 0.25 * radius), radius);
+  const wakeScale = Math.min(Math.max(Math.sqrt(area / Math.max(Math.PI * major * minor, 1e-9)), 0.35), 1);
+  let start = -1e9;
+  for (let i = 0; i < mesh.pos.length; i += 3) {
+    const rel = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
+    const x = V.dot(rel, e1), y = V.dot(rel, e2);
+    const u = (x * Math.cos(psi) + y * Math.sin(psi)) / Math.max(0.9 * wakeScale * major, 1e-6);
+    const v = (y * Math.cos(psi) - x * Math.sin(psi)) / Math.max(0.9 * wakeScale * minor, 1e-6);
+    if (u * u + v * v >= 1) start = Math.max(start, V.dot(rel, flow));
+  }
+  major *= wakeScale; minor *= wakeScale;
+  let front = -lo;
+  // Scenario files written from the mod's own footprint and look mapping carry the exact values.
+  const given = sc.plasma || {};
+  if (given.reference !== undefined) reference = given.reference;
+  if (given.front !== undefined) front = given.front;
+  if (given.major !== undefined) major = given.major;
+  if (given.minor !== undefined) minor = given.minor;
+  if (given.angle !== undefined) psi = given.angle;
+  if (given.station !== undefined) start = given.station;
+  const cam = sc.cam;
+  const az = cam.az * Math.PI / 180, el = cam.el * Math.PI / 180;
+  const focus = V.add(center, V.mul(flow, (cam.lead || 0) * radius));
+  const eye = V.add(focus, V.mul([Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)], cam.dist));
+  const proj = perspective((cam.fov || 40) * Math.PI / 180, tileW / tileH, 0.1, 5000);
+  const mvp = matMul(proj, lookAt(eye, focus, [0, 1, 0]));
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+  gl.viewport(0, 0, tileW, tileH);
+  gl.depthMask(true);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+  gl.useProgram(skyProg);
+  u3(skyProg, "uTop", sc.sky ? sc.sky.top : [0.002, 0.004, 0.012]);
+  u3(skyProg, "uBottom", sc.sky ? sc.sky.bottom : [0.012, 0.022, 0.05]);
+  quad();
+
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+  gl.useProgram(hullProg);
+  gl.uniformMatrix4fv(gl.getUniformLocation(hullProg, "uModelToClip"), false, mvp);
+  u3(hullProg, "uSun", V.norm(sc.sun || [0.5, 0.8, 0.3]));
+  u3(hullProg, "uAlbedo", sc.albedo || [0.11, 0.11, 0.12]);
+  u3(hullProg, "uAmbient", sc.ambient || [0.05, 0.06, 0.08]);
+  gl.bindVertexArray(mesh.vao);
+  gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+
+  if (!sc.off) {
+    const p = sc.plasma;
+    gl.useProgram(plasmaProg);
+    gl.uniformMatrix4fv(gl.getUniformLocation(plasmaProg, "uModelToClip"), false, mvp);
+    // Lengths are in body radii unless the scenario gives SI values (metres).
+    const si = p.units === "si", gain = (c, g) => V.mul(c, g === undefined ? 1 : g);
+    const phase = sc.phase !== undefined ? sc.phase : (sc.time || 0) * (p.scroll === undefined ? 5 : p.scroll);
+    u4(plasmaProg, "uCamPhase", [eye[0], eye[1], eye[2], phase]);
+    const rare = p.rarefied || 0, soft = Object.assign({}, p, { contrast: p.contrast * (1 - 0.7 * rare) });
+    const flank = p.flank === undefined ? 2.0 : p.flank;
+    u4(plasmaProg, "uFlowTrail", [flow[0], flow[1], flow[2], si ? flank : flank * reference]);
+    u4(plasmaProg, "uBody", [reference, front, (si ? p.standoff : p.standoff * reference) * (1 + 2.5 * rare), 0]);
+    const colours = [packColor(gain(p.shock, p.shockGain)), packColor(gain(p.wake, p.wakeGain)), packColor(gain(p.hull, p.hullGain))];
+    gl.uniform4ui(gl.getUniformLocation(plasmaProg, "uPacked"), colours[0], colours[1], colours[2], packTune(soft));
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.depthMask(false);
+    if (!sc.noSheath) gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0, p.layers);
+    // Wake column: generated lattice, one instance per nested tube.
+    const tubes = p.wakeLayers === undefined ? 4 : p.wakeLayers;
+    if (tubes > 0 && !sc.noWake) {
+      gl.useProgram(wakeProg);
+      gl.bindVertexArray(emptyVao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(wakeProg, "uModelToClip"), false, mvp);
+      u4(wakeProg, "uCamPhase", [eye[0], eye[1], eye[2], phase]);
+      u4(wakeProg, "uFlowTrail", [flow[0], flow[1], flow[2], si ? p.trail : p.trail * reference]);
+      u4(wakeProg, "uBody", [major, minor, psi, start]);
+      gl.uniform4ui(gl.getUniformLocation(wakeProg, "uPacked"), colours[0], colours[1], colours[2],
+        packTune(Object.assign({}, soft, { layers: tubes + 1 })));
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, WAKE_VERTEX_COUNT, tubes);
+    }
+    gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+  gl.bindVertexArray(null);
+  gl.disable(gl.DEPTH_TEST);
+
+  // Bloom: thresholded separable blur at two scales.
+  const blur = (src, dst, step, threshold) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo); gl.viewport(0, 0, dst.w, dst.h);
+    gl.useProgram(blurProg);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.tex);
+    gl.uniform1i(gl.getUniformLocation(blurProg, "uTex"), 0);
+    gl.uniform2f(gl.getUniformLocation(blurProg, "uStep"), step[0], step[1]);
+    gl.uniform1f(gl.getUniformLocation(blurProg, "uThreshold"), threshold);
+    quad();
+  };
+  const thr = OPTIONS.bloomThreshold === undefined ? 3.0 : OPTIONS.bloomThreshold;
+  blur(scene, blurA, [1.6 / bw, 0], thr); blur(blurA, blurB, [0, 1.6 / bh], 0);
+  blur(blurB, blurC, [1.8 / bw2, 0], 0); blur(blurC, blurD, [0, 1.8 / bh2], 0);
+  blur(scene, hazeA, [1.8 / bw2, 0], 0); blur(hazeA, hazeB, [0, 1.8 / bh2], 0);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(tileX, tileY, tileW, tileH);
+  gl.useProgram(toneProg);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, scene.tex);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, blurB.tex);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, blurD.tex);
+  gl.uniform1i(gl.getUniformLocation(toneProg, "uScene"), 0);
+  gl.uniform1i(gl.getUniformLocation(toneProg, "uBloomA"), 1);
+  gl.uniform1i(gl.getUniformLocation(toneProg, "uBloomB"), 2);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, hazeB.tex);
+  gl.uniform1i(gl.getUniformLocation(toneProg, "uHaze"), 3);
+  gl.uniform1f(gl.getUniformLocation(toneProg, "uExposure"), sc.exposure || 1.0);
+  gl.uniform1i(gl.getUniformLocation(toneProg, "uMode"), OPTIONS.tonemap === "soft" ? 1 : 0);
+  // The game adds its thresholded bloom at 0.34 and blends a wide blur of the whole frame at 0.1.
+  gl.uniform1f(gl.getUniformLocation(toneProg, "uBloomAdd"), OPTIONS.bloomAdd === undefined ? 0.34 : OPTIONS.bloomAdd);
+  gl.uniform1f(gl.getUniformLocation(toneProg, "uBloomMix"), OPTIONS.bloomMix === undefined ? 0.1 : OPTIONS.bloomMix);
+  quad();
+}
+
+SCENARIOS.forEach((sc, i) => {
+  const col = i % cols, row = Math.floor(i / cols);
+  draw(sc, col * tileW, (rows - 1 - row) * tileH);
+});
+gl.finish();
+document.title = "DONE";
+</script>
+</body>
+</html>
