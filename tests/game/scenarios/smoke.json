@@ -1,0 +1,18 @@
+{
+  "name": "smoke",
+  "description": "The game is in flight with a controlled vehicle, falling-star is loaded and running, and a picture can be taken. Run this first after any change to the harness or a game update.",
+  "steps": [
+    { "call": "game.state", "save": "game" },
+    { "expect": { "path": "game.loaded", "equals": true } },
+    { "expect": { "path": "game.scene", "equals": "flight" } },
+    { "expect": { "path": "game.hooks.simPoint", "equals": "installed" } },
+    { "expect": { "path": "game.controlledVehicle", "exists": true } },
+    { "call": "fallingstar.state", "save": "mod" },
+    { "expect": { "path": "mod.ready", "equals": true } },
+    { "expect": { "path": "mod.renderer.failed", "equals": false } },
+    { "call": "vehicle.info", "save": "vehicle" },
+    { "log": "controlling ${vehicle.id}: ${vehicle.situation} at ${vehicle.altitude} m over ${vehicle.parent}" },
+    { "shot": "start", "save": "picture" },
+    { "expect": { "path": "picture.width", "min": 320 } }
+  ]
+}

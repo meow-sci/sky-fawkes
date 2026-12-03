@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The controller half of the harness: a command-line tool and an MCP stdio server that build, install, launch,
+       drive and observe the game through the in-game bridge. BCL only, so it builds anywhere the SDK does. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ksa-agent</AssemblyName>
+    <RootNamespace>KsaAgent</RootNamespace>
+    <Description>Builds, installs, launches and drives Kitten Space Agency for automated mod testing.</Description>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- Run as "dotnet ksa-agent.dll" on every platform; a native launcher would tie the output to one machine. -->
+    <UseAppHost>false</UseAppHost>
+    <!-- A machine that only has a newer runtime can still run the tool. -->
+    <RollForward>Major</RollForward>
+    <AgentBinDir>$(MSBuildThisFileDirectory)../../artifacts/bin/</AgentBinDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="bin/**;obj/**" />
+    <Compile Include="../Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- Every build copies the runnable output to one stable folder, so the wrapper scripts and .mcp.json can find it
+       without knowing the configuration or target framework. -->
+  <Target Name="CopyToAgentBin" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_AgentOutput Include="$(OutDir)**/*" />
+    </ItemGroup>
+    <MakeDir Directories="$(AgentBinDir)" />
+    <Copy SourceFiles="@(_AgentOutput)" DestinationFiles="@(_AgentOutput->'$(AgentBinDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

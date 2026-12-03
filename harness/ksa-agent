@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs the ksa-agent CLI, building it first when its output is missing or older than its sources.
+# Everything also works without this script: dotnet harness/artifacts/bin/ksa-agent.dll <command> ...
+# The build's output goes to stderr, so stdout keeps carrying only the command's JSON. Build servers are
+# disabled so no lingering compiler process holds the caller's stderr open.
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+dll="$here/artifacts/bin/ksa-agent.dll"
+reason=
+if [ ! -f "$dll" ]; then
+  reason="first run"
+elif [ -n "$(find "$here/src/KsaAgent" "$here/src/Shared" -type f \( -name '*.cs' -o -name '*.csproj' \) \
+    -newer "$dll" ! -path '*/obj/*' ! -path '*/bin/*' 2>/dev/null | head -n 1)" ]; then
+  reason="sources changed"
+fi
+if [ -n "$reason" ]; then
+  echo "ksa-agent: building the CLI ($reason)" >&2
+  if ! dotnet build "$here/src/KsaAgent/KsaAgent.csproj" -c Release -v q -nologo --disable-build-servers </dev/null >&2; then
+    echo "ksa-agent: building the CLI failed" >&2
+    exit 1
+  fi
+fi
+exec dotnet "$dll" "$@"

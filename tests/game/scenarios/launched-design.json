@@ -1,0 +1,48 @@
+{
+  "name": "launched-design",
+  "description": "The pattern for testing against a particular vehicle: launch a saved design as the game's \"Launch Existing Vehicle\" menu does, check that it stands on the pad in one piece, move it to an entry condition and check what falling-star computes and draws for it, then remove it and hand control back. It uses Gemini7, a design that ships with the game; for a design under tests/game/vehicles, copy this file, put that design's name in 'save' and drop 'source'. Running it again replaces the vehicle it launched before.",
+  "steps": [
+    { "call": "game.state", "save": "before" },
+    { "call": "vehicle.protect", "params": { "enabled": true, "clear": true } },
+    { "call": "fallingstar.settings", "params": { "reset": true } },
+    { "call": "time.set", "params": { "speed": 1 } },
+
+    { "call": "vehicle.spawn", "params": { "save": "Gemini7", "source": "default", "id": "TestArticle", "replace": true, "clearSite": true }, "save": "launched" },
+    { "expect": { "path": "launched.id", "equals": "TestArticle" } },
+    { "expect": { "path": "launched.controlled", "equals": true } },
+    { "expect": { "path": "launched.parts", "min": 2 } },
+    { "expect": { "path": "launched.radarAltitude", "max": 100 } },
+    { "log": "launched ${launched.design} as ${launched.id}: ${launched.parts} parts, ${launched.mass.total} kg, at ${launched.latitude}, ${launched.longitude}" },
+    { "sleep": 2 },
+    { "call": "camera.orbit", "params": { "frame": "Chase", "azimuth": 30, "elevation": 10, "distanceRadii": 4 } },
+    { "shot": "on-the-pad" },
+
+    { "log": "60 km, 7.0 km/s, engines first" },
+    { "call": "vehicle.place", "params": { "latitude": 0, "localSolarTime": 10, "altitude": 60000, "speed": 7000, "flightPathAngle": -2, "attitude": "retrograde", "hold": "state" }, "save": "placed" },
+    { "expect": { "path": "placed.vehicle.parts", "equals": "${launched.parts}" } },
+    { "call": "camera.orbit", "params": { "frame": "Chase", "azimuth": 40, "elevation": 12, "distanceRadii": 5 } },
+    { "sleep": 4 },
+    { "call": "fallingstar.state", "save": "entry" },
+    { "expect": { "path": "entry.controlled.vehicle", "equals": "TestArticle" } },
+    { "expect": { "path": "entry.controlled.meshState", "equals": "Ready" } },
+    { "expect": { "path": "entry.controlled.mach", "min": 21, "max": 24 } },
+    { "expect": { "path": "entry.controlled.brightness", "min": 0.3 } },
+    { "expect": { "path": "entry.controlled.submitted", "equals": true } },
+    { "shot": "060km-engines-first" },
+
+    { "log": "the same condition, nose first" },
+    { "call": "vehicle.place", "params": { "altitude": 60000, "speed": 7000, "flightPathAngle": -2, "attitude": "prograde", "hold": "state" } },
+    { "sleep": 4 },
+    { "call": "fallingstar.state", "save": "nose" },
+    { "expect": { "path": "nose.controlled.submitted", "equals": true } },
+    { "shot": "060km-nose-first" },
+
+    { "call": "vehicle.info", "save": "after" },
+    { "expect": { "path": "after.parts", "equals": "${launched.parts}" } },
+    { "call": "fallingstar.state", "save": "end" },
+    { "expect": { "path": "end.renderer.failed", "equals": false } },
+    { "call": "vehicle.release", "params": { "all": true } },
+    { "call": "vehicle.destroy", "params": { "id": "TestArticle" } },
+    { "call": "vehicle.control", "params": { "id": "${before.controlledVehicle}" }, "optional": true }
+  ]
+}

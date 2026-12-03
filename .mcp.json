@@ -1,0 +1,1 @@
+{"mcpServers":{"ksa":{"command":"dotnet","args":["harness/artifacts/bin/ksa-agent.dll","mcp"]}}}

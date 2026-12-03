@@ -25,7 +25,8 @@ Target: KSA build 2026.11.25.5949, StarMap.API 0.3.6, Lib.Harmony 2.4.2, .NET 10
 - Hooks are Harmony prefixes and postfixes only, never transpilers. Every hook body is wrapped in `try`/`catch`;
   an exception must never reach the game loop. The first GPU-path failure latches the effect off and is logged
   once.
-- Nothing has been run inside the game yet. Anything that can only be confirmed there is listed in section 9.
+- What has been run inside the game, and what has not, is in section 9. Anything that can only be confirmed
+  there and has not been stays listed as open.
 
 ## 2. What is drawn
 
@@ -335,6 +336,11 @@ sections 2, 4, 6 and R1 to R8.
   (`RenderingPresets.ReverseZDepthStencil.DepthTestNoWrite`), blend One/One on RGB with the alpha write masked
   off, `target.SetupGraphicsPipeline(ref info)`, one pipeline layout with a single 128-byte push-constant range
   for both stages.
+- **Shader modules** belong to the game's shader assets and are never destroyed by the mod. The game replaces an
+  asset's module when it recompiles the file and destroys the old one at once, so `EnsurePipelines` reads the three
+  modules from the assets every frame; when one has changed, the pipelines go to `RetiredResourceQueue` and are
+  built again from the new modules. A failure latched in pipeline creation is retried once the modules change.
+  This is what lets a shader be edited while the game runs (`harness/docs/BRIDGE.md`, shaders without a restart).
 - **Draw** (per view): filter `viewport.Visible && !Program.EditorFlag && Type is Main or Secondary`; per item
   build the mesh-to-clip matrix `Translate(meshCentre) * vehicle.GetMatrixAsmb2Ego(camera) * camera.MVP.viewProjection`
   (row vectors), the camera position in the mesh frame (the camera is the Ego origin), cull with
@@ -436,25 +442,74 @@ What the mesher showed about its own output, which the effect inherits because i
   nacelles. (The stand-in glider now uses a 7 cm wing, which the mesher treats as a plate.)
 - Junctions between parts are bumpy patches, not fillets.
 
-## 9. Open until tested in the game
+## 9. In the game
 
-- Barrier and `BeginRendering` behaviour when re-opening the scene target after the stock pass (pattern proven
-  by purr2d2 on earlier builds, verified for this build by code reading only).
+### 9.1 What has been run
+
+Through the harness (`harness/docs/HARNESS.md`), on one machine: macOS on Apple silicon with the community port of
+build 2026.11.25.5949, in December 2026. The vehicle is the game's shipped 90-part launcher (the design named
+`Rocket`, and `Gemini7`, which is the same vehicle), both the one in the game's starting scene and one launched
+fresh from its design. Profile `low` unless it says otherwise.
+
+- **It loads and draws.** `tests/game/scenarios/smoke.json`: the mod is ready, the renderer reports no failure,
+  and across every run below the game log has no error from the mod. The draw into the reopened scene target
+  works on this driver. Vulkan validation layers were not on.
+- **Fixed entry conditions** (`entry-conditions.json`, engines first, held in place for a few seconds each):
+
+  | Altitude, speed | Mach | Shock temperature | Brightness | Drawn |
+  | --- | --- | --- | --- | --- |
+  | 80 km, 7.8 km/s | 27.6 | 5890 K | 0.37 | yes |
+  | 60 km, 7.0 km/s | 22.2 | 6290 K | 0.63 | yes |
+  | 45 km, 5.0 km/s | 15.3 | 5460 K | 0.68 | yes |
+  | 20 km, 0.6 km/s | 2.0 | none | 0 | no |
+
+- **A whole entry** (`entry-flight.json`: from 110 km at 7.7 km/s and 2.5 degrees below the horizon, attitude held
+  engines first, run at 8x): the wall temperature rose from 1000 K at 90 km to 1510 K at 70 km, 2050 K at 50 km and
+  2370 K at 35 km, where the vehicle pulled 2.6 g; brightness went from 0.21 to 0.93; nothing was drawn once the
+  vehicle was below Mach 2.
+- **The aero mesh of a stock vehicle.** The mesh state is `Ready` for the launcher in every run, and for the
+  pieces it broke into in one of them.
+- **A launched design** (`launched-design.json`): launched from its design, in one piece on the pad, moved to
+  60 km and 7 km/s, drawn both engines first and nose first.
+- **Shader modules replaced while running** (section 6): after `shader.reload` the pipelines were rebuilt and the
+  next frame drew the new code; a shader that did not compile left the old picture.
+- **The `high` profile** (the game's default graphics, 1280x720): one condition, 60 km and 7 km/s, with the effect
+  on, without its light, and off.
+- **Day and night.** The conditions above are on the day side (local solar time 9 to 10); the 60 km condition has
+  also been drawn on the night side.
+
+Seen in those pictures and not yet acted on:
+
+- At about Mach 8 and 30 km the brightness is 0 and nothing is drawn although the wall is near 1300 K, so the
+  hull's own glow disappears together with the plasma.
+- At 15 degrees angle of attack, close-ups at twice the resolution show dark patches in the sheath that follow
+  the aero mesh's panels.
+
+### 9.2 Open
+
+- The draw has been run on one driver only (9.1), and never with validation layers; the barrier and
+  `BeginRendering` behaviour when re-opening the scene target after the stock pass is otherwise verified by code
+  reading (pattern proven by purr2d2 on earlier builds).
 - Winding and depth conventions are sidestepped (no culling, depth test only), but the skin layer sits a few
   centimetres off the aero mesh, which follows colliders rather than the visible hull: expect places where hull
-  glow hides inside the model or floats off it.
-- The glow is added after the atmosphere composite, so it is not dimmed by clouds or haze in front of it.
+  glow hides inside the model or floats off it. Not examined part by part.
+- The glow is added after the atmosphere composite, so it is not dimmed by clouds or haze in front of it. Not
+  looked at from below a cloud deck.
 - Brightness calibration (`L0`, `L1`, the radiance scale) and every emitter efficiency are estimates; they are
-  gathered in `LookTuning` and the species table for tuning by eye.
+  gathered in `LookTuning` and the species table for tuning by eye. The pictures of 9.1 exist; nobody has tuned
+  against them.
 - Whether vehicles outside the physics bubble publish aero meshes promptly; how long the null gap lasts after
   staging.
-- The aero meshes of real stock vehicles. The mesher has been run headlessly (8.1), but only on stand-in shapes;
-  the stock parts' collision hulls were not available. `dumpaero` exports close this gap without a harness.
+- The aero meshes of stock vehicles other than the launcher, and of any design built in the editor. `dumpaero`
+  exports still let the headless tools (8.1) run on real shapes.
 - Keyframe-animated deployables do not rebuild the aero mesh, so the sheath ignores them.
 - The plasma lights: their intensity scale was derived from the game's light shader, not seen; they cast no
-  shadows, so they also light surfaces the hull would shade (cabin interiors included).
+  shadows, so they also light surfaces the hull would shade (cabin interiors included). Pictures with and
+  without the light exist for one condition (9.1) and have not been examined.
 - Assumed vehicle axes for the preview's direction choice: +X nose, +Z belly.
 - Whether the mod's folder is found through `ModLibrary.Find("falling-star")` (it falls back to the assembly's
   directory), and that `Program.Dispose` runs before the loader's unload hook.
 - The look was calibrated in `tools/preview`, which reproduces the game's exposure, tone curve and bloom from the
-  decompiled shaders; the real post-processing chain may differ in detail (auto-exposure, bloom tuning per scene).
+  decompiled shaders; the two have not been compared side by side for one condition.
+- Bodies other than Earth, more than one glowing vehicle at once, and the settings window.
+- Windows and Linux.

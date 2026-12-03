@@ -23,12 +23,37 @@ The specification is `docs/DESIGN.md`; background research is in `docs/research/
 - The push-constant block and `PlasmaPush`, the vertex inputs and `PlasmaVertex`, and the constants shared with C#
   change together; `tools/check_shaders.py` compares them.
 
+## Testing in the game
+
+`harness/` starts the real game with the mod and drives it with nobody at the keyboard. How to use it is in
+`harness/docs/HARNESS.md`; the commands that run inside the game are in `harness/docs/BRIDGE.md`.
+
+- The loop: `harness/ksa-agent restart --build`, then `harness/ksa-agent run tests/game/scenarios/<name>.json` or
+  single `call` and `shot` commands, then `harness/ksa-agent stop`. A change to a shader alone needs no restart:
+  `harness/ksa-agent deploy --build --force`, then `harness/ksa-agent call shader.reload mod=falling-star`.
+- Use the default `low` profile for routine checks and `--profile high` only for validation pictures. Stop the
+  game before a long stretch of editing; never leave it running idle.
+- Wait inside the game (`bridge.wait`, `time.advance`, `vehicle.waitUntil`, a scenario's `sleep`), never with a
+  sleep in the shell: the game drops to a few frames a second while no command is running.
+- `fallingstar.state` and `fallingstar.settings` (`src/Runtime/AgentCommands.cs`) are the mod's own commands on the
+  bridge. A picture shows that something is wrong and the state shows what, so when a change adds something a
+  picture cannot show, add it to `fallingstar.state`.
+- `harness/` knows nothing about this mod and stays that way. What is specific to falling-star lives in
+  `ksa-agent.json`, `tests/game/` and `src/Runtime/AgentCommands.cs`.
+- Test vehicles are designs under `tests/game/vehicles` (a folder with `vehicle.xml`, or a bare `.xml` file); a
+  deploy installs them and `vehicle.spawn` launches one. `tests/game/scenarios/launched-design.json` is the
+  pattern for a test against a particular vehicle: copy it and change the design's name.
+- A new scenario is checked without the game by `harness/ksa-agent run <file> --check`, then run once with
+  `--continue-on-error` to see every expectation's actual value; set the ranges from those.
+
 ## Finishing work
 
 - Run `tools/check_all.sh` before calling work done. It needs the .NET 10 SDK, Python 3, the Vulkan SDK and the KSA
   DLLs (`$KSA_DLL_DIR`, else `../ksa-game-assemblies/current/dll`).
 - Do not update `README.md` during feature or bugfix work; it is user-facing and maintained by hand.
-- Nothing in this repository proves in-game behaviour. The checks cover the build, shaders, package layout, hook
-  signatures and the mesh path on the output of the game's aero mesher for stand-in vehicles (not stock parts, not
-  a running game). Never report something as working in the game unless it was run there; keep such items in
-  `docs/DESIGN.md` section 9.
+- `tools/check_all.sh` proves nothing about behaviour in the game. It covers the build, shaders, package layout,
+  hook signatures, the mesh path on the output of the game's aero mesher for stand-in vehicles (not stock parts,
+  not a running game) and the harness's own logic. Behaviour in the game is shown by running it there through the
+  harness. Never report something as working in the game unless it was run there, and say what was run: the
+  scenario or commands, the vehicle, the profile. `docs/DESIGN.md` section 9 lists what has been run (9.1) and what
+  has not (9.2); keep both current.

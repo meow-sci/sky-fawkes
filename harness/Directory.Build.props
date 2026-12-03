@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    Self-contained on purpose: this folder builds on its own, so it can be lifted into another repository unchanged.
+    Local.Build.props (ignored by git) may set KSAFolder; otherwise the game DLLs come from KSA_DLL_DIR, then from a
+    ksa-game-assemblies checkout beside the repository that holds this folder.
+  -->
+  <Import Project="Local.Build.props" Condition="Exists('Local.Build.props')" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>13.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <NuGetAudit>false</NuGetAudit>
+    <!-- The SDK's built-in Source Link reads the commit id and rejects the 64-character ids of a SHA-256
+         repository, which fails the build. Nothing here publishes symbols, so it is switched off. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <HarnessVersion>0.1.0</HarnessVersion>
+    <Version>$(HarnessVersion)</Version>
+    <KSAFolder Condition="'$(KSAFolder)' == ''">$(KSA_DLL_DIR)</KSAFolder>
+    <KSAFolder Condition="'$(KSAFolder)' == '' and Exists('$(MSBuildThisFileDirectory)../../ksa-game-assemblies/current/dll/KSA.dll')">$(MSBuildThisFileDirectory)../../ksa-game-assemblies/current/dll</KSAFolder>
+    <KSAFolder Condition="'$(KSAFolder)' == '' and Exists('$(MSBuildThisFileDirectory)../ksa-game-assemblies/current/dll/KSA.dll')">$(MSBuildThisFileDirectory)../ksa-game-assemblies/current/dll</KSAFolder>
+  </PropertyGroup>
+</Project>

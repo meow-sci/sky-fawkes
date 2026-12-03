@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The in-game half of the harness: a StarMap mod that listens on the loopback interface and runs commands on the
+       game's main thread. It is a development tool and is never part of a mod's release. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>AgentBridge</AssemblyName>
+    <RootNamespace>AgentBridge</RootNamespace>
+    <Description>Lets an external controller drive and observe a running KSA for automated mod testing.</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateDependencyFile>true</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <ModId>agent-bridge</ModId>
+    <ModStageDir>$(MSBuildThisFileDirectory)../../artifacts/stage/$(ModId)</ModStageDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="bin/**;obj/**" />
+    <Compile Include="../Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
+    <PackageReference Include="StarMap.API" Version="0.3.6" PrivateAssets="all" IncludeAssets="compile;build;analyzers" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.2" PrivateAssets="all" IncludeAssets="compile;build;analyzers" />
+  </ItemGroup>
+  <ItemGroup>
+    <HostAssembly Include="KSA;Brutal.Core;Brutal.Numerics;Brutal.Collections;Brutal.Memory;Brutal.Strings;Brutal.Maths;Brutal.Logging;Brutal.ImGui;Brutal.ImGui.Abstractions;Brutal.Glfw;Brutal.Render.Common;Brutal.Vulkan;Brutal.Vulkan.Abstractions;Brutal.Vulkan.Vma;Brutal.Stb;Planet.Core;Planet.Render.Core;BepuUtilities" />
+    <Reference Include="@(HostAssembly)">
+      <HintPath>$(KSAFolder)/%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="ValidateHostReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(KSAFolder)' == ''" Text="The KSA DLL folder is not set. Set KSA_DLL_DIR, or KSAFolder in harness/Local.Build.props." />
+    <Error Condition="!Exists('$(KSAFolder)/%(HostAssembly.Identity).dll')" Text="Missing KSA reference %(HostAssembly.Identity).dll in $(KSAFolder)." />
+  </Target>
+  <!-- Every build stages the mod folder exactly as it is installed: <stage>/agent-bridge/{mod.toml, AgentBridge.dll, AgentBridge.deps.json}. -->
+  <Target Name="StageMod" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_StageFile Include="$(TargetPath);$(TargetDir)$(AssemblyName).deps.json;$(MSBuildProjectDirectory)/mod.toml" />
+    </ItemGroup>
+    <RemoveDir Directories="$(ModStageDir)" />
+    <MakeDir Directories="$(ModStageDir)" />
+    <Copy SourceFiles="@(_StageFile)" DestinationFolder="$(ModStageDir)" />
+    <Message Importance="high" Text="Staged bridge mod: $(ModStageDir)" />
+  </Target>
+</Project>

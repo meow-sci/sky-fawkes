@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/tests/">
+    <Project Path="tests/Checks/KsaAgent.Checks.csproj" />
+  </Folder>
+  <Project Path="src/AgentBridge/AgentBridge.csproj" />
+  <Project Path="src/KsaAgent/KsaAgent.csproj" />
+</Solution>

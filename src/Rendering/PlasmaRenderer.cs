@@ -25,7 +25,9 @@ namespace FallingStar.Rendering;
 /// <see cref="RetireMesh"/> from the <c>Program.OnFrameEditor</c> postfix; <see cref="SubmitLights"/> from the
 /// <c>Program.UpdateRenderingResources</c> prefix; <see cref="Draw"/> from the
 /// <c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix; <see cref="Dispose"/> from the <c>Program.Dispose</c>
-/// prefix. Shader modules belong to the game and are never destroyed here.
+/// prefix. Shader modules belong to the game's shader assets and are never destroyed here. The game replaces an
+/// asset's module when it recompiles the file (its asset reloader, or a development tool) and destroys the old one
+/// at once, so the modules are read from the assets every frame and a change rebuilds the pipelines.
 /// </remarks>
 internal sealed unsafe partial class PlasmaRenderer
 {
@@ -61,6 +63,9 @@ internal sealed unsafe partial class PlasmaRenderer
     private readonly List<PlasmaDrawItem> _items = new(16);
     private readonly Dictionary<PassKey, PipelinePair> _pipelines = new();
     private readonly HashSet<PlasmaGpuMesh> _meshes = new();
+    private ShaderReference? _sheathVertexAsset;
+    private ShaderReference? _wakeVertexAsset;
+    private ShaderReference? _fragmentAsset;
     private VkShaderModule _sheathVertex;
     private VkShaderModule _wakeVertex;
     private VkShaderModule _fragment;
@@ -68,6 +73,9 @@ internal sealed unsafe partial class PlasmaRenderer
     private VkPipelineLayout _layout;
     private bool _hasLayout;
     private bool _failed;
+
+    /// <summary>The latched failure came from building pipelines, so new shader modules are worth one more try.</summary>
+    private bool _failedInPipelines;
     private bool _lightsFailed;
     private bool _disposed;
     private int _drawsThisFrame;
@@ -84,6 +92,9 @@ internal sealed unsafe partial class PlasmaRenderer
     /// <summary>Pipelines created so far (two per distinct view target).</summary>
     public int PipelineCount => _pipelines.Count * 2;
 
+    /// <summary>Times the pipelines were dropped because the game replaced the module of a shader asset.</summary>
+    public int ShaderReloads { get; private set; }
+
     /// <summary>
     /// Main thread, outside command recording, once per frame before any <see cref="Submit"/>. Clears the draw list
     /// and makes sure the layout and a sheath/wake pipeline pair exist for every visible plasma view's target.
@@ -99,11 +110,14 @@ internal sealed unsafe partial class PlasmaRenderer
         _drawsThisFrame = 0;
         _items.Clear();
         _viewDraws.Clear();
-        if (_failed)
+        if (_failed && !(_failedInPipelines && ShaderAssetsChanged()))
         {
             return;
         }
 
+        // Either nothing has failed, or pipeline creation failed and the game has since recompiled a shader.
+        _failed = false;
+        _failedInPipelines = false;
         try
         {
             EnsurePipelines();
@@ -111,6 +125,7 @@ internal sealed unsafe partial class PlasmaRenderer
         catch (Exception ex)
         {
             Fail("pipeline creation", ex);
+            _failedInPipelines = true;
         }
     }
 
@@ -268,13 +283,23 @@ internal sealed unsafe partial class PlasmaRenderer
             return;
         }
 
-        if (!_hasShaders)
+        VkShaderModule sheathVertex = ResolveShader(ref _sheathVertexAsset, SheathVertexShaderId);
+        VkShaderModule wakeVertex = ResolveShader(ref _wakeVertexAsset, WakeVertexShaderId);
+        VkShaderModule fragment = ResolveShader(ref _fragmentAsset, FragmentShaderId);
+        if (_hasShaders
+            && (sheathVertex.VkHandle != _sheathVertex.VkHandle
+                || wakeVertex.VkHandle != _wakeVertex.VkHandle
+                || fragment.VkHandle != _fragment.VkHandle))
         {
-            _sheathVertex = ResolveShader(SheathVertexShaderId);
-            _wakeVertex = ResolveShader(WakeVertexShaderId);
-            _fragment = ResolveShader(FragmentShaderId);
-            _hasShaders = true;
+            // Pipelines built from the old modules still draw, but the old code; they are rebuilt below.
+            RetirePipelines();
+            ShaderReloads++;
         }
+
+        _sheathVertex = sheathVertex;
+        _wakeVertex = wakeVertex;
+        _fragment = fragment;
+        _hasShaders = true;
 
         if (!_hasLayout)
         {
@@ -316,21 +341,86 @@ internal sealed unsafe partial class PlasmaRenderer
         }
     }
 
-    private static VkShaderModule ResolveShader(string id)
+    /// <summary>The asset's current module. The asset is looked up once; its module is read on every call.</summary>
+    private static VkShaderModule ResolveShader(ref ShaderReference? asset, string id)
     {
-        if (!ModLibrary.TryGet(id, out ShaderReference? reference) || reference is null)
+        if (asset is null && (!ModLibrary.TryGet(id, out asset) || asset is null))
         {
             throw new InvalidOperationException(
                 $"shader asset '{id}' is not registered (check Assets/falling-star.xml and mod.toml assets)");
         }
 
-        if (reference.Shader is not { } module)
+        if (asset.Shader is not { } module)
         {
             throw new InvalidOperationException(
                 $"shader asset '{id}' did not compile (see the game's content errors)");
         }
 
         return module;
+    }
+
+    /// <summary>
+    /// True when a shader asset now holds a different module from the one last used here. Never throws: an asset
+    /// that is missing or has no module counts as unchanged.
+    /// </summary>
+    private bool ShaderAssetsChanged() =>
+        ModuleChanged(ref _sheathVertexAsset, SheathVertexShaderId, _sheathVertex)
+        || ModuleChanged(ref _wakeVertexAsset, WakeVertexShaderId, _wakeVertex)
+        || ModuleChanged(ref _fragmentAsset, FragmentShaderId, _fragment);
+
+    private static bool ModuleChanged(ref ShaderReference? asset, string id, VkShaderModule used)
+    {
+        try
+        {
+            if (asset is null && !ModLibrary.TryGet(id, out asset))
+            {
+                return false;
+            }
+
+            return asset?.Shader is { } module && module.VkHandle != used.VkHandle;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Hands every pipeline to the game's deferred destruction, so a frame still in flight can finish with them,
+    /// and forgets them; <see cref="EnsurePipelines"/> then builds new ones.
+    /// </summary>
+    private void RetirePipelines()
+    {
+        if (_pipelines.Count == 0)
+        {
+            return;
+        }
+
+        var retired = new RetiredPipelines([.. _pipelines.Values]);
+        _pipelines.Clear();
+        RetiredResourceQueue.Retire(retired);
+    }
+
+    private sealed class RetiredPipelines(PipelinePair[] pairs) : IDisposable
+    {
+        private PipelinePair[]? _pairs = pairs;
+
+        /// <summary>Called by the game's <c>RetiredResourceQueue</c> once no frame in flight can use the pipelines.</summary>
+        public void Dispose()
+        {
+            PipelinePair[]? pairs = _pairs;
+            _pairs = null;
+            if (pairs is null || Program.GetRenderer() is not { } renderer)
+            {
+                return;
+            }
+
+            foreach (PipelinePair pair in pairs)
+            {
+                renderer.Device.DestroyPipeline(pair.Sheath, null);
+                renderer.Device.DestroyPipeline(pair.Wake, null);
+            }
+        }
     }
 
     private VkPipeline BuildPipeline(Renderer renderer, RenderTarget target, bool sheath)

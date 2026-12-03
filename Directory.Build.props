@@ -10,5 +10,9 @@
     <KSAFolder Condition="'$(KSAFolder)' == ''">$(KSA_DLL_DIR)</KSAFolder>
     <KSAFolder Condition="'$(KSAFolder)' == '' and Exists('$(MSBuildThisFileDirectory)../ksa-game-assemblies/current/dll/KSA.dll')">$(MSBuildThisFileDirectory)../ksa-game-assemblies/current/dll</KSAFolder>
     <NuGetAudit>false</NuGetAudit>
+    <!-- The SDK's built-in Source Link reads the commit id and rejects the 64-character ids of a SHA-256
+         repository, which fails the build. Nothing here publishes symbols, so it is switched off. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
 </Project>

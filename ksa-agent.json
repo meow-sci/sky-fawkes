@@ -1,0 +1,129 @@
+// ksa-agent: the test harness's description of this project (harness/src/KsaAgent).
+// Comments and trailing commas are allowed. Relative paths are relative to this file's folder.
+// Machine-specific values (game.path, for one) belong in ksa-agent.local.json beside this file: it is
+// git-ignored and merged over this file (objects key by key; strings, numbers and arrays are replaced).
+{
+  // Everything the harness downloads or generates on this machine: StarMap, instances, run records,
+  // screenshots. Git-ignored.
+  "home": ".harness",
+
+  "game": {
+    // The folder that holds KSA.dll (on macOS: <name>.app/Contents/Resources, or the .app itself).
+    // Empty: KSA_GAME_DIR, then a "ksa" folder in this folder or any folder above it, then the usual
+    // install folders of the operating system. 'ksa-agent doctor' shows what was tried.
+    "path": "",
+    // Written to settings.toml as system.lastVersion (a different value opens the changelog window at
+    // start) and into the meta.toml of vehicle designs. Empty: read from KSA.dll.
+    "version": "v2026.11.25.5949"
+  },
+
+  // The mod loader. A pinned version with its sha256 needs no GitHub API call; "latest" asks GitHub.
+  "starmap": {
+    "version": "0.5.4",
+    "sha256": "bcf14ac68dfb6558152586fd98776fc5013006a0406c37792f5f6afcf0561366"
+  },
+
+  // The instance: a separate game user-data folder under <home>/instances/<name>, so tests never touch
+  // the player's own saves and settings. KSA_AGENT_INSTANCE or --instance choose another.
+  "instance": "default",
+
+  // The bridge mod that lets the harness drive the game. Built by "build", which must leave the finished
+  // mod folder (mod.toml, dll) in "stage"; deploy mirrors that folder into <instance>/mods/<id>.
+  "bridge": {
+    "id": "agent-bridge",
+    "stage": "harness/artifacts/stage/agent-bridge",
+    "build": ["dotnet", "build", "harness/src/AgentBridge/AgentBridge.csproj", "-c", "Release", "-v", "q", "-nologo"]
+  },
+
+  // The mods under test, loaded in this order after Core and the bridge. A mod with "enabled": false stays
+  // in manifest.toml as disabled and is not copied.
+  "mods": [
+    {
+      "id": "falling-star",
+      "stage": "artifacts/stage/falling-star",
+      "build": ["dotnet", "build", "FallingStar.csproj", "-c", "Release", "-v", "q", "-nologo"],
+      "enabled": true
+    }
+  ],
+
+  // Folders copied into the instance on every deploy: the files of "from" go into <instance>/<to>.
+  // Copying only adds and replaces files; nothing already in the instance is deleted. A missing "from"
+  // folder is skipped.
+  "content": [
+    { "from": "tests/game/saves", "to": "saves" }
+  ],
+
+  // Vehicle design folders installed into <instance>/Vehicles on every deploy: each subfolder holding a
+  // vehicle.xml, and each bare .xml file (wrapped into a folder of its name). A meta.toml is written when
+  // a design has none. Other designs in the instance (saved from inside the game) are never touched.
+  "vehicles": ["tests/game/vehicles"],
+
+  // settings.toml values ("section.key": value) over the built-in defaults that make the game start
+  // unattended: windowed at 1280x720 at (60, 60), vsync, no system picker, no welcome popup, no changelog,
+  // no update check, muted. null stops managing a key. Every deploy and launch writes them in place and
+  // leaves every other line of the file as the game wrote it.
+  "settings": {},
+
+  // The profile used when none is named: KSA_AGENT_PROFILE or --profile choose another.
+  "profile": "low",
+
+  // Named launch profiles. A profile's settings go over the top-level ones; its env goes over launch.env;
+  // its startup calls run after launch.startup. A key that some profile sets and the selected one does not
+  // is removed from settings.toml, so the game uses its own default again.
+  "profiles": {
+    "low": {
+      "description": "Routine work: small window, cheap graphics, capped frame rate",
+      "settings": {
+        "display.width": 960,
+        "display.height": 540,
+        "display.antialiasing": "Disabled",
+        "display.vsync": true,
+        "graphics.ambientOcclusion": false,
+        "graphics.cloudUpscale": "Low",
+        "graphics.cloudShadows": "Low",
+        "graphics.terrainShadowMapSize": 2048,
+        "graphics.cascadedShadowMapSize": 2048,
+        "graphics.shadowMapCascadeCount": 4,
+        "graphics.cascadedShadowMapFilter": "Pcf",
+        "graphics.terrainGodrays": false,
+        "graphics.groundClutterShadowCasting": false,
+        "graphics.plumeTrailShadows": false,
+        "graphics.auroraQuality": "Low",
+        "graphics.oceanSimQuality": "Low",
+        "graphics.explosionQuality": "Low",
+        "graphics.exhaustUpscale": "Low",
+        "graphics.kittenFurQuality": "Low",
+        "graphics.IVARayTracing": false,
+        "interface.hudScale": 50,
+        "interface.crewPortraitCameras": false
+      },
+      // Read by the bridge: the frame rate cap while it works, and the cap once it has been idle.
+      "env": { "KSA_AGENT_FPS": "30", "KSA_AGENT_IDLE_FPS": "4" },
+      // Hides the game's interface once it is ready. F2 in the game window, or
+      // 'ksa-agent call ui.set visible=true', brings it back.
+      "startup": [
+        { "call": "ui.set", "params": { "visible": false } }
+      ]
+    },
+    "high": {
+      "description": "Validation: the game's default graphics at 1280x720",
+      "settings": {
+        "display.width": 1280,
+        "display.height": 720
+      },
+      "env": { "KSA_AGENT_FPS": "60", "KSA_AGENT_IDLE_FPS": "4" }
+    }
+  },
+
+  "launch": {
+    // Extra arguments for the game on every launch (launch -- <args> adds more).
+    "args": [],
+    // Environment variables for the game process; null removes one.
+    "env": {},
+    // How long 'launch' waits for the game to become ready.
+    "readyTimeoutSeconds": 240,
+    // Bridge calls run once after every launch that waits for ready, before the profile's own:
+    // { "call": "<method>", "params": {...}, "timeoutMs": 30000, "optional": false }.
+    "startup": []
+  }
+}

@@ -6,3 +6,7 @@
 **/__pycache__/
 .DS_Store
 /.tmp/
+/harness/artifacts/
+/.harness/
+/ksa-agent.local.json
+/harness/Local.Build.props

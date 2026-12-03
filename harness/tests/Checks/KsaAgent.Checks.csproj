@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything that can be checked without the game: the bridge's core (compiled from source, no game references),
+       the controller's logic and the protocol between them. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>KsaAgent.Checks</RootNamespace>
+    <AssemblyName>KsaAgent.Checks</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);HARNESS_CHECKS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="bin/**;obj/**" />
+    <Compile Include="../../src/Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../src/AgentBridge/Core/**/*.cs" Link="BridgeCore/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The controller by source; Program.cs is left out so the checks keep their own entry point. -->
+    <Compile Include="../../src/KsaAgent/**/*.cs" Exclude="../../src/KsaAgent/Program.cs;../../src/KsaAgent/bin/**;../../src/KsaAgent/obj/**" Link="KsaAgent/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

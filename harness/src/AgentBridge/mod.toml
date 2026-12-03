@@ -1,0 +1,7 @@
+name = "agent-bridge"
+description = "Development tool: lets an external controller drive and observe the running game for automated mod testing. Not for normal play."
+version = "0.1.0"
+author = "meow sci"
+
+[StarMap]
+EntryAssembly = "AgentBridge"

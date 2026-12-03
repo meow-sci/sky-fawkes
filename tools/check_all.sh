@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Every headless check, in order, stopping at the first failure. None of this runs the game: a green run says the
 # build, shaders, package and hook signatures are consistent and that the mesh path copes with what the game's aero
-# mesher produces, not that the effect works or looks right in KSA.
+# mesher produces, not that the effect works or looks right in KSA. For that, run the game through the harness:
+# harness/docs/HARNESS.md.
 #
 # The game DLL directory comes from $KSA_DLL_DIR, else the sibling ../ksa-game-assemblies/current/dll.
 # Usage: tools/check_all.sh
@@ -43,6 +44,23 @@ step "release archive" "$PYTHON" tools/check-release-archive.py --if-present
 step "host contract" dotnet run --file tools/inspect_host.cs -- \
   "$KSA_DLL_DIR/KSA.dll" artifacts/stage/falling-star/FallingStar.dll --project FallingStar.csproj
 step "aero mesh host (the game's mesher, no game process)" "$PYTHON" tools/aero_host.py
+
+# The in-game test harness (harness/): it builds on its own, and its checks run the bridge's core and the
+# controller without the game. Running the game itself is `harness/ksa-agent`, not part of this script.
+step "harness build (bridge mod and controller)" dotnet build harness/KsaAgent.slnx -c Release
+step "harness checks" dotnet run --project harness/tests/Checks/KsaAgent.Checks.csproj -c Release
+
+# The scenarios are run in the game; here each one is only read and checked for mistakes that would otherwise
+# show up a minute into a run (an unknown key, a reference to a result no earlier step saves).
+check_scenarios() {
+  local file
+  for file in tests/game/scenarios/*.json; do
+    dotnet harness/artifacts/bin/ksa-agent.dll --quiet run "$file" --check >/dev/null \
+      || { dotnet harness/artifacts/bin/ksa-agent.dll --quiet run "$file" --check; return 1; }
+    echo "ok  $file"
+  done
+}
+step "game scenarios (format only, not run)" check_scenarios
 
 echo
 echo "check_all: all checks passed. Nothing here proves in-game behaviour."
