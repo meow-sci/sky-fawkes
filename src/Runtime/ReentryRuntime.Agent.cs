@@ -23,6 +23,8 @@ internal sealed partial class ReentryRuntime
                 ["meshTriangles"] = effect.Mesh?.TriangleCount ?? 0,
                 // Spark emitters appended to the uploaded mesh (0 without a baked mesh).
                 ["emitters"] = effect.GpuMesh?.EmitterCount ?? 0,
+                // Streamer roots appended after them (0 without a baked mesh).
+                ["streamerRoots"] = effect.GpuMesh?.StreamerCount ?? 0,
                 ["bakeMilliseconds"] = Number(effect.BakeMilliseconds, 1),
                 ["meshError"] = effect.MeshError,
                 ["secondsSinceNeeded"] = Number(_realTime - effect.LastSeen, 2),
@@ -68,6 +70,14 @@ internal sealed partial class ReentryRuntime
                     ["slopeMinor"] = Number(d.WakeSlopeMinor, 4),
                     ["rise"] = Number(d.WakeRise, 3),
                     ["gather"] = Number(d.Gather, 4),
+                },
+                // The streamers: roots submitted at most (those on surfaces facing upstream shed nothing), their mean
+                // spacing on the hull (m) and the length of the longest (m).
+                ["streamers"] = new JsonObject
+                {
+                    ["roots"] = d.Streamers,
+                    ["spacing"] = Number(d.StreamerSpacing, 3),
+                    ["length"] = Number(d.StreamerLength, 2),
                 },
                 ["submitted"] = d.Submitted,
                 ["wakeOnly"] = d.WakeOnly,

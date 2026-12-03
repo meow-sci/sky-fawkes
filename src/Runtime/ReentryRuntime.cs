@@ -310,6 +310,8 @@ internal sealed partial class ReentryRuntime : IDisposable
             WakeTubes = quality.WakeTubes,
             // The sparks read their emitters from the baked mesh; the bounding-box stand-in has none.
             SparkCount = gpuMesh is not null ? quality.SparkCount : 0,
+            // So do the streamers their roots.
+            StreamerCount = gpuMesh is not null ? quality.StreamerCount : 0,
             Seed = effect.Seed,
         };
         var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow, _settings.Debris);
@@ -361,6 +363,10 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.NoseRadius = noseRadius;
             _diagnostics.Submitted = submitted;
             _diagnostics.WakeOnly = gpuMesh is null;
+            _diagnostics.StreamerLength = frame.StreamerLength;
+            // Instances submitted at most; which of them shed depends on the attitude, and a view may draw fewer.
+            _diagnostics.Streamers = submitted && gpuMesh is not null ? Math.Min(frame.StreamerCount, gpuMesh.StreamerCount) : 0;
+            _diagnostics.StreamerSpacing = gpuMesh?.StreamerSpacing ?? 0f;
             _diagnostics.SparkRate = frame.SparkRate;
             // Instances submitted; a view draws fewer or none when the vehicle is small on screen.
             _diagnostics.Sparks = submitted && frame.SparkRate > 0f && gpuMesh is not null
@@ -460,7 +466,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             + f.ShockRadiance.X + f.ShockRadiance.Y + f.ShockRadiance.Z
             + f.WakeRadiance.X + f.WakeRadiance.Y + f.WakeRadiance.Z
             + f.HullRadiance.X + f.HullRadiance.Y + f.HullRadiance.Z
-            + f.Raggedness + f.StreakContrast + f.NeckRatio + f.SparkRate;
+            + f.Raggedness + f.StreakContrast + f.NeckRatio + f.SparkRate + f.StreamerLength;
         // A sum of finite floats can overflow only for absurd magnitudes, which are rejected as well.
         return float.IsFinite(sum) && item.BoundRadius > 0f;
     }

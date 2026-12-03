@@ -40,8 +40,9 @@
 //                       expPos.w: sharpness 0 (flat) .. 1 (tight nose or edge)
 //                       expNeg.w: reserved
 //
-// Two draws share these parameters and the fragment stage (a third, the
-// debris streaks of PlasmaSparks.glsl, uses the parameters and its own stages):
+// Two draws share these parameters and the fragment stage (two more, the
+// streamers of PlasmaStreamers.glsl and the debris streaks of
+// PlasmaSparks.glsl, use the parameters and their own stages):
 //   sheath  the vehicle's hull mesh, instanced once per layer. Layer 0 is the
 //           skin (hull incandescence); layers 1..N-1 are plasma shells that
 //           stand off the windward side and spill a short way downstream.
@@ -53,9 +54,12 @@
 #ifndef FALLING_STAR_PLASMA_CORE
 #define FALLING_STAR_PLASMA_CORE
 
-// Height of the skin layer above the aero mesh (m). The aero mesh follows the
-// vehicle's colliders, which sit close to, but not exactly on, the visible hull.
-const float FS_SKIN_LIFT = 0.03;
+// Height of the skin layer above the aero mesh: this many metres, and for a
+// small body no more than this share of its radius. The aero mesh follows the
+// vehicle's colliders, which sit close to, but not exactly on, the visible
+// hull; where the hull stands out further than the lift it hides the skin.
+const float FS_SKIN_LIFT = 0.10;
+const float FS_SKIN_LIFT_SHARE = 0.03;
 // Upper bound for emitted radiance, comfortably inside the scene format.
 const float FS_MAX_RADIANCE = 4096.0;
 const vec3 FS_LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -68,6 +72,20 @@ const int FS_WAKE_RINGS = 20;
 const int FS_WAKE_VERTEX_COUNT = FS_WAKE_SEGMENTS * FS_WAKE_RINGS * 6;
 // Distance from separation to the wake neck, in major semi-axes.
 const float FS_WAKE_NECK_AT = 1.5;
+// The column comes up from nothing over this many major semi-axes behind the
+// body, the innermost tube first and the outermost last. The gas leaving the
+// hull's own surfaces is drawn by the streamers (PlasmaStreamers.glsl), which
+// are the wake's root; a column lit from its first ring on would show that
+// ring as a rim wherever the body does not fill the column's outline.
+const float FS_WAKE_RISE_INNER = 0.9;
+const float FS_WAKE_RISE_OUTER = 2.2;
+// How far the wake's shading normal follows the lattice's own folds (1) and
+// not a clean tube's (0).
+const float FS_WAKE_OWN_NORMAL = 0.85;
+// The column's brightness across its width follows the chord through it (0 at
+// the edge, 1 through the middle) times this, capped at 1: full brightness
+// over the middle of the column and a soft fall over its outer quarter.
+const float FS_WAKE_CHORD_GAIN = 1.5;
 
 // Gust clock units per body radius of gas travel (the phase): about three a
 // second at the usual streaming speed.
@@ -117,11 +135,13 @@ vec3 fsWakeLeave()
 // Where a streamline leaves the body, along the flow from the origin, given
 // its place across the flow in metres along the major and the minor axis and
 // the same place pulled inside the body's outline. Past the outline there is
-// no body to end, so there the slant simply carries on.
+// no body to end: on the side where the slant runs downstream it simply
+// carries on, and on the other side, where it would climb upstream past the
+// body's foremost end into air the body never touched, it stays level.
 float fsWakeStation(vec2 across, vec2 inside, float major)
 {
     vec3 leave = fsWakeLeave();
-    return uBody.w + min(dot(leave.xy, inside) - leave.z * major, 0.0) + dot(leave.xy, across - inside);
+    return uBody.w + min(dot(leave.xy, inside) - leave.z * major, 0.0) + max(dot(leave.xy, across - inside), 0.0);
 }
 
 // Animation. The phase counts body radii of gas travel: the CPU advances it
@@ -197,7 +217,8 @@ struct FsVertexResult
     vec4 clip;      // clip-space position
     vec4 flowPos;   // xyz position in the flow-aligned frame, in body radii; w trail fraction
     vec4 shade;     // x glow  y wash  z layer coordinate  w share of the volume glow removed
-                    //   (sheath: 1 on the skin layer; wake: dimming for a camera inside the tube)
+                    //   (sheath: 1 on the skin layer; wake: the column coming up behind the
+                    //   body, and dimming for a camera inside the tube)
     vec3 normal;    // shading normal (mesh frame)
     vec3 toCam;     // vector to the camera (mesh frame)
 };
@@ -285,7 +306,7 @@ FsVertexResult fsPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
     // shells from reading as parallel offsets.
     float ripple = fsNoise3(position * (2.2 / radius) + vec3(seed * 1.7, time * 0.6, seed));
     standoff *= mix(1.0, 0.4, expPos.w) * mix(0.6, 1.4, ripple);
-    standoff = mix(standoff, FS_SKIN_LIFT + 0.06 * uBody.z, skin);
+    standoff = mix(standoff, min(FS_SKIN_LIFT, FS_SKIN_LIFT_SHARE * radius) + 0.06 * uBody.z, skin);
     float lift = standoff * (1.0 - 0.75 * lee) * mix(1.0, 1.4, 1.0 - windward);
 
     rel += normal * lift;
@@ -343,23 +364,22 @@ float fsWakeWidth(float x, float neck)
     return mix(0.95, neck, smoothstep(0.0, FS_WAKE_NECK_AT, x)) + 0.045 * max(x - FS_WAKE_NECK_AT, 0.0);
 }
 
-FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
+// One point of the lattice: streamline `line` (0..FS_WAKE_SEGMENTS-1) of tube
+// `layerIndex`, at the share `span` (0 at the body .. 1 at the tip) of its length.
+struct FsWakePoint
 {
-    FsVertexResult r;
+    vec3 world;     // mesh frame, m
+    vec3 across;    // its part across the flow
+    float along;    // and along it
+    float x;        // distance behind where the streamline leaves the body, major semi-axes
+    vec2 around;    // unit direction of the streamline around the column
+};
 
-    int quad = vertexIndex / 6;
-    int corner = vertexIndex - quad * 6;
-    int ring = quad / FS_WAKE_SEGMENTS;
-    int segment = quad - ring * FS_WAKE_SEGMENTS;
-    // Two triangles per quad: (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1).
-    int du = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;
-    int dv = (corner == 2 || corner == 3 || corner == 5) ? 1 : 0;
-    int line = segment + du;
-    line -= (line / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
+FsWakePoint fsWakePoint(int line, float span, float layerIndex)
+{
+    FsWakePoint p;
+
     float angle = float(line) * (6.2831853 / float(FS_WAKE_SEGMENTS));
-    // Rings crowd toward the body, where the column changes shape fastest.
-    float span = pow(float(ring + dv) / float(FS_WAKE_RINGS), 1.7);
-
     vec3 flow = uFlowTrail.xyz;
     float major = max(uBody.x, 1.0e-3);
     float minor = max(uBody.y, 1.0e-3);
@@ -405,7 +425,73 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
         fsNoise3(vec3(seed, x * 0.35 - time * 1.3, 7.5)) - 0.5);
     vec3 across = axisMajor * (around.x * major * width) + axisMinor * (around.y * minor * width);
     across += (e1 * sway.x + e2 * sway.y) * (major * 0.6 * span * span);
-    vec3 world = across + flow * along;
+
+    p.world = across + flow * along;
+    p.across = across;
+    p.along = along;
+    p.x = x;
+    p.around = around;
+    return p;
+}
+
+// Rings crowd toward the body, where the column changes shape fastest.
+float fsWakeSpan(int ring)
+{
+    return pow(float(ring) / float(FS_WAKE_RINGS), 1.7);
+}
+
+FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
+{
+    FsVertexResult r;
+
+    int quad = vertexIndex / 6;
+    int corner = vertexIndex - quad * 6;
+    int ring = quad / FS_WAKE_SEGMENTS;
+    int segment = quad - ring * FS_WAKE_SEGMENTS;
+    // Two triangles per quad: (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1).
+    int du = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;
+    int dv = (corner == 2 || corner == 3 || corner == 5) ? 1 : 0;
+    int line = segment + du;
+    line -= (line / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
+    int row = ring + dv;
+    float span = fsWakeSpan(row);
+
+    vec3 flow = uFlowTrail.xyz;
+    float major = max(uBody.x, 1.0e-3);
+    float minor = max(uBody.y, 1.0e-3);
+    float shells = max(fsTuneLayers() - 1.0, 1.0);
+    float s = clamp((layerIndex + 0.5) / shells, 0.0, 1.0);
+    float neck = fsTuneNeck();
+
+    vec3 e1;
+    vec3 e2;
+    fsFlowFrame(flow, e1, e2);
+    float ca = cos(uBody.z);
+    float sa = sin(uBody.z);
+    vec3 axisMajor = e1 * ca + e2 * sa;
+    vec3 axisMinor = e2 * ca - e1 * sa;
+
+    FsWakePoint here = fsWakePoint(line, span, layerIndex);
+    vec3 world = here.world;
+    vec3 across = here.across;
+    float along = here.along;
+    float x = here.x;
+    vec2 around = here.around;
+
+    // The surface's own normal, from its neighbours on the lattice. The tube is
+    // ragged and wandering, so it folds over itself; with the normal of a clean
+    // tube the fragment stage could not dissolve those folds at their edges and
+    // each would show as a flat polygon.
+    int nextLine = line + 1;
+    nextLine -= (nextLine / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
+    int otherRow = row < FS_WAKE_RINGS ? row + 1 : row - 1;
+    vec3 toNextLine = fsWakePoint(nextLine, span, layerIndex).world - world;
+    vec3 toOtherRow = (fsWakePoint(line, fsWakeSpan(otherRow), layerIndex).world - world) * (row < FS_WAKE_RINGS ? 1.0 : -1.0);
+    vec3 clean = normalize(axisMajor * (around.x * minor) + axisMinor * (around.y * major));
+    vec3 own = cross(toNextLine, toOtherRow);
+    float ownLength = length(own);
+    own = ownLength > 1.0e-9 ? own / ownLength : clean;
+    own *= dot(own, clean) < 0.0 ? -1.0 : 1.0;
 
     // Brightness coordinate along the streamline: rises quickly behind the
     // body and tails off slowly (see the trail term of the fragment stage).
@@ -415,6 +501,7 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     r.flowPos = vec4(vec2(dot(across, e1), dot(across, e2)) / major, (along + length(across)) / major, lee);
     // A camera sitting inside this tube looks along its wall, which would fill
     // the view with glow: dim the tube so the vehicle ahead stays readable.
+    float tube = mix(0.6, 1.35, s);
     float tubeLength = max(uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)), 1.0e-3);
     float camAlong = dot(uCamPhase.xyz, flow);
     vec3 camAcross = uCamPhase.xyz - flow * camAlong;
@@ -425,9 +512,26 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     float camRadius = length(camPlace / vec2(major, minor)) / camWidth;
     float inside = (1.0 - smoothstep(0.8, 1.7, camRadius)) * smoothstep(-1.0, 0.5, camX)
         * (1.0 - smoothstep(0.85, 1.15, camRun / tubeLength));
-    r.shade = vec4(0.0, 0.0, s, 0.8 * inside);
-    r.normal = normalize(axisMajor * (around.x * minor) + axisMinor * (around.y * major));
-    r.toCam = uCamPhase.xyz - world;
+    float comeUp = smoothstep(0.0, mix(FS_WAKE_RISE_INNER, FS_WAKE_RISE_OUTER, s), x);
+    r.shade = vec4(0.0, 0.0, s, 1.0 - (1.0 - 0.8 * inside) * comeUp);
+    // Seen from the side, a column of thin glowing gas is brightest through
+    // its middle and fades to nothing at its edges, as the chord through its
+    // cross-section does. For an elliptical column that chord is the cosine
+    // between the view and the surface normal once both are taken to the frame
+    // in which the ellipse is a circle; with the true cosine the broad side of
+    // a flat column would stay bright right up to a hard edge. The fragment
+    // stage reads the cosine off the normal, so it gets the normal that has it.
+    vec3 toCam = uCamPhase.xyz - world;
+    vec3 viewAcross = toCam - flow * dot(toCam, flow);
+    float viewLength = length(viewAcross);
+    vec3 normal = mix(clean, own, FS_WAKE_OWN_NORMAL);
+    vec2 roundNormal = vec2(dot(normal, axisMajor) * major, dot(normal, axisMinor) * minor);
+    vec2 roundView = vec2(dot(viewAcross, axisMajor) / major, dot(viewAcross, axisMinor) / minor);
+    float chord = abs(dot(roundNormal, roundView)) / max(length(roundNormal) * length(roundView), 1.0e-9);
+    chord = min(chord * FS_WAKE_CHORD_GAIN, 1.0);
+    vec3 viewDir = viewLength > 1.0e-6 ? viewAcross / viewLength : clean;
+    r.normal = viewLength > 1.0e-6 ? viewDir * chord + cross(flow, viewDir) * sqrt(max(1.0 - chord * chord, 0.0)) : clean;
+    r.toCam = toCam;
     return r;
 }
 

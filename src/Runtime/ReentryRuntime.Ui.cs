@@ -49,6 +49,9 @@ internal sealed partial class ReentryRuntime
         public bool WakeOnly;
         public double SparkRate;
         public int Sparks;
+        public double StreamerLength;
+        public double StreamerSpacing;
+        public int Streamers;
         public PlasmaMeshState MeshState;
         public int MeshVertices;
         public int MeshTriangles;

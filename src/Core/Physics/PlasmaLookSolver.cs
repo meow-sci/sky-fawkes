@@ -31,9 +31,9 @@ public static class PlasmaLookSolver
 
     /// <summary>
     /// Fills the appearance and geometric fields of <paramref name="frame"/>: ReferenceRadius, FrontExtent, Standoff,
-    /// FlankLength, WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, ShockRadiance, WakeRadiance,
-    /// HullRadiance, Raggedness, StreakContrast, NeckRatio and SparkRate. FlowDirection, Phase, SheathLayers,
-    /// WakeTubes, SparkCount and Seed are left to the caller.
+    /// FlankLength, WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, StreamerLength, ShockRadiance,
+    /// WakeRadiance, HullRadiance, Raggedness, StreakContrast, NeckRatio and SparkRate. FlowDirection, Phase,
+    /// SheathLayers, WakeTubes, StreamerCount, SparkCount and Seed are left to the caller.
     /// </summary>
     /// <param name="state">Entry state of this frame.</param>
     /// <param name="atmosphere">Mixture (for the afterglow colour); null uses a white afterglow.</param>
@@ -105,6 +105,9 @@ public static class PlasmaLookSolver
         double speed = double.IsFinite(stream.Speed) ? Math.Max(stream.Speed, 0.0) : 0.0;
         float fast = 1f + LookTuning.WakeFastBoost * Saturate((float)((speed - LookTuning.WakeFastOnset) / LookTuning.WakeFastRange));
         frame.WakeLength = major * (LookTuning.WakeLengthBase + LookTuning.WakeLengthPerBrightness * brightness) * fast * trail;
+        // A long hull seen side-on is wide, but the gas behind it closes in over its thickness: the mean of the two.
+        float across = MathF.Sqrt(major * minor);
+        frame.StreamerLength = across * (LookTuning.StreamerLengthBase + LookTuning.StreamerLengthPerBrightness * brightness) * trail;
         frame.NeckRatio = LookTuning.NeckRatio;
 
         // Hull incandescence from the lagged wall temperature.

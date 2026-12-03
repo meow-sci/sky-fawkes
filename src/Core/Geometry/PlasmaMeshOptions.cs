@@ -37,10 +37,20 @@ public sealed record PlasmaMeshOptions
     /// </summary>
     public int MaxTriangles { get; init; } = 40000;
 
+    /// <summary>Shortest and longest edge limit <see cref="ForBounds"/> chooses, m.</summary>
+    public const float FinestEdge = 0.25f;
+
+    /// <summary>
+    /// The upper limit matters for a craft made of far-flung parts: its size says nothing about the size of its
+    /// parts, and a module a few metres across needs several vertices around it to carry a sheath.
+    /// </summary>
+    public const float CoarsestEdge = 1f;
+
     /// <summary>
     /// The options used for a vehicle's aero mesh with the given bounds: refinement scaled to the shape,
-    /// <see cref="MaxEdgeLength"/> = max(0.25 m, 0.08 x half the bounds diagonal). Empty or non-finite bounds give
-    /// the 0.25 m floor.
+    /// <see cref="MaxEdgeLength"/> = 0.08 x half the bounds diagonal, kept between <see cref="FinestEdge"/> and
+    /// <see cref="CoarsestEdge"/>. Empty or non-finite bounds give the finest. <see cref="MaxTriangles"/> still
+    /// bounds the result.
     /// </summary>
     public static PlasmaMeshOptions ForBounds(Vector3 min, Vector3 max)
     {
@@ -50,6 +60,6 @@ public sealed record PlasmaMeshOptions
             roughRadius = 0f;
         }
 
-        return new PlasmaMeshOptions { MaxEdgeLength = MathF.Max(0.25f, 0.08f * roughRadius) };
+        return new PlasmaMeshOptions { MaxEdgeLength = Math.Clamp(0.08f * roughRadius, FinestEdge, CoarsestEdge) };
     }
 }

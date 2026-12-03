@@ -179,7 +179,8 @@ internal sealed class PlasmaMeshes
         VehicleEffect effect = job.Owner;
         effect.PendingBake = null;
         PlasmaMeshData mesh = job.Mesh!;
-        PlasmaGpuMesh? gpu = renderer.CreateMesh(job.Vertices, mesh.Indices, job.EmitterStart, job.EmitterCount);
+        PlasmaGpuMesh? gpu = renderer.CreateMesh(job.Vertices, mesh.Indices, job.EmitterStart, job.EmitterCount, job.StreamerCount,
+            job.StreamerSpacing);
         if (gpu is null)
         {
             Retire(effect, renderer);

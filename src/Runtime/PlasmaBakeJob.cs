@@ -6,7 +6,8 @@ namespace FallingStar.Runtime;
 
 /// <summary>
 /// One background bake: <see cref="PlasmaMeshBuilder.Build(ReadOnlySpan{Vector3}, ReadOnlySpan{int}, ReadOnlySpan{int}, PlasmaMeshOptions?)"/>,
-/// <see cref="FlowExposureBaker.Bake"/>, <see cref="PlasmaVertexPacker.Pack"/> and <see cref="SparkEmitters.Append"/> on
+/// <see cref="FlowExposureBaker.Bake"/>, <see cref="PlasmaVertexPacker.Pack"/>, <see cref="SparkEmitters.Append"/> and
+/// <see cref="StreamerRoots.Append"/> on
 /// plain arrays copied on the main thread. The worker touches no game object. Exceptions are captured into
 /// <see cref="Error"/>, never rethrown.
 /// </summary>
@@ -50,8 +51,13 @@ internal sealed class PlasmaBakeJob
     /// <summary>Index of the first spark emitter in <see cref="Vertices"/>: the mesh's vertex count.</summary>
     internal int EmitterStart { get; private set; }
 
-    /// <summary>Spark emitters appended at the end of <see cref="Vertices"/>.</summary>
+    /// <summary>Spark emitters appended after the mesh's own vertices in <see cref="Vertices"/>.</summary>
     internal int EmitterCount { get; private set; }
+
+    /// <summary>Streamer roots appended after the spark emitters, and their mean spacing on the hull (m).</summary>
+    internal int StreamerCount { get; private set; }
+
+    internal float StreamerSpacing { get; private set; }
 
     internal Exception? Error { get; private set; }
     internal double Milliseconds { get; private set; }
@@ -97,9 +103,12 @@ internal sealed class PlasmaBakeJob
             FlowExposure exposure = FlowExposureBaker.Bake(mesh, _resolution, token);
             token.ThrowIfCancellationRequested();
             PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, exposure);
-            Vertices = SparkEmitters.Append(packed, mesh, out int emitterStart, out int emitterCount);
+            PlasmaVertex[] withEmitters = SparkEmitters.Append(packed, mesh, out int emitterStart, out int emitterCount);
+            Vertices = StreamerRoots.Append(withEmitters, mesh, out _, out int streamerCount, out float streamerSpacing);
             EmitterStart = emitterStart;
             EmitterCount = emitterCount;
+            StreamerCount = streamerCount;
+            StreamerSpacing = streamerSpacing;
             Exposure = exposure;
             Mesh = mesh;
         }

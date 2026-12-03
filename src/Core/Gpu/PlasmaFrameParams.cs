@@ -3,7 +3,8 @@ using System.Numerics;
 namespace FallingStar.Gpu;
 
 /// <summary>
-/// Everything the three plasma draws of one vehicle (sheath, wake, sparks) need for one frame, apart from the per-view camera. Lengths are
+/// Everything the four plasma draws of one vehicle (sheath, wake, streamers, sparks) need for one frame, apart from
+/// the per-view camera. Lengths are
 /// metres in the mesh frame (vehicle assembly axes, origin at the plasma mesh centre); colours are linear
 /// scene-referred radiance.
 /// </summary>
@@ -67,6 +68,14 @@ public struct PlasmaFrameParams
 
     /// <summary>Nested wake tubes; 0 disables the wake.</summary>
     public int WakeTubes;
+
+    // Streamers (the gas leaving the hull's sheltered surfaces).
+
+    /// <summary>Length of the longest streamers.</summary>
+    public float StreamerLength;
+
+    /// <summary>Streamer instances to draw at most, each reading one root of the mesh; 0 disables the streamers.</summary>
+    public int StreamerCount;
 
     // Sparks (debris streaks).
 

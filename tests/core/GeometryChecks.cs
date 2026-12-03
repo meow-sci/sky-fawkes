@@ -38,6 +38,8 @@ public static class GeometryChecks
         checks.Group("sparks: emitter cap and appended copies", () => EmitterCapAndCopies(checks));
         checks.Group("sparks: emitters favour exposed and sharp places", () => EmitterPreference(checks));
         checks.Group("sparks: degenerate emitter input", () => EmitterDegenerate(checks));
+        checks.Group("streamers: roots spread over the surface by area", () => StreamerRootSpread(checks));
+        checks.Group("streamers: root count, order and degenerate input", () => StreamerRootCount(checks));
         checks.Group("timing", () => Timing(checks));
     }
 
@@ -865,6 +867,128 @@ public static class GeometryChecks
         chosen = SparkEmitters.Select(edged, sphere);
         float sharp = chosen.Count(i => sphere.Positions[i].Z > 0f) / (float)chosen.Length;
         checks.Check(sharp > 0.75f, $"a sharp half gets most emitters ({sharp:P0}; its weight is five times)");
+    }
+
+    private static void StreamerRootSpread(CheckRunner checks)
+    {
+        // A long box of two triangles a face: 4 x 1 x 1 m, so 16 of its 18 square metres are on the four long faces.
+        Mesh box = TestShapes.Box(new Vector3(-2f, -0.5f, -0.5f), new Vector3(2f, 0.5f, 0.5f));
+        PlasmaMeshData mesh = PlasmaMeshBuilder.Build(box.Positions, box.Indices);
+        PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, null);
+        PlasmaVertex[] roots = StreamerRoots.Place(packed, mesh, out float spacing);
+        checks.Check(roots.Length == StreamerRoots.MinCount, $"18 square metres get the least count, {StreamerRoots.MinCount} roots (got {roots.Length})");
+        checks.Near(spacing, Math.Sqrt(18.0 / StreamerRoots.MinCount), 1e-4, "spacing is the root of the area per root");
+
+        int onSurface = 0;
+        int flat = 0;
+        int ends = 0;
+        foreach (PlasmaVertex root in roots)
+        {
+            Vector3 p = root.Position;
+            Vector3 n = root.Normal;
+            bool endFace = MathF.Abs(MathF.Abs(p.X) - 2f) < 1e-4f;
+            bool sideFace = MathF.Abs(MathF.Abs(p.Y) - 0.5f) < 1e-4f || MathF.Abs(MathF.Abs(p.Z) - 0.5f) < 1e-4f;
+            if ((endFace || sideFace) && MathF.Abs(p.X) <= 2.0001f && MathF.Abs(p.Y) <= 0.5001f && MathF.Abs(p.Z) <= 0.5001f) onSurface++;
+            // The flat normal of the face, not the diagonal one of the box's corners.
+            if (MathF.Abs(MathF.Abs(n.X) + MathF.Abs(n.Y) + MathF.Abs(n.Z) - 1f) < 1e-4f && Vector3.Dot(n, p) > 0f) flat++;
+            if (MathF.Abs(n.X) > 0.5f) ends++;
+        }
+
+        checks.Check(onSurface == roots.Length, $"every root lies on a face of the box ({onSurface} of {roots.Length})");
+        checks.Check(flat == roots.Length, $"every root carries its face's own outward normal ({flat} of {roots.Length})");
+        checks.Check(ends >= 3 && ends <= 12, $"the two end faces, a ninth of the area, hold about a ninth of the roots ({ends} of {roots.Length})");
+
+        // Spread: the first quarter of the list already covers every long face and both halves of the box.
+        int quarter = roots.Length / 4;
+        var faces = new HashSet<int>();
+        int left = 0;
+        for (int k = 0; k < quarter; k++)
+        {
+            Vector3 n = roots[k].Normal;
+            faces.Add(MathF.Abs(n.Y) > 0.5f ? (n.Y > 0f ? 0 : 1) : MathF.Abs(n.Z) > 0.5f ? (n.Z > 0f ? 2 : 3) : 4);
+            if (roots[k].Position.X < 0f) left++;
+        }
+
+        checks.Check(faces.Contains(0) && faces.Contains(1) && faces.Contains(2) && faces.Contains(3) && left >= quarter / 4 && left <= 3 * quarter / 4,
+            $"the first {quarter} roots reach all four long faces and both halves ({left} on the -X half)");
+
+        // A shut-in surface gets next to none: close one long face in every direction.
+        PlasmaVertex[] shut = (PlasmaVertex[])packed.Clone();
+        for (int i = 0; i < shut.Length; i++)
+        {
+            if (shut[i].Position.Y > 0f)
+            {
+                shut[i].OpenPosX = shut[i].OpenPosY = shut[i].OpenPosZ = 0;
+                shut[i].OpenNegX = shut[i].OpenNegY = shut[i].OpenNegZ = 0;
+            }
+        }
+
+        PlasmaVertex[] fewer = StreamerRoots.Place(shut, mesh, out _);
+        int onShut = fewer.Count(root => root.Normal.Y > 0.5f);
+        checks.Check(onShut <= 1, $"a face closed in every direction holds next to no roots ({onShut} of {fewer.Length})");
+        int blended = fewer.Count(root => root.Normal.Y < -0.5f && root.OpenPosX == 255 && root.OpenNegZ == 255);
+        checks.Check(blended == fewer.Count(root => root.Normal.Y < -0.5f), "a root's openness is that of its triangle's corners, blended");
+    }
+
+    private static void StreamerRootCount(CheckRunner checks)
+    {
+        // A sphere of radius 10 m has far more area than the most roots can cover at the target spacing.
+        Mesh ball = TestShapes.Sphere(10f, 24, 48);
+        PlasmaMeshData sphere = PlasmaMeshBuilder.Build(ball.Positions, ball.Indices);
+        PlasmaVertex[] packed = PlasmaVertexPacker.Pack(sphere, null);
+        PlasmaVertex[] roots = StreamerRoots.Place(packed, sphere, out float spacing);
+        double area = sphere.VertexAreas.Sum(a => (double)a);
+        checks.Check(roots.Length == StreamerRoots.MaxCount, $"{area:F0} square metres get the most count, {StreamerRoots.MaxCount} roots (got {roots.Length})");
+        checks.Near(spacing, Math.Sqrt(area / StreamerRoots.MaxCount), 1e-3, $"spacing {spacing:F3} m is the root of the area per root");
+        float worstRadius = roots.Max(root => MathF.Abs(root.Position.Length() - 10f));
+        float worstNormal = roots.Min(root => Vector3.Dot(root.Normal, Vector3.Normalize(root.Position)));
+        checks.Check(worstRadius < 0.12f && worstNormal > 0.98f, $"roots lie on the sphere's facets, facing out (radius off by {worstRadius:F3} m, cosine {worstNormal:F4})");
+        int north = roots.Count(root => root.Position.Y > 0f);
+        checks.Check(Math.Abs(north - roots.Length / 2) < roots.Length / 10, $"half the roots on either hemisphere ({north} of {roots.Length})");
+
+        // In between, the count follows the area: a sphere of 4 m radius, 201 square metres.
+        Mesh middle = TestShapes.Sphere(4f, 24, 48);
+        PlasmaMeshData medium = PlasmaMeshBuilder.Build(middle.Positions, middle.Indices);
+        PlasmaVertex[] mediumRoots = StreamerRoots.Place(PlasmaVertexPacker.Pack(medium, null), medium, out float mediumSpacing);
+        checks.Check(mediumRoots.Length > 200 && mediumRoots.Length < 300 && MathF.Abs(mediumSpacing - StreamerRoots.TargetSpacing) < 0.02f,
+            $"a 4 m sphere gets a root every {StreamerRoots.TargetSpacing} m ({mediumRoots.Length} roots, spacing {mediumSpacing:F3} m)");
+
+        PlasmaVertex[] again = StreamerRoots.Place(PlasmaVertexPacker.Pack(sphere, null), sphere, out _);
+        checks.Check(roots.AsSpan().SequenceEqual(again), "the same mesh gives the same roots in the same order");
+        checks.Check(StreamerRoots.Place(packed, sphere, out _, 10).Length == 10 && StreamerRoots.Place(packed, sphere, out float none, 0).Length == 0 && none == 0f,
+            "a cap of 10 gives 10 roots, a cap of 0 none and no spacing");
+
+        // Appended after whatever follows the mesh's own vertices (the spark emitters).
+        PlasmaVertex[] withEmitters = SparkEmitters.Append(packed, sphere, out int emitterStart, out int emitterCount);
+        PlasmaVertex[] all = StreamerRoots.Append(withEmitters, sphere, out int start, out int count, out float appendedSpacing);
+        checks.Check(start == emitterStart + emitterCount && count == roots.Length && all.Length == start + count && appendedSpacing == spacing,
+            $"roots follow the {emitterCount} emitters: start {start}, count {count}");
+        checks.Check(all.AsSpan(0, withEmitters.Length).SequenceEqual(withEmitters) && all.AsSpan(start).SequenceEqual(roots),
+            "the vertices and emitters before them are unchanged, and the roots are the placed ones");
+
+        PlasmaMeshData empty = PlasmaMeshBuilder.Build([], []);
+        PlasmaVertex[] nothing = PlasmaVertexPacker.Pack(empty, null);
+        PlasmaVertex[] same = StreamerRoots.Append(nothing, empty, out start, out count, out appendedSpacing);
+        checks.Check(ReferenceEquals(same, nothing) && start == 0 && count == 0 && appendedSpacing == 0f, "an empty mesh: no roots, array unchanged");
+
+        Vector3[] positions = [Vector3.Zero, Vector3.UnitX, Vector3.UnitX * 2f];
+        Vector3[] normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ];
+        var sliver = new PlasmaMeshData(positions, normals, [0f, 0f, 0f], [0f, 0f, 0f], [0, 1, 2]);
+        PlasmaVertex[] sliverVertices = PlasmaVertexPacker.Pack(sliver, null);
+        same = StreamerRoots.Append(sliverVertices, sliver, out start, out count, out _);
+        checks.Check(ReferenceEquals(same, sliverVertices) && start == 3 && count == 0, "a mesh with no area: no roots, array unchanged");
+
+        bool threw = false;
+        try
+        {
+            StreamerRoots.Place(packed.AsSpan(1), sphere, out _);
+        }
+        catch (ArgumentException)
+        {
+            threw = true;
+        }
+
+        checks.Check(threw, "fewer vertices than the mesh has are rejected");
     }
 
     private static void EmitterDegenerate(CheckRunner checks)

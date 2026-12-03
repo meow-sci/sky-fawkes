@@ -131,6 +131,17 @@ public static class LookTuning
     /// <summary>Width of the wake neck relative to the body's cross-section.</summary>
     public const float NeckRatio = 0.55f;
 
+    /// <summary>
+    /// Length of the longest streamers = sqrt(R_major * R_minor) * (StreamerLengthBase + StreamerLengthPerBrightness
+    /// * B) * trail setting: the near wake, a few body widths, where the wake column takes over.
+    /// </summary>
+    public const float StreamerLengthBase = 1.6f;
+
+    public const float StreamerLengthPerBrightness = 3.6f;
+
+    /// <summary>Half-width of a streamer where it leaves the hull, in root spacings: neighbours overlap.</summary>
+    public const float StreamerWidthPerSpacing = 0.9f;
+
     // Streaks.
 
     /// <summary>Streak contrast = mix(ContrastThin, ContrastDense, saturate((log10 rho + ContrastLogOffset) /

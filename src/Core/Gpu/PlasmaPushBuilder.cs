@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace FallingStar.Gpu;
 
-/// <summary>Builds the push-constant block for each of the three draws of a vehicle in one view.</summary>
+/// <summary>Builds the push-constant block for each of the four draws of a vehicle in one view.</summary>
 public static class PlasmaPushBuilder
 {
     /// <summary>Vertices of the generated wake lattice (FS_WAKE_VERTEX_COUNT in PlasmaCore.glsl).</summary>
@@ -11,6 +11,26 @@ public static class PlasmaPushBuilder
     /// <summary>Vertices per spark instance: three streaks (the spark and two shower pieces), each a quad of two
     /// triangles (FS_SPARK_VERTEX_COUNT in PlasmaSparks.glsl).</summary>
     public const int SparkVertexCount = 18;
+
+    /// <summary>Vertices per streamer instance: a ribbon of eight quads of two triangles (FS_STREAMER_VERTEX_COUNT in
+    /// PlasmaStreamers.glsl).</summary>
+    public const int StreamerVertexCount = 8 * 6;
+
+    /// <summary>
+    /// A streamer stands for a column of gas about as deep as it is wide, and thin gas glows in proportion to its
+    /// depth. The effect as a whole is scaled to the craft, so that depth is measured against the craft's width
+    /// across the flow (the geometric mean of the wake column's semi-axes): a streamer's radiance is the wake's
+    /// times its root half-width over this share of that width, within the two limits. A hull with many narrow
+    /// streamers and one with few wide ones then trail wakes of the same brightness.
+    /// </summary>
+    public const float StreamerWidthShare = 0.25f;
+
+    public const float StreamerThinnest = 0.35f;
+
+    public const float StreamerThickest = 2.5f;
+
+    /// <summary>Height of a streamer's root above the surface, in root half-widths.</summary>
+    public const float StreamerLift = 0.3f;
 
     /// <summary>
     /// The sheath draw: the hull mesh, instanced <paramref name="layers"/> times (skin + shells).
@@ -40,6 +60,31 @@ public static class PlasmaPushBuilder
         push.Body = new Vector4(major, MathF.Max(frame.WakeMinor, 1e-3f), frame.WakeAngle, frame.WakeStation);
         // The wake has no skin, so the hull colour's place carries where the wake leaves the body.
         push.Hull = PlasmaPacking.PackWakeLeave(frame.WakeSlopeMajor, frame.WakeSlopeMinor, frame.WakeRise / major);
+        return push;
+    }
+
+    /// <summary>
+    /// The streamer draw: <see cref="StreamerVertexCount"/> generated vertices per instance, one instance per root,
+    /// with the mesh's vertex stream bound at instance rate. Body is (wake major semi-axis, root half-width, root
+    /// height above the surface, gather).
+    /// </summary>
+    /// <param name="halfWidth">Half-width of a streamer where it leaves the hull, m: of the order of the distance
+    /// between the roots drawn.</param>
+    public static PlasmaPush Streamers(in PlasmaFrameParams frame, in Matrix4x4 meshToClip, Vector3 cameraInMeshFrame, float radianceScale,
+        float halfWidth)
+    {
+        float width = float.IsFinite(halfWidth) ? Math.Clamp(halfWidth, 1e-3f, 1e3f) : 1e-3f;
+        float major = MathF.Max(frame.WakeMajor, 1e-3f);
+        float minor = Math.Clamp(frame.WakeMinor, 1e-3f, major);
+        float across = MathF.Sqrt(major * minor);
+        float thickness = float.IsFinite(across) ? Math.Clamp(width / (StreamerWidthShare * across), StreamerThinnest, StreamerThickest) : 1f;
+        // The layer bits of the tuning word mean nothing to the streamer stages; 2 is the smallest value they hold.
+        PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale * thickness, 2);
+        push.FlowTrail.W = float.IsFinite(frame.StreamerLength) ? MathF.Max(frame.StreamerLength, 0f) : 0f;
+        float gather = float.IsFinite(frame.Gather) ? Math.Clamp(frame.Gather, 0f, 1f) : 0f;
+        push.Body = new Vector4(major, width, StreamerLift * width, gather);
+        // No hull to light here either.
+        push.Hull = 0u;
         return push;
     }
 

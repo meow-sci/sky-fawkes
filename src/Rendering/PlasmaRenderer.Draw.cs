@@ -5,6 +5,7 @@ using Brutal.Numerics;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using FallingStar.Gpu;
+using FallingStar.Physics;
 using KSA;
 using KSA.Rendering;
 using RenderCore;
@@ -24,6 +25,14 @@ internal sealed unsafe partial class PlasmaRenderer
 
     /// <summary>No sparks while the hull spans fewer pixels than this (twice its projected bound radius).</summary>
     private const float SparkMinPixels = 24f;
+
+    /// <summary>No streamers while the hull spans fewer pixels than this, and all of them from
+    /// <see cref="StreamerFullPixels"/> on; in between the count follows the size, and the fewer are wider.</summary>
+    private const float StreamerMinPixels = 12f;
+
+    private const float StreamerFullPixels = 120f;
+
+    private const int MinStreamers = 24;
 
     /// <summary>The size of one pixel of the view being prepared at clip w = 1, m: set by <see cref="PrepareView"/>,
     /// read by <see cref="Record"/> for the spark draws of the same view.</summary>
@@ -54,13 +63,26 @@ internal sealed unsafe partial class PlasmaRenderer
 
         /// <summary>The first emitter vertex: the spark draw's firstInstance.</summary>
         public int FirstEmitter;
+
+        /// <summary>The mesh whose roots the streamers read; null when none are drawn in this view.</summary>
+        public SimpleVkMesh? StreamerMesh;
+
+        /// <summary>Streamer instances, at most the mesh's root count; 0 draws none.</summary>
+        public int Streamers;
+
+        /// <summary>The first root vertex: the streamer draw's firstInstance.</summary>
+        public int FirstRoot;
+
+        /// <summary>Half-width of a streamer where it leaves the hull, m.</summary>
+        public float StreamerWidth;
     }
 
     private readonly List<ViewDraw> _viewDraws = new(16);
 
     /// <summary>
     /// Called from the <c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix with its arguments. Culls, picks the
-    /// level of detail and records this view's sheath, wake and spark draws into <paramref name="commandBuffer"/>.
+    /// level of detail and records this view's sheath, wake, streamer and spark draws into
+    /// <paramref name="commandBuffer"/>.
     /// </summary>
     public void Draw(IViewport viewport, CommandBuffer commandBuffer, bool useCustomRenderPass)
     {
@@ -87,7 +109,7 @@ internal sealed unsafe partial class PlasmaRenderer
             return;
         }
 
-        if (!PrepareView(viewport.GetCamera(), target, out bool anySheath, out bool anyWake, out bool anySparks))
+        if (!PrepareView(viewport.GetCamera(), target, out bool anySheath, out bool anyWake, out bool anySparks, out bool anyStreamers))
         {
             return;
         }
@@ -97,7 +119,7 @@ internal sealed unsafe partial class PlasmaRenderer
         // only draws may be appended.
         if (!useCustomRenderPass)
         {
-            Record(commands, pipelines, anySheath, anyWake, anySparks);
+            Record(commands, pipelines, anySheath, anyWake, anySparks, anyStreamers);
             return;
         }
 
@@ -140,7 +162,7 @@ internal sealed unsafe partial class PlasmaRenderer
         commands.BeginRendering(in rendering);
         try
         {
-            Record(commands, pipelines, anySheath, anyWake, anySparks);
+            Record(commands, pipelines, anySheath, anyWake, anySparks, anyStreamers);
         }
         finally
         {
@@ -149,11 +171,13 @@ internal sealed unsafe partial class PlasmaRenderer
     }
 
     /// <summary>Culls the queued items for one view and fills <see cref="_viewDraws"/>. False when nothing survives.</summary>
-    private bool PrepareView(Camera camera, RenderTarget target, out bool anySheath, out bool anyWake, out bool anySparks)
+    private bool PrepareView(Camera camera, RenderTarget target, out bool anySheath, out bool anyWake, out bool anySparks,
+        out bool anyStreamers)
     {
         anySheath = false;
         anyWake = false;
         anySparks = false;
+        anyStreamers = false;
         _viewDraws.Clear();
 
         ViewProjection mvp = camera.MVP;
@@ -177,7 +201,9 @@ internal sealed unsafe partial class PlasmaRenderer
             bool wantSheath = mesh is not null && mesh.IndexCount > 0 && frame.SheathLayers >= 2;
             bool wantWake = frame.WakeTubes >= 1 && frame.WakeLength > 0f;
             bool wantSparks = emitters > 0 && frame.SparkCount > 0 && frame.SparkRate > 0f;
-            if (!wantSheath && !wantWake && !wantSparks)
+            int roots = mesh is not null ? item.Mesh!.StreamerCount : 0;
+            bool wantStreamers = roots > 0 && frame.StreamerCount > 0 && frame.StreamerLength > 0f && item.Mesh!.StreamerSpacing > 0f;
+            if (!wantSheath && !wantWake && !wantSparks && !wantStreamers)
             {
                 continue;
             }
@@ -234,10 +260,25 @@ internal sealed unsafe partial class PlasmaRenderer
             // Sparks: the whole hull must span a few dozen pixels, or the streaks would be specks.
             int sparks = wantSparks && 2f * hullPixels >= SparkMinPixels ? Math.Min(frame.SparkCount, emitters) : 0;
 
-            if ((layers == 0 && tubes == 0 && sparks == 0) || !float.IsFinite(cameraInMesh.X + cameraInMesh.Y + cameraInMesh.Z))
+            // Streamers: as many as the hull's size on screen can show. Fewer roots drawn means the same surface
+            // shared among fewer streamers, so each is wider.
+            int streamers = 0;
+            float streamerWidth = 0f;
+            if (wantStreamers && 2f * hullPixels >= StreamerMinPixels)
+            {
+                int most = Math.Min(frame.StreamerCount, roots);
+                float share = Math.Clamp(2f * hullPixels / StreamerFullPixels, 0f, 1f);
+                streamers = Math.Min(most, Math.Max(MinStreamers, (int)MathF.Round(most * share)));
+                streamerWidth = LookTuning.StreamerWidthPerSpacing * item.Mesh!.StreamerSpacing * MathF.Sqrt((float)roots / streamers);
+            }
+
+            if ((layers == 0 && tubes == 0 && sparks == 0 && streamers == 0)
+                || !float.IsFinite(cameraInMesh.X + cameraInMesh.Y + cameraInMesh.Z))
             {
                 continue;
             }
+
+            anyStreamers |= streamers > 0;
 
             anySheath |= layers > 0;
             anyWake |= tubes > 0;
@@ -253,13 +294,17 @@ internal sealed unsafe partial class PlasmaRenderer
                 Tubes = tubes,
                 Sparks = sparks,
                 FirstEmitter = sparks > 0 ? item.Mesh!.EmitterStart : 0,
+                StreamerMesh = streamers > 0 ? mesh : null,
+                Streamers = streamers,
+                FirstRoot = streamers > 0 ? item.Mesh!.StreamerStart : 0,
+                StreamerWidth = streamerWidth,
             });
         }
 
         return _viewDraws.Count > 0;
     }
 
-    private void Record(CommandBuffer commands, PipelineSet pipelines, bool anySheath, bool anyWake, bool anySparks)
+    private void Record(CommandBuffer commands, PipelineSet pipelines, bool anySheath, bool anyWake, bool anySparks, bool anyStreamers)
     {
         Program.SetViewport(commands);
         Span<PlasmaDrawItem> items = CollectionsMarshal.AsSpan(_items);
@@ -299,6 +344,27 @@ internal sealed unsafe partial class PlasmaRenderer
                 PlasmaPush push = PlasmaPushBuilder.Wake(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f, draw.Tubes);
                 commands.PushConstants(_layout, PushStages, ByteSize.Zero, push);
                 commands.Draw(PlasmaPushBuilder.WakeVertexCount, draw.Tubes, 0, 0);
+                _drawsThisFrame++;
+            }
+        }
+
+        if (anyStreamers)
+        {
+            commands.BindPipeline(VkPipelineBindPoint.Graphics, pipelines.Streamers);
+            for (int i = 0; i < draws.Length; i++)
+            {
+                ref readonly ViewDraw draw = ref draws[i];
+                if (draw.Streamers == 0 || draw.StreamerMesh is not { } mesh)
+                {
+                    continue;
+                }
+
+                // As the sparks below: instance k reads vertex firstInstance + k, here the roots after the emitters.
+                PlasmaPush push = PlasmaPushBuilder.Streamers(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f,
+                    draw.StreamerWidth);
+                mesh.BindVertexStream(commands, MeshAttribute.Interleaved, 0);
+                commands.PushConstants(_layout, PushStages, ByteSize.Zero, push);
+                commands.Draw(PlasmaPushBuilder.StreamerVertexCount, draw.Streamers, 0, firstInstance: draw.FirstRoot);
                 _drawsThisFrame++;
             }
         }

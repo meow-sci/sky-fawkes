@@ -50,9 +50,9 @@ public static class SettingsChecks
         checks.Check(s.PreviewDensity is >= FallingStarSettings.MinPreviewDensity and <= FallingStarSettings.MaxPreviewDensity,
             "preview density default is in range");
 
-        checks.Check(QualityProfile.For(PlasmaQuality.Low) == new QualityProfile(4, 3, 64, 48), "Low is 4 layers, 3 tubes, bake 64, 48 sparks");
-        checks.Check(QualityProfile.For(PlasmaQuality.Medium) == new QualityProfile(6, 4, 96, 96), "Medium is 6 layers, 4 tubes, bake 96, 96 sparks");
-        checks.Check(QualityProfile.For(PlasmaQuality.High) == new QualityProfile(8, 5, 128, 192), "High is 8 layers, 5 tubes, bake 128, 192 sparks");
+        checks.Check(QualityProfile.For(PlasmaQuality.Low) == new QualityProfile(4, 3, 64, 48, 128), "Low is 4 layers, 3 tubes, bake 64, 48 sparks, 128 streamers");
+        checks.Check(QualityProfile.For(PlasmaQuality.Medium) == new QualityProfile(6, 4, 96, 96, 256), "Medium is 6 layers, 4 tubes, bake 96, 96 sparks, 256 streamers");
+        checks.Check(QualityProfile.For(PlasmaQuality.High) == new QualityProfile(8, 5, 128, 192, 384), "High is 8 layers, 5 tubes, bake 128, 192 sparks, 384 streamers");
         checks.Check(QualityProfile.For((PlasmaQuality)42) == QualityProfile.For(PlasmaQuality.Medium), "an unknown quality profiles as Medium");
 
         var untouched = new FallingStarSettings();

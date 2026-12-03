@@ -26,15 +26,17 @@ public enum PreviewFlow
     BellyFirst = 3,
 }
 
-/// <summary>Layer, tube, bake and spark sizes of one <see cref="PlasmaQuality"/>.</summary>
+/// <summary>Layer, tube, bake, spark and streamer sizes of one <see cref="PlasmaQuality"/>.</summary>
 /// <param name="SparkCount">Spark instances drawn per vehicle and view, at most (a mesh has up to 256 emitters).</param>
-public readonly record struct QualityProfile(int SheathLayers, int WakeTubes, int BakeResolution, int SparkCount)
+/// <param name="StreamerCount">Streamer instances drawn per vehicle and view, at most (a mesh has up to 384 roots;
+/// with fewer drawn, each is wider).</param>
+public readonly record struct QualityProfile(int SheathLayers, int WakeTubes, int BakeResolution, int SparkCount, int StreamerCount)
 {
     public static QualityProfile For(PlasmaQuality quality) => quality switch
     {
-        PlasmaQuality.Low => new QualityProfile(4, 3, 64, 48),
-        PlasmaQuality.High => new QualityProfile(8, 5, 128, 192),
-        _ => new QualityProfile(6, 4, 96, 96),
+        PlasmaQuality.Low => new QualityProfile(4, 3, 64, 48, 128),
+        PlasmaQuality.High => new QualityProfile(8, 5, 128, 192, 384),
+        _ => new QualityProfile(6, 4, 96, 96, 256),
     };
 }
 

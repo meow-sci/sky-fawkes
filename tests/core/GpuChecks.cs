@@ -131,6 +131,8 @@ public static class GpuChecks
             Seed = 9,
             SparkRate = 0.35f,
             SparkCount = 64,
+            StreamerLength = 12.5f,
+            StreamerCount = 200,
         };
         Matrix4x4 matrix = Matrix4x4.CreateScale(2f) * Matrix4x4.CreateTranslation(1f, 2f, 3f);
         Vector3 camera = new(5f, 6f, 7f);
@@ -189,6 +191,28 @@ public static class GpuChecks
         checks.Check(s3.Body.Y == 0f && s4.Body.Y == 0f && s5.Body.Y == 1f, "spark pixel size clamps to 0..1, NaN gives 0");
         checks.Check(s3.FlowTrail.W == 0f && s3.Body.X == 1e-3f && s3.Body.Z == 0f && s3.FlowTrail.Z == 1f,
             "sparks: negative lengths clamp, radius floored, zero flow falls back to +Z");
+
+        PlasmaPush streamers = PlasmaPushBuilder.Streamers(frame, matrix, camera, 2f, 0.5f);
+        Vector3 streamerFlow = new(streamers.FlowTrail.X, streamers.FlowTrail.Y, streamers.FlowTrail.Z);
+        checks.Check(Vector3.Distance(streamerFlow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f && streamers.FlowTrail.W == 12.5f,
+            "streamers: flow direction normalised, FlowTrail.W is the streamer length");
+        checks.Check(streamers.Body == new Vector4(2.05f, 0.5f, 0.5f * PlasmaPushBuilder.StreamerLift, 0.8f),
+            "streamers Body: wake major semi-axis, root half-width, root height, gather");
+        checks.Check(streamers.ModelToClip == matrix && streamers.CamPhase == new Vector4(camera, 17.25f), "streamers: matrix, camera and phase passed through");
+        float streamerAcross = MathF.Sqrt(2.05f * 1.6f);
+        checks.Check(Near(PlasmaPacking.UnpackRadiance(streamers.Wake), frame.WakeRadiance * (2f * 0.5f / (PlasmaPushBuilder.StreamerWidthShare * streamerAcross))),
+            "streamers: wake radiance scaled by the brightness factor and by the root half-width over its share of the wake's width");
+        checks.Check(streamers.Hull == 0u && PlasmaPacking.UnpackTune(streamers.Tune).Seed == 9 && MathF.Abs(PlasmaPacking.UnpackTune(streamers.Tune).NeckRatio - 0.55f) < 1e-6f,
+            "streamers: no hull colour; seed and neck in the tuning bits");
+        PlasmaPush thin = PlasmaPushBuilder.Streamers(frame, matrix, camera, 1f, 0.01f);
+        PlasmaPush thick = PlasmaPushBuilder.Streamers(frame, matrix, camera, 1f, 50f);
+        checks.Check(Near(PlasmaPacking.UnpackRadiance(thin.Wake), frame.WakeRadiance * PlasmaPushBuilder.StreamerThinnest)
+                     && Near(PlasmaPacking.UnpackRadiance(thick.Wake), frame.WakeRadiance * PlasmaPushBuilder.StreamerThickest),
+            $"streamers: the thickness factor stays within {PlasmaPushBuilder.StreamerThinnest} and {PlasmaPushBuilder.StreamerThickest}");
+        PlasmaPush s6 = PlasmaPushBuilder.Streamers(degenerate with { StreamerLength = -4f, Gather = float.NaN }, matrix, camera, 1f, float.NaN);
+        checks.Check(s6.FlowTrail.W == 0f && s6.Body.X == 1e-3f && s6.Body.Y == 1e-3f && s6.Body.W == 0f && s6.FlowTrail.Z == 1f,
+            "streamers: negative length clamps, axis and width floored, NaN gather gives 0, zero flow falls back to +Z");
+        checks.Check(PlasmaPushBuilder.StreamerVertexCount == 48, "a streamer instance is forty-eight vertices (eight quads)");
     }
 
     private static bool Near(Vector3 actual, Vector3 expected)
