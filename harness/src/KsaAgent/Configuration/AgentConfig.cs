@@ -100,6 +100,18 @@ internal sealed record AgentConfig
     /// <summary>Bridge calls run once, in order, when a launch reaches the ready state.</summary>
     public required IReadOnlyList<CallStep> LaunchStartup { get; init; }
 
+    /// <summary>OBS Studio for the video commands (<c>video.obs</c>): its program, app bundle or folder; empty means search.</summary>
+    public string VideoObs { get; init; } = string.Empty;
+
+    /// <summary>The start of the game window's title (<c>video.window</c>), which the video commands look for.</summary>
+    public string VideoWindow { get; init; } = DefaultVideoWindow;
+
+    /// <summary>The folder holding ffmpeg and ffprobe (<c>video.ffmpeg</c>); empty means PATH and the usual folders.</summary>
+    public string VideoFfmpeg { get; init; } = string.Empty;
+
+    /// <summary>The game's window title starts with this (the game names its window "Kitten Space Agency (KSA) &lt;version&gt;").</summary>
+    public const string DefaultVideoWindow = "Kitten Space Agency";
+
     /// <summary>The bridge first, then the mods under test, in load order.</summary>
     public IEnumerable<ModSpec> AllMods => [Bridge, .. Mods];
 

@@ -109,6 +109,42 @@ internal static class ErrorCodes
     /// <summary>One or more doctor checks failed.</summary>
     public const string Doctor = "doctor";
 
+    /// <summary>OBS Studio is not installed where the harness looks (video).</summary>
+    public const string ObsNotFound = "obs_not_found";
+
+    /// <summary>OBS's WebSocket server is switched off, or OBS never wrote its configuration (video).</summary>
+    public const string ObsWebSocketDisabled = "obs_websocket_disabled";
+
+    /// <summary>Nothing answers on OBS's WebSocket port, or OBS closed the connection (video).</summary>
+    public const string ObsUnreachable = "obs_unreachable";
+
+    /// <summary>OBS refused the password from its own configuration (video).</summary>
+    public const string ObsAuthFailed = "obs_auth_failed";
+
+    /// <summary>OBS answered a request with an error status (video).</summary>
+    public const string ObsRequestFailed = "obs_request_failed";
+
+    /// <summary>OBS is recording, streaming or otherwise in use by someone else, so the harness leaves it alone (video).</summary>
+    public const string ObsBusy = "obs_busy";
+
+    /// <summary>OBS is running, and the command must not change its files (video setup).</summary>
+    public const string ObsRunning = "obs_running";
+
+    /// <summary>The game's window is not among the windows OBS can capture (video).</summary>
+    public const string WindowNotFound = "window_not_found";
+
+    /// <summary>This system offers no capture source the harness can drive without a person (video).</summary>
+    public const string VideoUnsupported = "video_unsupported";
+
+    /// <summary>ffmpeg (or ffprobe) is not installed where the harness looks.</summary>
+    public const string FfmpegMissing = "ffmpeg_missing";
+
+    /// <summary>ffmpeg ran and failed.</summary>
+    public const string FfmpegFailed = "ffmpeg_failed";
+
+    /// <summary>A recording started by the harness is already running (video start).</summary>
+    public const string Recording = "recording";
+
     /// <summary>A fault in ksa-agent itself; the message names the exception.</summary>
     public const string Unexpected = "unexpected";
 }

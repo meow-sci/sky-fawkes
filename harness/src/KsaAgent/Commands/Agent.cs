@@ -62,6 +62,8 @@ internal sealed partial class Agent(AgentContext context)
                 ["consoleLog"] = Layout.ConsoleLog,
                 ["bridgeLog"] = Layout.BridgeLog,
                 ["out"] = Layout.OutDir,
+                ["videoOut"] = Layout.VideoOutDir,
+                ["videoSession"] = Layout.VideoSessionFile,
             },
         };
     }

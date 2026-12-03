@@ -49,6 +49,7 @@ internal static partial class ConfigLoader
             ["readyTimeoutSeconds"] = Shape.Number,
             ["startup"] = Shape.ObjectList,
         }),
+        ["video"] = new ObjectShape(new Dictionary<string, Shape> { ["obs"] = Shape.Text, ["window"] = Shape.Text, ["ffmpeg"] = Shape.Text }),
     });
 
     /// <summary>Finds ksa-agent.json: the given file, or the nearest one at or above <paramref name="workingDirectory"/>.</summary>
@@ -327,6 +328,9 @@ internal static partial class ConfigLoader
             LaunchEnv = ParseEnv(json["launch"]?["env"] as JsonObject, "launch.env", origin, problems),
             ReadyTimeoutSeconds = timeout,
             LaunchStartup = ParseStartup(json["launch"]?["startup"] as JsonArray, "launch.startup", origin, problems),
+            VideoObs = Text(json["video"]?["obs"]) is { } obs && obs.Trim().Length > 0 ? Full(obs.Trim()) : string.Empty,
+            VideoWindow = Text(json["video"]?["window"]) is { } window && window.Trim().Length > 0 ? window.Trim() : AgentConfig.DefaultVideoWindow,
+            VideoFfmpeg = Text(json["video"]?["ffmpeg"]) is { } ffmpeg && ffmpeg.Trim().Length > 0 ? Full(ffmpeg.Trim()) : string.Empty,
         };
     }
 

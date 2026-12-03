@@ -188,6 +188,9 @@ internal sealed class TestProject : IDisposable
     /// <summary>Variables the project's commands see instead of the real environment (PATH and HOME still come through).</summary>
     public Dictionary<string, string?> Environment => _environment;
 
+    /// <summary>The system the video commands see; null for the real one.</summary>
+    public KsaAgent.Video.IVideoHost? VideoHost { get; set; }
+
     public string PathOf(string relative) => Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
 
     public void WriteFile(string relative, string text)
@@ -213,6 +216,7 @@ internal sealed class TestProject : IDisposable
             Downloader = downloader ?? new NoNetwork(),
             GameFolders = [],
             PlanOverride = planOverride,
+            VideoHost = VideoHost,
         };
     }
 
