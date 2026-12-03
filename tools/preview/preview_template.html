@@ -563,11 +563,9 @@ function draw(sc, tileX, tileY) {
     const phase = sc.phase !== undefined ? sc.phase : (sc.time || 0) * (p.scroll === undefined ? 78 : p.scroll);
     u4(plasmaProg, "uCamPhase", [eye[0], eye[1], eye[2], phase]);
     const rare = p.rarefied || 0, soft = Object.assign({}, p, { contrast: p.contrast * (1 - 0.7 * rare) });
-    const flank = p.flank === undefined ? 2.0 : p.flank;
-    u4(plasmaProg, "uFlowTrail", [flow[0], flow[1], flow[2], si ? flank : flank * reference]);
-    // Streamers gather toward the flow axis for a compact body only (LookTuning.GatherSprawlScale / GatherCompactScale).
-    const compact = Math.min(Math.max((wakeScale - 0.45) / 0.25, 0), 1), gather = given.gather !== undefined ? given.gather : compact * compact * (3 - 2 * compact);
-    u4(plasmaProg, "uBody", [reference, front, (si ? p.standoff : p.standoff * reference) * (1 + 2.5 * rare), gather]);
+    // The sheath has no trail and reads neither w (PlasmaPushBuilder.Sheath).
+    u4(plasmaProg, "uFlowTrail", [flow[0], flow[1], flow[2], 0]);
+    u4(plasmaProg, "uBody", [reference, front, (si ? p.standoff : p.standoff * reference) * (1 + 2.5 * rare), 0]);
     const colours = [packColor(gain(p.shock, p.shockGain)), packColor(gain(p.wake, p.wakeGain)), packColor(gain(p.hull, p.hullGain))];
     gl.uniform4ui(gl.getUniformLocation(plasmaProg, "uPacked"), colours[0], colours[1], colours[2], packTune(soft));
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);

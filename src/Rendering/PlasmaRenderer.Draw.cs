@@ -214,7 +214,7 @@ internal sealed unsafe partial class PlasmaRenderer
                                   * vehicle.GetMatrixAsmb2Ego(camera);
             double3 originEgo = meshToEgo.Translation;
             float reach = NonNegative(item.BoundRadius) + NonNegative(frame.Standoff)
-                          + MathF.Max(NonNegative(frame.FlankLength), NonNegative(frame.WakeLength));
+                          + MathF.Max(NonNegative(frame.StreamerLength), NonNegative(frame.WakeLength));
             if (!IsFinite(originEgo) || camera.IsSphereOutsideFrustum(originEgo, reach))
             {
                 continue;

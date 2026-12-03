@@ -73,19 +73,14 @@ public static class LookTuning
     public const float StandoffMax = 0.6f;
 
     /// <summary>
-    /// How much of its bounding cross-section a body has to fill for its sheltered-side streamers to be drawn
-    /// together toward the flow axis: not at all at <see cref="GatherSprawlScale"/> of
+    /// How much of its bounding cross-section a body has to fill for its streamers to be drawn together toward
+    /// the flow axis: not at all at <see cref="GatherSprawlScale"/> of
     /// <c>FlowFootprint.WakeScale</c> and below (a station of trusses and far-flung modules, where gathering would
     /// stretch sheets of glow between the parts), fully from <see cref="GatherCompactScale"/> (a hull).
     /// </summary>
     public const float GatherSprawlScale = 0.45f;
 
     public const float GatherCompactScale = 0.7f;
-
-    /// <summary>Flank length = R_ref * (FlankBase + FlankPerBrightness * B).</summary>
-    public const float FlankBase = 1.0f;
-
-    public const float FlankPerBrightness = 1.5f;
 
     // Wake.
 

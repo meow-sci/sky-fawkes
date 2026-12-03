@@ -7,8 +7,8 @@
 #include "Content/FallingStar/PlasmaParams.glsl"
 #include "Content/FallingStar/PlasmaStreamers.glsl"
 
-layout(location = 0) in vec4 vRibbon;
-layout(location = 1) in vec4 vLane;
+layout(location = 0) centroid in vec4 vRibbon;
+layout(location = 1) centroid in vec4 vLane;
 
 layout(location = 0) out vec4 outColor;
 

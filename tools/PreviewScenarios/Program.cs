@@ -202,7 +202,6 @@ internal static class Program
         writer.WriteNumber("wakeLayers", WakeTubes);
         writer.WriteNumber("rarefied", 0);
         writer.WriteNumber("standoff", Round(frame.Standoff));
-        writer.WriteNumber("flank", Round(frame.FlankLength));
         writer.WriteNumber("trail", Round(frame.WakeLength));
         writer.WriteNumber("reference", Round(frame.ReferenceRadius));
         writer.WriteNumber("front", Round(frame.FrontExtent));

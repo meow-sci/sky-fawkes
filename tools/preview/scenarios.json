@@ -41,7 +41,6 @@
       "contrast": 0.85,
       "neck": 0.55,
       "seed": 1.0,
-      "flank": 2.0,
       "wakeLayers": 4
     }
   },

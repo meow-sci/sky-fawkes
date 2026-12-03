@@ -27,15 +27,12 @@ public struct PlasmaFrameParams
     /// <summary>Shock standoff of the outermost shell.</summary>
     public float Standoff;
 
-    /// <summary>How far the shells spill downstream off leeward surfaces.</summary>
-    public float FlankLength;
-
     /// <summary>Layers of the sheath, skin included; fewer than 2 disables the sheath.</summary>
     public int SheathLayers;
 
     /// <summary>
-    /// How strongly the sheltered side's streamers are drawn together toward the flow axis, 0 to 1: 1 for a compact
-    /// hull, 0 for a sprawling craft, whose parts each trail their own.
+    /// How strongly the streamers are drawn together toward the flow axis, 0 to 1: 1 for a compact hull, 0 for a
+    /// sprawling craft, whose parts each trail their own.
     /// </summary>
     public float Gather;
 

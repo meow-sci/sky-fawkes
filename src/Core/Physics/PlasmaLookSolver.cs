@@ -31,7 +31,7 @@ public static class PlasmaLookSolver
 
     /// <summary>
     /// Fills the appearance and geometric fields of <paramref name="frame"/>: ReferenceRadius, FrontExtent, Standoff,
-    /// FlankLength, WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, StreamerLength, ShockRadiance,
+    /// WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, StreamerLength, ShockRadiance,
     /// WakeRadiance, HullRadiance, Raggedness, StreakContrast, NeckRatio and SparkRate. FlowDirection, Phase,
     /// SheathLayers, WakeTubes, StreamerCount, SparkCount and Seed are left to the caller.
     /// </summary>
@@ -88,7 +88,6 @@ public static class PlasmaLookSolver
         float standoff = LookTuning.StandoffShock * physicalStandoff + LookTuning.StandoffMeanFreePaths * meanFreePath;
         standoff = MathF.Min(MathF.Max(standoff, LookTuning.StandoffMin * reference), LookTuning.StandoffMax * reference);
         frame.Standoff = standoff;
-        frame.FlankLength = reference * (LookTuning.FlankBase + LookTuning.FlankPerBrightness * brightness);
 
         // Wake: the shock colour relaxing toward the composition's afterglow plus soot from a hot wall.
         double wall = double.IsFinite(wallTemperature) ? Math.Clamp(wallTemperature, 0.0, 1.0e4) : 0.0;

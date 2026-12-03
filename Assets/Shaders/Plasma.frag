@@ -7,10 +7,10 @@
 #include "Content/FallingStar/PlasmaParams.glsl"
 #include "Content/FallingStar/PlasmaCore.glsl"
 
-layout(location = 0) in vec4 vFlowPos;
-layout(location = 1) in vec4 vShade;
-layout(location = 2) in vec3 vNormal;
-layout(location = 3) in vec3 vToCam;
+layout(location = 0) centroid in vec4 vFlowPos;
+layout(location = 1) centroid in vec4 vShade;
+layout(location = 2) centroid in vec3 vNormal;
+layout(location = 3) centroid in vec3 vToCam;
 
 layout(location = 0) out vec4 outColor;
 

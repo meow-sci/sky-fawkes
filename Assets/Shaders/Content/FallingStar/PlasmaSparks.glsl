@@ -272,7 +272,8 @@ FsSparkResult fsSparkVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expNeg
 vec4 fsSparkFragment(vec4 spark)
 {
     float along = clamp(spark.y, 0.0, 1.0);
-    float brightness = max(spark.z, 0.0);
+    // Kept in range against interpolation overshoot (see fsPlasmaFragment).
+    float brightness = clamp(spark.z, 0.0, FS_SPARK_SIZE_MAX);
     float heat = clamp(spark.w, 0.0, 1.0);
 
     vec3 shockColor = fsUnpackColor(uPacked.x);

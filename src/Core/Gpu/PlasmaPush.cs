@@ -22,12 +22,12 @@ public struct PlasmaPush
     /// <summary>xyz: camera position in the mesh frame (m). w: animation phase.</summary>
     public Vector4 CamPhase;
 
-    /// <summary>xyz: unit downstream flow direction in the mesh frame. w: streak or wake length (m).</summary>
+    /// <summary>xyz: unit downstream flow direction in the mesh frame. w: wake or streamer length (m); 0 in the
+    /// sheath draw.</summary>
     public Vector4 FlowTrail;
 
     /// <summary>
-    /// Sheath draw: reference radius, front extent, shock standoff (all m), how strongly the sheltered side's
-    /// streamers gather toward the flow axis (0..1).
+    /// Sheath draw: reference radius, front extent, shock standoff (all m), 0.
     /// Wake draw: major and minor semi-axes (m), major-axis angle (rad), wake station (m).
     /// Spark draw: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0..1).
     /// </summary>

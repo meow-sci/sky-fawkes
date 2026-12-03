@@ -7,7 +7,7 @@
 #include "Content/FallingStar/PlasmaParams.glsl"
 #include "Content/FallingStar/PlasmaSparks.glsl"
 
-layout(location = 0) in vec4 vSpark;
+layout(location = 0) centroid in vec4 vSpark;
 
 layout(location = 0) out vec4 outColor;
 

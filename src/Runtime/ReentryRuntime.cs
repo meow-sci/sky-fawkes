@@ -460,7 +460,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         float sum = item.MeshCenterAsmb.X + item.MeshCenterAsmb.Y + item.MeshCenterAsmb.Z + item.BoundRadius
             + item.LightColor.X + item.LightColor.Y + item.LightColor.Z + item.LightIntensity
             + f.FlowDirection.X + f.FlowDirection.Y + f.FlowDirection.Z + f.Phase
-            + f.ReferenceRadius + f.FrontExtent + f.Standoff + f.FlankLength
+            + f.ReferenceRadius + f.FrontExtent + f.Standoff
             + f.WakeMajor + f.WakeMinor + f.WakeAngle + f.WakeStation + f.WakeLength
             + f.WakeSlopeMajor + f.WakeSlopeMinor + f.WakeRise + f.Gather
             + f.ShockRadiance.X + f.ShockRadiance.Y + f.ShockRadiance.Z

@@ -11,12 +11,12 @@
 //
 //   mat4  uModelToClip;  mesh frame -> clip space
 //   vec4  uCamPhase;     xyz camera position (mesh frame, m)   w animation phase
-//   vec4  uFlowTrail;    xyz downstream flow direction (unit)  w trail length (m)
+//   vec4  uFlowTrail;    xyz downstream flow direction (unit)  w trail length
+//                        (m; the sheath has none and does not read it)
 //   vec4  uBody;         sheath draw (fsPlasmaVertex):
 //                          x reference radius (m)   y distance from the origin to
 //                          the foremost point along the flow axis (m)
-//                          z shock standoff (m)     w how strongly the
-//                          sheltered side gathers toward the flow axis (0..1)
+//                          z shock standoff (m)     w unused
 //                        wake draw (fsWakeVertex): the body's cross-section seen
 //                        along the flow, as an ellipse in the fsFlowFrame basis:
 //                          x major semi-axis (m)    y minor semi-axis (m)
@@ -45,7 +45,7 @@
 // PlasmaSparks.glsl, use the parameters and their own stages):
 //   sheath  the vehicle's hull mesh, instanced once per layer. Layer 0 is the
 //           skin (hull incandescence); layers 1..N-1 are plasma shells that
-//           stand off the windward side and spill a short way downstream.
+//           stand off the windward side and end at the shoulder.
 //   wake    a generated lattice (no vertex buffers), instanced once per shell:
 //           nested ragged tubes that neck in behind the body and fade out.
 // The fragment stage reads only the phase, the flow direction, uBody.x (a
@@ -65,6 +65,10 @@ const float FS_MAX_RADIANCE = 4096.0;
 const vec3 FS_LUMA = vec3(0.2126, 0.7152, 0.0722);
 // Faint glow carried by every sheath surface, lit or not.
 const float FS_FLOOR_GLOW = 0.02;
+// Heating of the sharpest edge facing the flow head-on; a flat face gets
+// FS_HEAT_BLUNT. Nothing is hotter.
+const float FS_HEAT_BLUNT = 0.55;
+const float FS_HEAT_SHARP = 1.75;
 
 // Wake lattice: quads around the column x quads along it, six vertices each.
 const int FS_WAKE_SEGMENTS = 24;
@@ -79,13 +83,19 @@ const float FS_WAKE_NECK_AT = 1.5;
 // ring as a rim wherever the body does not fill the column's outline.
 const float FS_WAKE_RISE_INNER = 0.9;
 const float FS_WAKE_RISE_OUTER = 2.2;
-// How far the wake's shading normal follows the lattice's own folds (1) and
-// not a clean tube's (0).
-const float FS_WAKE_OWN_NORMAL = 0.85;
 // The column's brightness across its width follows the chord through it (0 at
 // the edge, 1 through the middle) times this, capped at 1: full brightness
 // over the middle of the column and a soft fall over its outer quarter.
 const float FS_WAKE_CHORD_GAIN = 1.5;
+// The column also fades toward its real outline: where the cosine between
+// its surface and the line of sight, over the sine between the line of sight
+// and the flow, falls below this.
+const float FS_WAKE_LIMB = 0.35;
+// How many bulges the column has around it (a noise frequency on the unit
+// circle). Several streamlines share one: a column whose every streamline had
+// its own width was creased from end to end, and a crease on the outline is a
+// hard edge that nothing can fade.
+const float FS_WAKE_LOBES = 1.1;
 
 // Gust clock units per body radius of gas travel (the phase): about three a
 // second at the usual streaming speed.
@@ -253,8 +263,6 @@ FsVertexResult fsPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
     float radius = max(uBody.x, 1.0e-3);
     float layers = fsTuneLayers();
     float time = fsSlowClock();
-    float ragged = fsTuneRagged();
-    float neck = fsTuneNeck();
 
     // Layer 0 is the skin (hull incandescence + boundary layer). The rest fan
     // out from a tight hot core (s -> 0) to a loose cool envelope (s -> 1).
@@ -266,10 +274,11 @@ FsVertexResult fsPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
     float windward = max(facing, 0.0);
     // Heating follows local inclination and is concentrated on tight radii:
     // noses and leading edges run hotter than flat acreage.
-    float heat = pow(windward, 0.8) * open * mix(0.55, 1.75, expPos.w);
+    float heat = pow(windward, 0.8) * open * mix(FS_HEAT_BLUNT, FS_HEAT_SHARP, expPos.w);
 
-    // Leeward surfaces are drawn out downstream: lee runs 0 at the shoulder to
-    // 1 at the tip of each streak.
+    // How far the surface has turned away from the flow: 0 up to the shoulder,
+    // 1 where it faces downstream. The shock layer ends over that range; what
+    // leaves the body from there on is drawn by the streamers.
     float lee = (1.0 - smoothstep(-0.55, 0.12, facing)) * (1.0 - skin);
 
     // Flow-aligned frame.
@@ -284,23 +293,9 @@ FsVertexResult fsPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
     float fromNose = max(dot(rel, flow) + uBody.y, 0.0) / radius;
     float wash = exp(-0.45 * fromNose) * open;
 
-    // Streak reach: a ragged component fixed to the body plus a slow flicker.
-    // Both vary smoothly across the flow, so neighbouring vertices travel
-    // together and the surface stretches into strands instead of tearing.
-    float seed = fsTuneSeed() + layerIndex * 3.0;
-    float rag = fsNoise3(vec3(lane * 3.5, seed * 0.37 + 11.0));
-    rag = clamp(rag * 1.6 - 0.3, 0.0, 1.0);
-    // Tongues lick out and fall back several times a second, with a finer,
-    // faster flutter on top.
-    float flicker = fsNoise3(vec3(lane * 2.3, time * 1.7 + seed));
-    float flutter = fsNoise3(vec3(lane * 5.1 + 3.0, time * 5.0 + seed));
-    float reach = mix(1.0 - ragged, 1.0, rag) * mix(0.55, 1.0, 0.6 * flicker + 0.4 * flutter);
-
-    float trailLen = uFlowTrail.w * mix(0.25, 1.0, pow(s, 1.3)) * reach;
-    float travel = trailLen * lee * mix(lee, 1.0, 0.35);
-
     // Shock layer: stand the surface off along its normal; the skin layer hugs
     // the hull.
+    float seed = fsTuneSeed() + layerIndex * 3.0;
     float standoff = uBody.z * mix(0.3, 1.25, s);
     // Tight radii carry a thin shock layer; a slow undulation keeps stacked
     // shells from reading as parallel offsets.
@@ -309,41 +304,17 @@ FsVertexResult fsPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
     standoff = mix(standoff, min(FS_SKIN_LIFT, FS_SKIN_LIFT_SHARE * radius) + 0.06 * uBody.z, skin);
     float lift = standoff * (1.0 - 0.75 * lee) * mix(1.0, 1.4, 1.0 - windward);
 
-    rel += normal * lift;
-    vec2 across = vec2(dot(rel, e1), dot(rel, e2));
-    float along = dot(rel, flow) + travel;
-
-    // Wake column: leeward geometry is gathered into a tube around the flow
-    // axis that necks in behind the body and then slowly spreads.
-    float r0 = length(across);
-    vec2 dir = across / max(r0, 1.0e-4);
-    float column = radius * mix(neck, neck * 1.45 + 0.2, s) * (1.0 + 0.4 * lee);
-    // Only a compact body draws its streamers together. The parts of a
-    // sprawling craft, and whatever lies well outside the body's own radius,
-    // trail straight back: gathered, they would stretch into sheets.
-    float gather = smoothstep(0.0, 0.65, lee) * 0.82 * clamp(uBody.w, 0.0, 1.0)
-        * (1.0 - smoothstep(1.3, 2.6, r0 / radius));
-    float r1 = mix(r0, column, gather);
-    // The streamers whip sideways: a wave that runs downstream and grows toward the tip.
-    vec2 sway = vec2(
-        fsNoise3(vec3(seed, along / radius * 0.35 - time * 1.3, 1.5)) - 0.5,
-        fsNoise3(vec3(seed, along / radius * 0.35 - time * 1.3, 7.5)) - 0.5);
-    across = dir * r1 + sway * radius * 0.6 * lee * lee;
-
-    vec3 world = e1 * across.x + e2 * across.y + flow * along;
-
-    // Along the trail the surface is a tube around the flow axis.
-    vec3 radial = normal - flow * dot(normal, flow);
-    vec3 shadeNormal = normalize(mix(normal, radial + flow * 1.0e-4, smoothstep(0.0, 0.3, lee)));
+    vec3 world = rel + normal * lift;
 
     // Streamline coordinate: distance from the stagnation region, measured
     // outward across the windward face and then downstream.
-    float sigma = along / radius + r1 / radius;
+    vec3 lifted = world - flow * dot(world, flow);
+    float sigma = (dot(world, flow) + length(lifted)) / radius;
 
     r.clip = uModelToClip * vec4(world, 1.0);
     r.flowPos = vec4(lane, sigma, lee);
     r.shade = vec4(FS_FLOOR_GLOW + heat, wash, s, skin);
-    r.normal = shadeNormal;
+    r.normal = normal;
     r.toCam = uCamPhase.xyz - world;
     return r;
 }
@@ -415,14 +386,17 @@ FsWakePoint fsWakePoint(int line, float span, float layerIndex)
     // neck about a diameter downstream where it closes in, then a slow spread.
     float x = run / major;
     float width = fsWakeWidth(x, neck) * tube;
-    // Streamlines wander a little so the tube never reads as a clean surface.
-    float wobble = fsNoise3(vec3(around * 2.6 + seed, x * 0.45 - time * 3.0));
+    // Where this ring would be on a streamline of full length: what the ring's
+    // streamlines share, whatever their own lengths.
+    float ringAt = uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)) * span / major;
+    // The tube bulges and pinches so it never reads as a clean surface.
+    float wobble = fsNoise3(vec3(around * FS_WAKE_LOBES + seed, ringAt * 0.45 - time * 3.0));
     width *= mix(1.0, 0.55 + 0.9 * wobble, smoothstep(0.0, 1.5, x));
 
     // The tail whips: a wave that runs down the column.
     vec2 sway = vec2(
-        fsNoise3(vec3(seed, x * 0.35 - time * 1.3, 1.5)) - 0.5,
-        fsNoise3(vec3(seed, x * 0.35 - time * 1.3, 7.5)) - 0.5);
+        fsNoise3(vec3(seed, ringAt * 0.35 - time * 1.3, 1.5)) - 0.5,
+        fsNoise3(vec3(seed, ringAt * 0.35 - time * 1.3, 7.5)) - 0.5);
     vec3 across = axisMajor * (around.x * major * width) + axisMinor * (around.y * minor * width);
     across += (e1 * sway.x + e2 * sway.y) * (major * 0.6 * span * span);
 
@@ -484,8 +458,12 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     // each would show as a flat polygon.
     int nextLine = line + 1;
     nextLine -= (nextLine / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
+    int lastLine = line + FS_WAKE_SEGMENTS - 1;
+    lastLine -= (lastLine / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
     int otherRow = row < FS_WAKE_RINGS ? row + 1 : row - 1;
-    vec3 toNextLine = fsWakePoint(nextLine, span, layerIndex).world - world;
+    // Across both neighbours: where two facets meet at a ridge this is their
+    // mean, which is what lets a ridge on the outline fade.
+    vec3 toNextLine = fsWakePoint(nextLine, span, layerIndex).world - fsWakePoint(lastLine, span, layerIndex).world;
     vec3 toOtherRow = (fsWakePoint(line, fsWakeSpan(otherRow), layerIndex).world - world) * (row < FS_WAKE_RINGS ? 1.0 : -1.0);
     vec3 clean = normalize(axisMajor * (around.x * minor) + axisMinor * (around.y * major));
     vec3 own = cross(toNextLine, toOtherRow);
@@ -513,7 +491,16 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     float inside = (1.0 - smoothstep(0.8, 1.7, camRadius)) * smoothstep(-1.0, 0.5, camX)
         * (1.0 - smoothstep(0.85, 1.15, camRun / tubeLength));
     float comeUp = smoothstep(0.0, mix(FS_WAKE_RISE_INNER, FS_WAKE_RISE_OUTER, s), x);
-    r.shade = vec4(0.0, 0.0, s, 1.0 - (1.0 - 0.8 * inside) * comeUp);
+    // The chord below runs out at the outline of a straight tube seen from the
+    // side. This tube flares, sways and folds, and far down the wake the camera
+    // looks along it, so its real outline lies elsewhere and would show as an
+    // edge: fade toward that outline too.
+    vec3 toEye = uCamPhase.xyz - world;
+    vec3 eye = toEye / max(length(toEye), 1.0e-6);
+    float eyeAlong = dot(eye, flow);
+    float eyeAcross = sqrt(max(1.0 - eyeAlong * eyeAlong, 0.0));
+    float limb = smoothstep(0.0, FS_WAKE_LIMB, abs(dot(own, eye)) / max(eyeAcross, 0.05));
+    r.shade = vec4(0.0, 0.0, s, 1.0 - (1.0 - 0.8 * inside) * comeUp * limb);
     // Seen from the side, a column of thin glowing gas is brightest through
     // its middle and fades to nothing at its edges, as the chord through its
     // cross-section does. For an elliptical column that chord is the cosine
@@ -524,8 +511,7 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     vec3 toCam = uCamPhase.xyz - world;
     vec3 viewAcross = toCam - flow * dot(toCam, flow);
     float viewLength = length(viewAcross);
-    vec3 normal = mix(clean, own, FS_WAKE_OWN_NORMAL);
-    vec2 roundNormal = vec2(dot(normal, axisMajor) * major, dot(normal, axisMinor) * minor);
+    vec2 roundNormal = vec2(dot(clean, axisMajor) * major, dot(clean, axisMinor) * minor);
     vec2 roundView = vec2(dot(viewAcross, axisMajor) / major, dot(viewAcross, axisMinor) / minor);
     float chord = abs(dot(roundNormal, roundView)) / max(length(roundNormal) * length(roundView), 1.0e-9);
     chord = min(chord * FS_WAKE_CHORD_GAIN, 1.0);
@@ -542,12 +528,18 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
 // Returns additive radiance (rgb); alpha is unused.
 vec4 fsPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam)
 {
-    float glow = shade.x;
+    // What arrives here can lie far outside what the vertex stage wrote: a
+    // multisampled pixel that a sliver of a triangle only partly covers may be
+    // shaded at its centre, outside the triangle, and a sliver seen edge-on
+    // turns that small step into a huge one. One such pixel at thousands of
+    // times the intended brightness blooms into a flash that lasts a frame.
+    // The entry stage asks for centroid sampling; this is the second fence.
+    float glow = clamp(shade.x, 0.0, FS_FLOOR_GLOW + FS_HEAT_SHARP);
     float heat = max(glow - FS_FLOOR_GLOW, 0.0);
-    float wash = shade.y;
-    float lee = flowPos.w;
-    float s = shade.z;
-    float skin = shade.w;
+    float wash = clamp(shade.y, 0.0, 1.0);
+    float lee = clamp(flowPos.w, 0.0, 1.0);
+    float s = clamp(shade.z, 0.0, 1.0);
+    float skin = clamp(shade.w, 0.0, 1.0);
     float layers = fsTuneLayers();
     vec3 shockColor = fsUnpackColor(uPacked.x);
     vec3 wakeTint = fsUnpackColor(uPacked.y);
@@ -608,27 +600,23 @@ vec4 fsPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam)
     float axial = dot(v, uFlowTrail.xyz);
     float sinAxis = sqrt(max(1.0 - axial * axial, 0.0));
     float side = min(ndv / max(sinAxis, 0.05), 1.0);
+    // Toward the outline the glow runs out smoothly, not on a straight ramp
+    // that ends in a visible line.
+    side = side * side * (3.0 - 2.0 * side);
     // Only the wake column gets the boost; the sheath's short streamers would
     // turn into a glare of rays.
     float column = side * (0.45 + 0.75 * side) / mix(1.0, max(sinAxis, 0.55), wakeDraw);
     // Wake column: hot where the gas leaves the body, then an exponential
     // decay, so the trail keeps a gradient (white root, coloured body, faint
     // tail) even when its radiance is far above what the display can show.
-    // Sheath streamers instead grow from nothing at the shoulder, so surfaces
-    // that merely lie along the flow stay dark.
+    // The sheath has no trail: what leaves the body is the streamers'.
     float trailWake = 0.3 * (1.0 - exp(-20.0 * lee)) * exp(-2.5 * lee) * fade;
-    // They also cool with distance from the nose and in the body's own flow
-    // shadow, and a wall that only grazes the flow (lee near 0) sheds nothing,
-    // so a long hull is not coated from end to end.
-    float trailSheath = lee * smoothstep(0.05, 0.4, lee) * fade * fade * mix(0.15, 1.0, wash);
     // The root of the wake burns steadily; the surges build up downstream.
-    float trail = mix(trailSheath, trailWake, wakeDraw) * fray
-        * mix(1.0, mix(0.45, 1.6, surge), smoothstep(0.02, 0.3, lee));
+    float trail = wakeDraw * trailWake * fray * mix(1.0, mix(0.45, 1.6, surge), smoothstep(0.02, 0.3, lee));
     // Gas right in front of a camera sitting in or beside the wake would fill
-    // the view: let it thin out near the eye (over a few radii for the wake
-    // column, within one radius for the sheath's streamers).
+    // the view: let it thin out near the eye, over a few body radii.
     float reference = max(uBody.x, 1.0e-3);
-    trail *= smoothstep(mix(0.1, 0.3, wakeDraw) * reference, mix(0.9, 4.0, wakeDraw) * reference, length(toCam));
+    trail *= smoothstep(0.3 * reference, 4.0 * reference, length(toCam));
 
     float core = mix(1.6, 0.55, s);
     // The wake leaves the body at the shock-layer colour and relaxes to its own.

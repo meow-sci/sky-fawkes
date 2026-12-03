@@ -43,9 +43,11 @@ vertex shader does all the shaping:
 
 - Layer 0 is the *skin*: it hugs the hull, 10 cm above the aero mesh (3 % of the body radius where that is
   less), and carries hull incandescence plus a thin boundary-layer film.
-- Layers 1..N-1 are *shells*, from a tight bright one to a loose dim one. Windward vertices are pushed out along
-  their smooth normal by the shock standoff; leeward vertices are drawn a short way downstream and gathered
-  toward the wake, which makes streaks spilling off shoulders and edges.
+- Layers 1..N-1 are *shells*, from a tight bright one to a loose dim one, pushed out along the smooth normal by
+  the shock standoff. They are the shock layer and end at the shoulder, where the surface turns away from the
+  flow. The first versions also drew the sheltered side's vertices downstream to make the near wake; those
+  stretched triangles were the sheets and spikes seen on angled and sprawling craft (9.1) and are gone. What
+  leaves the hull is the streamers' (below).
 - Heating per vertex is local inclination to the flow, times the baked flow exposure (parts shadowed from the
   airflow by other parts do not glow), times a sharpness term (noses and leading edges run hotter).
 
@@ -66,8 +68,16 @@ The column has no rim and no hard sides:
   cosine between the view and the surface normal after both are taken to the frame in which the ellipse is a
   circle. With the plain cosine the broad side of a flat column (a long hull flying broadside, seen from above)
   stayed bright up to a straight edge one lattice segment wide.
-- The shading normal follows the lattice's own folds (0.85 of the way from a clean tube's), so where the ragged,
-  wandering tube folds over itself the fold dissolves at its edge like the silhouette does.
+- It also fades toward its real outline. The chord runs out at the outline of a straight tube seen from the
+  side; this tube flares, sways and bulges, and far down the wake the camera looks along it, so its outline lies
+  elsewhere. Each vertex takes the lattice's own normal from its neighbours on both sides and fades as the cosine
+  between that and the line of sight, over the sine between the line of sight and the flow, falls below 0.35.
+- Toward any outline the fragment stage lets the glow run out smoothly (a smoothstep of the cosine), not on a
+  straight ramp that ends in a visible line.
+- Its bulges span several streamlines (about seven around the column) and every ring of the lattice sways as
+  one. With a width and a sway of its own for every streamline the tube was creased from end to end, and a crease
+  that lies on the outline is a hard edge that no fade can soften: one facet faces the camera and the next does
+  not. The streamlines still have lengths of their own, so the column ends in wisps.
 
 The sheath and the wake share a fragment stage: streak noise that runs along streamlines, limb-brightened shells
 that dissolve at the silhouette, and a wake that relaxes from the shock-layer colour to its own. Three
@@ -75,8 +85,8 @@ view-dependent rules keep the wake readable from the chase camera, which usually
 
 - seen along the flow the column brightens (longer path through glowing gas), by at most 1.8 times;
 - a tube that contains the camera is dimmed to a fifth, so the vehicle ahead is not washed out;
-- wake gas within four body radii of the camera thins out (sheath streamers within one), instead of filling the
-  view with a few large bright polygons.
+- wake gas within four body radii of the camera thins out, instead of filling the view with a few large bright
+  polygons.
 
 Along its length the wake is hottest where the gas leaves the body and then decays exponentially, so it keeps a
 gradient (white root, coloured body, faint tail) even when its radiance is far above what the display can show.
@@ -95,11 +105,10 @@ of symmetry measures a slope of zero and gets the flat start. A streamline never
 height at the outline it belongs to, so the slant cannot carry the wider tubes forward past the hull. The column
 is still one for the whole craft.
 
-*Gathering.* The sheath draws its sheltered-side vertices together toward the flow axis, which reads as streamers
-converging into the wake behind a hull. Around a craft made of far-flung parts it would stretch sheets of glow
-from each part toward the middle, so the pull is switched off as the craft's frontal area falls below about half
-of its bounding ellipse (wake scale 0.7 down to 0.45), and for any vertex more than 1.3 to 2.6 body radii from the
-axis. Those streamers trail straight back.
+*Gathering.* Behind a hull the flow closes in on the axis, and the streamers (below) are drawn together as the
+column is. Around a craft made of far-flung parts that would pull each part's wake toward the middle, so the
+*gathering strength* falls from 1 to 0 as the craft's frontal area falls below about half of its bounding ellipse
+(wake scale 0.7 down to 0.45). Those streamers trail straight back.
 
 **Streamers.** Wherever a surface faces downstream with nothing standing behind it, the gas that has come round
 the body leaves it and trails away. Each streamer is one soft ribbon, eight quads long, rooted at a point of the
@@ -117,7 +126,7 @@ and reads it through the sheath's vertex stream bound at instance rate, as the s
 - *Shape.* Most streamers are short and a few run the whole length (4.4); tongues of neighbours lick out and fall
   back together. The ribbon is 0.55 root half-widths wide where it leaves and 2.1 at its tip, wanders by up to
   2.6, and its quads crowd toward the root. Behind a compact hull it closes in on the flow axis exactly as the
-  column does (the same width function, scaled by the sheath's gathering strength), so the two merge; a root more
+  column does (the same width function, scaled by the gathering strength), so the two merge; a root more
   than 1.4 to 2.8 major semi-axes from the axis trails straight back.
 - *Width.* The half-width at the root is 0.9 times the root spacing on the hull, so neighbours overlap into a
   continuous sheet with streaks in it. A view that draws fewer of the roots (section 6) widens them by the square
@@ -148,8 +157,8 @@ frame while the outline stays put. So nothing here drifts slowly:
 - Surges, tongues of brighter and dimmer gas, race down the wake. The root burns steadily; they build up
   downstream. The outer shells of the wake break into separate tongues well before its tip.
 - The shape moves on the *gust clock*, 0.04 times the phase (about three units a second): streamlines of the
-  wake and the sheath's streamers lick out and fall back several times a second, bulges run down the column, and
-  the tail whips sideways as a wave travelling downstream.
+  wake and the streamers lick out and fall back several times a second, bulges run down the column, and the
+  tail whips sideways as a wave travelling downstream.
 
 Measured in the game (9.1) with the measure of `docs/reference` section G, the lit picture changes by 8 to 10 %
 from one 30 fps frame to the next at 60 km and 7 km/s; the recordings give 6 % for a far wake and 16 to 23 % for
@@ -223,8 +232,8 @@ file includes a sibling by its bare name. Every file with an include needs
 | --- | --- | --- |
 | 0 | `mat4 uModelToClip` | Mesh frame to clip space (row-vector C# matrix uploaded as is) |
 | 64 | `vec4 uCamPhase` | xyz camera position in the mesh frame (m); w animation phase |
-| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w flank length (sheath), wake length (wake, sparks; the sparks do not use it) or length of the longest streamers (streamers), m |
-| 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), how strongly the sheltered side gathers toward the flow axis (0 to 1). Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m). Sparks: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0 to 1). Streamers: major semi-axis of the wake column (m), half-width of a streamer at its root (m), height of the root above the surface (0.3 half-widths, m), gathering strength as the sheath's |
+| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w wake length (wake, sparks; the sparks do not use it), length of the longest streamers (streamers) or 0 (sheath), m |
+| 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), 0. Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m). Sparks: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0 to 1). Streamers: major semi-axis of the wake column (m), half-width of a streamer at its root (m), height of the root above the surface (0.3 half-widths, m), gathering strength (0 to 1) |
 | 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits. In the streamer draw both radiances are already scaled by the streamers' thickness (2) and the hull's is 0. In the wake draw, which has no hull to light, the hull colour's place holds where the wake starts: bits 0-9 and 10-19 the slope along the major and the minor axis (511 is level, one step 4/511), bits 20-31 how far upstream of the wake station the plane crosses the flow axis, in major semi-axes (one step 8/4095) |
 
 - The **mesh frame** is the vehicle assembly frame translated so the plasma mesh's bounds centre is the origin.
@@ -381,7 +390,6 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 | Wake radiance | `mix(tint, afterglow, 0.55·mix(0.25, 1, dense)) · 16·B^1.2 · intensity`, with `dense = saturate((log10 ρ + 5.5)/2)` as for the streak contrast: the afterglow needs collisions, so in thin air the wake keeps the shock layer's colour (one pink family at 85 to 100 km, as recorded) and takes its own as the air thickens. The afterglow tint is the composition's low-excitation colour (air: NO+O orange; CO2: blue; N2+CH4: CN red-violet; H2: Balmer pink) plus an orange soot term that grows with wall temperature |
 | Hull radiance | Blackbody colour of `T_w` times its luminance in scene units (`6·exp(25924·(1/2042 − 1/T_w))`, 1 unit ≈ 10⁵ cd/m²), compressed above 1 by `1 + 1.5·log10`, times the hull-glow setting. About 0.06 at 1500 K, 1 at 1800 K, 3.4 at 2400 K |
 | Standoff | `max(2.5·Δ + 3λ, 0.07·R_ref)`, capped at `0.6·R_ref` (the physical layer is too thin to read at game camera distances) |
-| Flank length | `R_ref · (1.0 + 1.5·B)` |
 | Wake column | The bounding ellipse of the cross-section seen along the flow, shrunk by the wake scale (below) |
 | Wake length | `R_major · (6 + 34·B) · (1 + 0.8·saturate((V − 9000)/5000)) · trail setting`, with `R_major` the wake column's major semi-axis |
 | Streamer length | `sqrt(R_major · R_minor) · (1.6 + 3.6·B) · trail setting`: the longest streamers; a long hull flying broadside is not given streamers as long as it is wide |
@@ -397,7 +405,7 @@ Body size comes from the frontal area `A` (exposed projected area facing the flo
 - `R_ref`, the **body radius**, is the radius of the disc of area `A`, kept within 0.25 to 1 times the cross radius
   (the largest distance of any vertex from the flow axis). For a body of revolution flying along its axis the two
   are the same. A fin, wing, panel or landing leg seen edge-on adds span but hardly any area, so it does not
-  stretch the streamers, the standoff or the lights.
+  stretch the standoff or the lights.
 - The **wake scale** is `clamp(sqrt(A / (π · major · minor)), 0.35, 1)`, with `major` and `minor` the semi-axes of
   the bounding ellipse of the cross-section. The wake column keeps the body's proportions at the size of what
   actually blocks the flow, and leaves the body at the rearmost vertex outside 0.9 of that column.
@@ -534,6 +542,12 @@ sections 2, 4, 6 and R1 to R8.
   `camera.IsSphereOutsideFrustum`, pick layer counts from the projected size, then barrier, `BeginRendering` with
   Load/Store on the target's colour and depth attachments, `Program.SetViewport`, draw (every sheath, then
   every wake column, then every streamer draw, then every spark draw), `EndRendering` in `finally`.
+- **Interpolation overshoot.** With multisampling a pixel that a triangle only partly covers is shaded at its
+  centre, which can lie outside the triangle; for a sliver seen edge-on that small step in the picture is a huge
+  one across the triangle, and what the fragment stage receives lies far outside what the vertex stage wrote.
+  One such pixel came out thousands of times too bright and bloomed into a white flash for a frame (9.1). Every
+  fragment input is therefore declared `centroid`, and each fragment stage clamps what it reads to the range the
+  vertex stage can produce. A new varying needs both.
 - **Level of detail**: the sheath is skipped below about 3 pixels of projected radius (the wake still draws);
   layer and tube counts fall with projected size. The sparks are skipped when the hull spans less than about 24
   pixels (twice the projected radius), when the spark rate is 0, or when the mesh has no emitters; otherwise the
@@ -709,6 +723,19 @@ in the game's editor from stock parts and kept outside the repository. Profile `
     vertices before the edge limit), 256 roots at a spacing of 4.0 m, streamers 80 to 88 m long;
   - motion at 45 degrees on the night side, six pictures 1/30 s apart: the lit picture changes by 0.08 to 0.10 a
     frame and the total brightness varies by 1 % (range 2.9 %), as tail first.
+- **The one-frame flash** (the `high` profile, which multisamples; the launcher tail first on the night side,
+  seen from three quarters downstream, sparks off): of 90 pictures 1/30 s apart, several showed a white dot with
+  a blocky bloom halo at the same place beside the hull, each for one frame, 22 frames apart in one pair. It is
+  the interpolation overshoot of section 6. With centroid sampling and the clamps, 90 more pictures of the same
+  view show none. The `low` profile turns the game's anti-aliasing off, which is why only the independent pass
+  had seen it; players with the game's default graphics would have.
+- **Without the sheath's own trails, and with the smoother column** (the `high` profile, 2560x1440; the launcher
+  on the night side tail first, at 45 and 90 degrees, nose first and nose first at 30 degrees, from the side,
+  from three quarters upstream and downstream, and from above): compared on the same paused frame by hot reload,
+  the picture without the trails differs little, and at twice the size the column's outline is soft where it
+  had stepped, straight-edged bands. `flexo-1i` at the `low` profile, as above: the craft's structure shows
+  through, each windward module carries its own shock cap, and the spikes and sheets between modules are gone.
+  `smoke`, `entry-conditions`, `entry-motion` and `launched-design` pass on this build.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -721,9 +748,15 @@ in the game's editor from stock parts and kept outside the repository. Profile `
   runs, so only differences within a run count): tail first 8.1 W on against 7.6 W off; broadside 8.5 to 8.6 W on
   against 7.2 W off. With the camera 1.5 radii away and downstream of a broadside hull, where the wake fills
   much of the picture, 10.1 W on against 8.0 W off; the streamer draw alone, switched off and on by hot reload in
-  that view, 9.9 W against 10.0 W. So the streamers cost about a tenth of a watt and the close-up cost is the
-  column's and the sheath's overdraw, as before them. Not measured on `flexo-1i`, whose sheath has eight times
-  the triangles.
+  that view, 9.9 W against 10.0 W. So the streamers cost about a tenth of a watt and the close-up cost was the
+  column's and the sheath's overdraw, as before them.
+
+  Without the sheath's own trails (another run): the launcher tail first 6.1 W on against 5.6 W off, broadside
+  6.4 W against 5.5 W, close and downstream 7.3 W against 6.0 W. The effect's cost fell from 1.4 to 0.9 W
+  broadside and from 2.2 to 1.3 W close up; those stretched triangles were most of the sheath's fill.
+  `flexo-1i` (38 046 triangles in the sheath), camera two radii away: tail first 9.2 W on against 7.7 W off, at
+  45 degrees 9.7 W against 7.7 W, close and downstream 8.4 W against 6.8 W, and 9.3 W there at High quality. The
+  frame hook's CPU time with that craft: 0.013 ms on average, 0.036 ms at most in a second.
 
 Seen in those pictures and not yet acted on:
 
@@ -732,17 +765,19 @@ Seen in those pictures and not yet acted on:
 - At 15 degrees angle of attack, close-ups at twice the resolution show dark patches in the sheath that follow
   the aero mesh's panels.
 - Saturation. At 60 km and 10.5 km/s everything near the hull is white; a kitten on EVA is a white egg at any
-  condition; the windward modules of `flexo-1i` clip to white at 7 km/s.
+  condition; the shock caps of `flexo-1i`'s windward modules clip to white at 7 km/s.
+- The shock caps on `flexo-1i`'s large flat faces are faceted when seen from upstream: the aero mesh's panels
+  show through the shells.
 - Thin air. At 85 km the sheath is an even matte pink that shows the mesh's flat panels, and the wake at an angle
   is an even pink band with faint stripes.
-- One frame of a white flash with a blocky bloom halo, and one frame of black blotches on the hull, in a strip of
-  the launcher tail first on the night side at the `high` profile (the independent pass). Not reproduced or
-  explained; the fragment stages clamp and reject non-finite results, so the first suspect is a spark at its
-  birth.
+- One frame of dark blotches on the hull's glow in a strip at the `high` profile (the independent pass): the
+  fast streak pattern of the skin layer opening over a dark hull, not a fault in the picture. Not changed.
 - Where the visible hull stands further out than the skin layer's lift, the hull hides the skin and the tanks of
   the launcher show dark patches in their glow at 45 degrees. Raising the lift from 3 to 10 cm shrank them.
-- `flexo-1i` broadside seen from above, with the camera two radii away: the far streamers and tubes read as a fan
-  of straight-edged sheets.
+- `flexo-1i` broadside seen from above, with the camera two radii away: the far streamers read as a fan of
+  straight rays.
+- A dark gap with straight edges can open in the column where a bulge folds over (the launcher tail first, from
+  the side, in one picture at twice the size).
 - Pieces of a broken-up vehicle go dark below about 30 km while still fast (the first item above, seen again).
 
 ### 9.2 Open
@@ -778,8 +813,8 @@ Seen in those pictures and not yet acted on:
   not been measured, and its 384-root limit puts roots 4 m apart, which is coarse for its smaller modules. A
   second craft of the user's, a station with parts from another mod, could not be launched in the test instance
   because that mod is not installed there.
-- The streamers at the `high` profile, in free flight (every run above held the vehicle in place), on a capsule
-  or a winged vehicle, and with several glowing vehicles in view.
+- The streamers in free flight (every run above held the vehicle in place), on a capsule or a winged vehicle,
+  with several glowing vehicles in view, and `flexo-1i` at the `high` profile.
 - The motion and the sparks have been judged from stepped pictures of one vehicle in two attitudes (engines
   first, and 45 degrees for the streamers) and by one person watching the window; not on a winged vehicle or a
   capsule, and not at frame rates other than 30 and 60.
@@ -787,5 +822,5 @@ Seen in those pictures and not yet acted on:
   is no notion of what a part is made of.
 - At lunar-return speed the recordings show a white-yellow wake core with orange tongues; the mod's wake there
   is white with cream tips. Not changed.
-- The recordings show the hull on the lee side dark and lit by the gas; the mod's sheath puts a film of glow on
-  flanks that lie along the flow. Not changed.
+- The recordings show the hull on the lee side dark and lit by the gas; the mod's sheath puts a faint film of
+  glow on flanks that lie along the flow. Not changed.

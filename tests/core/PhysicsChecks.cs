@@ -572,7 +572,6 @@ public static class PhysicsChecks
             checks.Near(look.LightIntensity, Peak(frame.ShockRadiance), 1e-6, $"light follows shock radiance at B {b}");
             checks.Check(Close(look.LightColor, pink) && Close(frame.ShockRadiance / Peak(frame.ShockRadiance), pink), $"shock and light take the tint at B {b}");
             checks.Near(look.ScrollRate, PlasmaLookSolver.ScrollRate((float)b), 1e-4, $"scroll rate follows ScrollRate at B {b}");
-            checks.Near(frame.FlankLength, footprint.BodyRadius * (1 + 1.5 * b), 1e-4, $"flank length at B {b}");
         }
 
         // The onset stays visible: just above the threshold the shock already draws about 0.02.
@@ -867,11 +866,11 @@ public static class PhysicsChecks
         s.Rarefaction is >= 0 and <= 1 && s.ConvectiveHeatFlux >= 0 && s.WallEquilibriumTemperature >= 0;
 
     private static bool FrameFinite(in PlasmaFrameParams f) =>
-        float.IsFinite(f.ReferenceRadius) && float.IsFinite(f.FrontExtent) && float.IsFinite(f.Standoff) && float.IsFinite(f.FlankLength) &&
+        float.IsFinite(f.ReferenceRadius) && float.IsFinite(f.FrontExtent) && float.IsFinite(f.Standoff) && float.IsFinite(f.StreamerLength) &&
         float.IsFinite(f.WakeMajor) && float.IsFinite(f.WakeMinor) && float.IsFinite(f.WakeAngle) && float.IsFinite(f.WakeStation) &&
         float.IsFinite(f.WakeLength) && Finite(f.ShockRadiance) && Finite(f.WakeRadiance) && Finite(f.HullRadiance) &&
         float.IsFinite(f.Raggedness) && float.IsFinite(f.StreakContrast) && float.IsFinite(f.NeckRatio) &&
-        f.Standoff >= 0 && f.WakeLength >= 0 && f.FlankLength >= 0 && f.SparkRate is >= 0f and <= 1f;
+        f.Standoff >= 0 && f.WakeLength >= 0 && f.StreamerLength >= 0 && f.SparkRate is >= 0f and <= 1f;
 
     /// <summary>A shock gas that returns the same (possibly nonsensical) value for everything.</summary>
     private sealed class BrokenGas(double value) : IShockGas

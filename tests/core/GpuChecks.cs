@@ -112,7 +112,6 @@ public static class GpuChecks
             ReferenceRadius = 2.05f,
             FrontExtent = 1.2f,
             Standoff = 0.18f,
-            FlankLength = 4.5f,
             WakeMajor = 2.05f,
             WakeMinor = 1.6f,
             WakeAngle = 0.4f,
@@ -140,8 +139,8 @@ public static class GpuChecks
         PlasmaPush sheath = PlasmaPushBuilder.Sheath(frame, matrix, camera, 2f, 6);
         Vector3 flow = new(sheath.FlowTrail.X, sheath.FlowTrail.Y, sheath.FlowTrail.Z);
         checks.Check(Vector3.Distance(flow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f, "sheath flow direction normalised");
-        checks.Check(sheath.FlowTrail.W == 4.5f, "sheath FlowTrail.W is the flank length");
-        checks.Check(sheath.Body == new Vector4(2.05f, 1.2f, 0.18f, 0.8f), "sheath Body: reference radius, front extent, standoff, gather");
+        checks.Check(sheath.FlowTrail.W == 0f, "sheath FlowTrail.W is 0: the sheath has no trail");
+        checks.Check(sheath.Body == new Vector4(2.05f, 1.2f, 0.18f, 0f), "sheath Body: reference radius, front extent, standoff, 0");
         checks.Check(sheath.ModelToClip == matrix && sheath.CamPhase == new Vector4(camera, 17.25f), "matrix, camera and phase passed through");
         checks.Check(Near(PlasmaPacking.UnpackRadiance(sheath.Shock), frame.ShockRadiance * 2f) && Near(PlasmaPacking.UnpackRadiance(sheath.Wake), frame.WakeRadiance * 2f) &&
                      Near(PlasmaPacking.UnpackRadiance(sheath.Hull), frame.HullRadiance * 2f), "radiance scaled by the brightness factor");
@@ -166,11 +165,11 @@ public static class GpuChecks
         checks.Check(PlasmaPacking.UnpackTune(wake.Tune).Layers == 5, "wake encodes tubes + 1 in the layer bits");
         checks.Check(Near(PlasmaPacking.UnpackRadiance(wake.Shock), frame.ShockRadiance), "wake radiance unscaled at factor 1");
 
-        PlasmaFrameParams degenerate = frame with { FlowDirection = Vector3.Zero, ReferenceRadius = 0f, FlankLength = -3f, Standoff = -1f, WakeMajor = 0f, WakeMinor = -2f, WakeLength = -5f };
+        PlasmaFrameParams degenerate = frame with { FlowDirection = Vector3.Zero, ReferenceRadius = 0f, Standoff = -1f, WakeMajor = 0f, WakeMinor = -2f, WakeLength = -5f };
         PlasmaPush s2 = PlasmaPushBuilder.Sheath(degenerate, matrix, camera, float.NaN, 6);
         PlasmaPush w2 = PlasmaPushBuilder.Wake(degenerate, matrix, camera, -1f, 3);
         checks.Check(s2.FlowTrail.X == 0f && s2.FlowTrail.Y == 0f && s2.FlowTrail.Z == 1f, "zero flow falls back to +Z");
-        checks.Check(s2.FlowTrail.W == 0f && s2.Body.X == 1e-3f && s2.Body.Z == 0f, "negative lengths clamp, radius floored at 1 mm");
+        checks.Check(s2.FlowTrail.W == 0f && s2.Body.X == 1e-3f && s2.Body.Z == 0f, "negative standoff clamps, radius floored at 1 mm");
         checks.Check(w2.FlowTrail.W == 0f && w2.Body.X == 1e-3f && w2.Body.Y == 1e-3f, "wake lengths and axes clamp");
         checks.Check(s2.Shock == 0u && w2.Shock == 0u, "NaN or negative brightness factor gives no radiance");
 

@@ -56,6 +56,7 @@ const float FS_STREAMER_GAIN = 0.11;        // radiance of one streamer's root o
 const float FS_STREAMER_RISE = 0.22;        // share of the strip over which it comes up from nothing
 const float FS_STREAMER_DECAY = 3.0;        // exp(-this * t): hot where it leaves, a long faint tail
 const float FS_STREAMER_END_ON = 0.55;      // looking along the flow, brightness grows up to 1 / this
+const float FS_STREAMER_BRIGHTEST = 2.4;    // the most the vertex stage hands on (1.3 / END_ON)
 const float FS_STREAMER_NEAR_FADE = 1.2;    // major semi-axes: streamers closer to the camera than this fade ...
 const float FS_STREAMER_NEAR_GONE = 0.15;   // ... and are gone at this
 
@@ -189,8 +190,9 @@ vec4 fsStreamerFragment(vec4 ribbon, vec4 lane)
 {
     float across = clamp(ribbon.x, -1.0, 1.0);
     float t = clamp(ribbon.y, 0.0, 1.0);
-    float brightness = max(ribbon.z, 0.0);
-    float own = ribbon.w;
+    // Kept in range against interpolation overshoot (see fsPlasmaFragment).
+    float brightness = clamp(ribbon.z, 0.0, FS_STREAMER_BRIGHTEST);
+    float own = clamp(ribbon.w, 0.0, 1.0);
 
     vec3 shockColor = fsUnpackColor(uPacked.x);
     vec3 wakeTint = fsUnpackColor(uPacked.y);
