@@ -696,11 +696,14 @@ What the mesher showed about its own output, which the effect inherits because i
 Through the harness (`harness/docs/HARNESS.md`), on one machine: macOS on Apple silicon with the community port of
 build 2026.11.25.5949, in December 2026. The vehicle is the game's shipped 90-part launcher (the design named
 `Rocket`, and `Gemini7`, which is the same vehicle), both the one in the game's starting scene and one launched
-fresh from its design. Where it says so, also two craft of the user's, built in the game's editor and kept
-outside the repository: `flexo-1i`, 63 m long and 57 m across, of stock parts, and `purrpose-two-2a`, a station of
-4315 parts, some of them seats from another mod. For the station the test instance was given that mod's part
-definitions, meshes and textures as a mod without code (a folder under `.harness`, listed in the ignored
-`ksa-agent.local.json`). Profile `low` unless it says otherwise.
+fresh from its design. Where it says so, also two craft of the user's, built in the game's editor from stock parts
+and kept outside the repository: `flexo-1i`, 63 m long and 57 m across, and `purrpose-two-1a`, a station of 4310
+parts. The runs below that name `purrpose-two-2a` were made on an earlier copy of that station, which also carried
+a few seats from another mod (4315 parts); that copy is retired and the test instance loads no mod but this one.
+`purrpose-two-1a` has been spawned and held at 60 km and 7 km/s at 45 and 90 degrees of pitch: its mesh is ready
+with 17 933 vertices, panels of 4.82 m and rounding 1, its wake's numbers at 45 degrees are within one per cent of
+the earlier copy's (major 45.9 m against 46.0, rise 88.0 against 87.5), and the two pictures show the same
+attached column. Nothing else was re-run on it. Profile `low` unless it says otherwise.
 
 - **It loads and draws.** `tests/game/scenarios/smoke.json`: the mod is ready, the renderer reports no failure,
   and across every run below the game log has no error from the mod. The draw into the reopened scene target

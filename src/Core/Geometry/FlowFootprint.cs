@@ -217,8 +217,8 @@ public static class FlowFootprintCalculator
             minor = MathF.Max(minor, MathF.Abs(y * cos - x * sin));
         }
 
-        // The wake leaves the body at the rearmost point of its widest sections: the vertices outside 0.9 of the
-        // wake's own cross-section (the bounding ellipse shrunk to the frontal area).
+        // The wake's own cross-section (the bounding ellipse shrunk to the frontal area), at 0.9 of which a vertex
+        // counts in full toward the wake station below.
         float frontalArea = facing > 1.0e-12 ? (float)facing : 0f;
         float wakeLimit = WakeRadiusFraction * FlowFootprint.WakeScaleFor(frontalArea, MathF.Max(major, MinRadius), MathF.Max(minor, MinRadius));
         float limitMajor = MathF.Max(wakeLimit * major, 1.0e-6f), limitMinor = MathF.Max(wakeLimit * minor, 1.0e-6f);
