@@ -2,6 +2,8 @@ using System.Collections;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using AgentBridge.Core;
+using Brutal.GlfwApi;
+using Brutal.ImGuiApi;
 using Brutal.ImGuiApi.Abstractions;
 using Brutal.Numerics;
 using HarmonyLib;
@@ -401,6 +403,78 @@ internal static class GameCommands
         }
 
         return new JsonObject { ["open"] = names, ["closed"] = closed };
+    }
+
+    [BridgeCommand(
+        "ui.pointer",
+        "Moves the interface's pointer and presses or releases a mouse button, as events to the game's ImGui only, so "
+        + "a menu or a window can be worked with nobody at the mouse. The 3D scene does not see them. A real mouse "
+        + "moving over the window takes the pointer back.",
+        Params =
+        [
+            "x:number - pixels from the left edge of the window (with y)",
+            "y:number - pixels from the top edge of the window (with x)",
+            "button:int - 0 left (default), 1 right, 2 middle",
+            "down:bool - press (true) or release (false) the button",
+            "click:bool - press the button and release it on the next frame",
+        ])]
+    public static object UiPointer(CommandContext context)
+    {
+        bool move = context.Has("x") || context.Has("y");
+        bool click = context.Flag("click", false);
+        if (click && context.Has("down"))
+        {
+            throw new BridgeException(BridgeProtocol.Errors.InvalidParams, "Give 'down' or 'click', not both.");
+        }
+
+        if (!move && !click && !context.Has("down"))
+        {
+            throw new BridgeException(BridgeProtocol.Errors.InvalidParams, "Give a position ('x' and 'y'), 'down' or 'click'.");
+        }
+
+        int button = context.Int("button", 0);
+        if (button is < 0 or > 4)
+        {
+            throw CommandContext.Invalid("button", "0 to 4");
+        }
+
+        // The window's place on the desktop, which is what ImGui counts from when it draws into more than one OS
+        // window; the game's own input backend adds it the same way.
+        ImGuiIOPtr io = ImGui.GetIO();
+        GlfwWindow window = Program.GetWindow();
+        bool desktop = (io.ConfigFlags & ImGuiConfigFlags.ViewportsEnable) != 0;
+        float originX = desktop ? window.X : 0f;
+        float originY = desktop ? window.Y : 0f;
+        if (move)
+        {
+            float x = (float)context.RequireNum("x");
+            float y = (float)context.RequireNum("y");
+            if (!float.IsFinite(x) || !float.IsFinite(y))
+            {
+                throw CommandContext.Invalid("x", "a finite number, like 'y'");
+            }
+
+            io.AddMousePosEvent(originX + x, originY + y);
+        }
+
+        // ImGui takes one change of a button per frame from its queue, so the release of a click lands a frame
+        // after the press, as a hand's would.
+        if (click)
+        {
+            io.AddMouseButtonEvent(button, down: true);
+            io.AddMouseButtonEvent(button, down: false);
+        }
+        else if (context.Has("down"))
+        {
+            io.AddMouseButtonEvent(button, context.Flag("down", false));
+        }
+
+        // What ImGui had at the start of this frame: the events above are applied when the next one begins.
+        return new JsonObject
+        {
+            ["pointer"] = new JsonArray(N(io.MousePos.X - originX, 1), N(io.MousePos.Y - originY, 1)),
+            ["overInterface"] = io.WantCaptureMouse,
+        };
     }
 
     internal static void SetSpeed(double speed)

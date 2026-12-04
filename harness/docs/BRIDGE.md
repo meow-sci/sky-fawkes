@@ -100,7 +100,7 @@ type marks it required. This is the map.
 | Capture | `capture.screenshot` | A PNG of the frame. |
 | Window | `window.get`, `window.set` | Window and framebuffer size. |
 | Shaders | `shader.list`, `shader.reload` | Recompiling shader assets from disk while the game runs. |
-| Interface | `ui.set`, `ui.popups`, `console.run`, `console.tail`, `console.commands` | Hiding the interface, closing popups, the game's own terminal. |
+| Interface | `ui.set`, `ui.popups`, `ui.pointer`, `console.run`, `console.tail`, `console.commands` | Hiding the interface, closing popups, a pointer for menus and windows, the game's own terminal. |
 | Reflection | `reflect.get`, `reflect.set`, `reflect.call`, `reflect.members`, `reflect.types` | Anything else in the process, by path. |
 
 `reflect.*` is the escape hatch and the discovery tool: `reflect.members {"path": "KSA.Vehicle", "filter": "Thrust"}`
@@ -234,6 +234,25 @@ framebuffer (2 gives a 3840x2160 picture from a 1920x1080 framebuffer), which is
 without running the game at that size. `warmFrames` renders extra frames first; clouds and exhaust need about 30
 after a camera cut. The reply has `path`, `width`, `height` and `bytes`. The picture is of the simulation at the
 moment of capture: pause first (`time.set {"speed": 0}`) when the exact instant matters.
+
+### Menus and windows without a mouse
+
+`ui.pointer` sends pointer events to the game's ImGui: `x` and `y` move the pointer (pixels from the window's top
+left corner, in the window's own units, which are half the framebuffer's on a Retina display), `down` presses or
+releases a button, and `click` presses it and releases it on the next frame. That is enough to open a menu, walk
+into a submenu and choose an entry, or to press a button in a window, and a `capture.screenshot` with `ui` shows
+the result. No real pointer moves and the 3D scene sees nothing, so this does not orbit the camera or pick a part.
+
+- Move first, wait a few frames (`bridge.wait`), then click: an item is clicked only if the pointer was already
+  over its window in the frame before, as a hand's always is.
+- A submenu opens after the pointer has rested on its entry for a moment; wait about 30 frames.
+- A real mouse moving over the game's window sends its own position and takes the pointer back. Keep it away
+  while a test runs.
+- Positions are found from a picture: take one with `ui`, read the pixel, halve it when `window.get` reports
+  `pixelsPerUnit` 2.
+- The game hides its menu bar when its "Auto-Hide Menu Bar" setting is on and the pointer is below the top line.
+  `reflect.set {"path": "KSA.GameSettings.Current.Interface.AutoHideMenuBar", "value": false}` turns it off for
+  the session.
 
 ### Shaders without a restart
 
