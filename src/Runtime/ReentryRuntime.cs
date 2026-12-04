@@ -103,6 +103,8 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal void Initialize(Harmony harmony)
     {
         GameHooks.Install(harmony);
+        GameProfiler.Register();
+        if (GameProfiler.Error is { } refused) RuntimeLog.Info("The game's profiler will not show the mod's rows: " + refused);
         GameHooks.Runtime = this;
         _ready = true;
     }
@@ -123,6 +125,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         bool timed = _settings.DebugTimings;
         (long Ticks, long Bytes) mark = timed ? HookCosts.Mark() : default;
         if (timed) _hookCosts.NextFrame(mark.Ticks / (double)Stopwatch.Frequency);
+        bool zone = GameProfiler.BeginFrame();
         try
         {
             _autosaver.Observe(_settings, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
@@ -164,6 +167,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         }
         finally
         {
+            GameProfiler.EndCpu(zone);
             if (timed)
             {
                 _timings.Record(Stopwatch.GetElapsedTime(mark.Ticks).TotalMilliseconds, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
@@ -517,15 +521,23 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal void SubmitLights()
     {
         if (!_ready || _shutDown || !_settings.Enabled || !_settings.CastLight || _submittedThisFrame == 0 || InEditor) return;
-        if (!_settings.DebugTimings)
+        bool zone = GameProfiler.BeginLights();
+        try
         {
-            _renderer.SubmitLights();
-            return;
-        }
+            if (!_settings.DebugTimings)
+            {
+                _renderer.SubmitLights();
+                return;
+            }
 
-        (long Ticks, long Bytes) mark = HookCosts.Mark();
-        _renderer.SubmitLights();
-        _hookCosts.Add(mark, render: true);
+            (long Ticks, long Bytes) mark = HookCosts.Mark();
+            _renderer.SubmitLights();
+            _hookCosts.Add(mark, render: true);
+        }
+        finally
+        {
+            GameProfiler.EndCpu(zone);
+        }
     }
 
     /// <summary><c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix.</summary>
@@ -533,15 +545,23 @@ internal sealed partial class ReentryRuntime : IDisposable
     {
         // Nothing was submitted in most frames of a game: this is all the hook then does, once for every view.
         if (!_ready || _shutDown || !_settings.Enabled || _submittedThisFrame == 0) return;
-        if (!_settings.DebugTimings)
+        bool zone = GameProfiler.BeginDraw();
+        try
         {
-            _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
-            return;
-        }
+            if (!_settings.DebugTimings)
+            {
+                _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
+                return;
+            }
 
-        (long Ticks, long Bytes) mark = HookCosts.Mark();
-        _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
-        _hookCosts.Add(mark, render: true);
+            (long Ticks, long Bytes) mark = HookCosts.Mark();
+            _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
+            _hookCosts.Add(mark, render: true);
+        }
+        finally
+        {
+            GameProfiler.EndCpu(zone);
+        }
     }
 
     /// <summary>Forgets everything tied to the current world (<c>Program.OnGameLoaded</c> postfix, system change).

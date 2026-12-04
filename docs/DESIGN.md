@@ -425,6 +425,31 @@ All of this is on the main thread except the mesh bake.
    frame with nothing submitted the light and draw hooks return at their first test.
 4. **Shutdown** (`Program.Dispose()` prefix): wait for the device to idle, destroy pipelines, layout and meshes.
 
+### 3.1 In the game's profiler
+
+The game has a profiler of its own (View > Profiler), and the mod has rows in it (`src/Rendering/GameProfiler.cs`),
+so a player can see what the effect costs on their machine and settings beside everything else the game does. On
+the main thread: `SkyFawkes.Frame` for the frame hook, a row of its own at the top of the frame; `SkyFawkes.Lights`
+for the light hook, under the game's `UpdateRenderingResources`; `SkyFawkes.Draw` for the draw hook, under
+`RecordCommandBuffer` (and `RecordSuperMeshTranslucencyPass` for the main view), added up over the views. On the
+GPU: `Sky Fawkes Plasma`, from before the mod's barrier to after its pass, for every view that draws. The names
+follow the game's: type and step on the main thread, words on the GPU.
+
+- The rows are tags registered once at load (`Profiler.GetOrRegisterTag`). A zone is opened with
+  `Profiler.MainThread.Begin`/`End` and, on the GPU, `Profiler.Gpu.Begin`/`End` around the plasma's commands (two
+  timestamps, as the game's `TagRegion` writes). The game's profiler throws at the end of its frame when a zone is
+  left open, so every zone is closed in a `finally`; a zone the profiler refuses switches the rows off for the
+  session and says why in `skyfawkes.state`.
+- The game records only while the Profiler window is open (`IsActive`). Before anything else a hook reads that
+  flag, which the game itself reads many times a frame, just before; with the window closed nothing of the mod's
+  rows is touched, no timestamp is written, and the hooks cost what they did without the rows (9.1).
+- The bake runs on a worker of the mod's and is in no row: it is not frame time. The mod's GPU memory is in the
+  game's `MeshBuffer` VRAM row with every other `SimpleVkMesh`.
+- `skyfawkes.state` reports `gameProfiler`: whether the rows are registered, whether the main thread and the GPU
+  are recorded, and for each row the last complete frame and the average over the frames the profiler keeps (about
+  300), with the average of the whole frame beside it, read from the profiler's own frames. The scenario
+  `game-profiler.json` opens the window, checks every row and closes it.
+
 ## 4. Entry model (`src/Core/Physics`, pure)
 
 The physics comes from `research/entry-physics.md`; section numbers below refer to it. Its central point: plasma
@@ -753,7 +778,7 @@ src/
     Settings/                    settings model and autosaver
   Runtime/                       hooks, per-vehicle state, sampling, mesh lifecycle, UI
     AeroMeshExtractor.cs         the only reader of the game's aero mesh; also compiled into the aero host tool
-  Rendering/                     PlasmaRenderer
+  Rendering/                     PlasmaRenderer; GameProfiler (the rows in the game's profiler)
 Assets/                          sky-fawkes.xml, shaders
 tests/core/                      console check project (PASS lines, non-zero exit on failure)
 tests/shared/                    procedural shapes, atmosphere fixtures and the reader for the game's aero mesh export
@@ -1302,6 +1327,23 @@ Seen in those pictures and not yet acted on:
   the pipelines following what was submitted, a world reset disowning uploads under way) and once after. `hook-cost.json` is new: 0 bytes allocated over 600
   frames with nothing glowing and over 600 with the launcher glowing, the light and draw hooks at 0 with nothing
   submitted, and one draw with the Intensity at 0 under a hot hull.
+- **The rows in the game's profiler** (3.1; `low` profile, the launcher held at 60 km and 7 km/s on the night side,
+  paused, broadside from 1.5 radii; `game-profiler.json`, 44 checks, and the same by hand). With the Profiler
+  window open, at a 5120 x 2104 framebuffer, the GPU row `Sky Fawkes Plasma` averaged 1.67, 1.87 and 1.87 ms over
+  the profiler's 300 frames, in a GPU frame of 18.1 ms, where the effect on against off adds 1.85 to 2.02 ms to
+  the frame time in three sessions: on this driver the row is what the effect costs the GPU. The main-thread rows
+  were `SkyFawkes.Frame` 0.021 to 0.034 ms, `SkyFawkes.Lights` 0.002 to 0.005 and `SkyFawkes.Draw` 0.043 to 0.075,
+  0 bytes allocated, more than the mod's own timings give (frame hook 0.011) because the game's profiler and its
+  window run in the same frames. The pictures show the rows in the window's CPU statistics and the GPU block
+  beside the game's passes. With the window closed: the reading of the profiler's flag, switched on and off six
+  times in one session of a scratch build, changed the idle frame hook by a median of -0.0001 ms (-0.0034 to
+  +0.0006); with the launcher glowing, all four checks switched off and on six times changed the frame hook by
+  +0.0009 ms (-0.0021 to +0.0025) and the light and draw hooks by -0.0013 (-0.0089 to +0.0071), together -0.0007;
+  and the effect on against off cost 1.85 ms in the broadside view. Across separate sessions the idle hook's
+  average moves between 0.0045 and 0.0093 ms with the build before the rows and the build with them alike, more
+  than a build changes it, which is why the comparisons were made in one session. On that day every hook time
+  was about three times what the same build gave the day before (idle 0.007 against 0.002, glowing 0.034 against
+  0.011), with both builds: the machine, not the change.
 - **Tried and left out, because the frame time did not move**: sharing the third lattice coordinate's hashes
   between the two noise lookups of a streamer that use the same one (0.00 ms); fragment stages built for each
   draw, without the branches of the others (0.03 to 0.05 ms, for one more asset a draw); leaving the scene

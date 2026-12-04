@@ -17,6 +17,10 @@ measured from recordings, is in `docs/reference/`.
   worker, no GPU fence), and cost about 2 microseconds together while nothing glows. Every vehicle of the star
   system passes through the frame hook, so what a vehicle that will not glow costs is one or two reads.
   `tests/game/scenarios/hook-cost.json` holds this; run it after a change to anything those hooks call.
+- Each of those hooks is one zone in the game's profiler, and the plasma's commands one GPU zone, through
+  `src/Rendering/GameProfiler.cs` only: open it after the hook's first tests, close it in a `finally` (the game
+  throws when a zone is left open), and read the profiler's flag before any tag of the mod's.
+  `tests/game/scenarios/game-profiler.json` checks the rows.
 - `tests/core/OriginalGeometry.cs` keeps the routines that a faster one replaced, and the checks want the same
   bytes from both. A change to what such a routine does (not only how fast) is made to its copy as well, or its
   check is retired with it.
@@ -83,7 +87,10 @@ measured from recordings, is in `docs/reference/`.
   median of the differences: one reading drifts by more than the difference sought whenever anything else uses
   the machine. Two shader versions are alternated by copying files into the instance and `shader.reload`; the
   effect against no effect by `skyfawkes.settings enabled=`. The main thread's share is in `skyfawkes.state`
-  with `debugTimings` on: `frameHookMilliseconds`, `renderHooksMilliseconds`, `hooksAllocatedBytes`. A change
+  with `debugTimings` on: `frameHookMilliseconds`, `renderHooksMilliseconds`, `hooksAllocatedBytes`. The game's own
+  Profiler window shows the mod's rows (`docs/DESIGN.md` 3.1; `skyfawkes.state` reports them as `gameProfiler`);
+  its GPU row is the effect's GPU time on this driver, but the profiler and its window cost the game time of
+  their own, so compare with it closed. A change
   made for speed is kept only when a measurement of this kind shows it, and must leave the picture as it was:
   compare full-size pictures of the same paused frame pixel for pixel, against the difference two pictures of
   the same shaders show (`docs/DESIGN.md` 9.1, the performance pass, has the method and the figures).

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using SkyFawkes.Rendering;
 using SkyFawkes.Settings;
 using KSA;
 
@@ -177,7 +178,43 @@ internal sealed partial class ReentryRuntime
                     ["frames"] = _hookCosts.Frames,
                 }
                 : null,
+            ["gameProfiler"] = GameProfilerReport(),
         }.ToJsonString();
+    }
+
+    /// <summary>
+    /// The mod's rows in the game's profiler (View &gt; Profiler): whether they are registered, whether the main thread
+    /// and the GPU are being recorded (while the window is open), and what the profiler holds for each row (ms: the
+    /// last complete frame, the average over the frames it keeps, and that average for the whole frame of the source).
+    /// </summary>
+    private static JsonObject GameProfilerReport()
+    {
+        CpuProfiler cpu = Profiler.MainThread;
+        GpuProfiler gpu = Profiler.Gpu;
+        return new JsonObject
+        {
+            ["registered"] = GameProfiler.Registered,
+            ["error"] = GameProfiler.Error,
+            ["recordingMainThread"] = cpu.IsActive,
+            ["recordingGpu"] = gpu.IsActive && gpu.IsSupported,
+            ["frame"] = Row(cpu, GameProfiler.FrameTag),
+            ["lights"] = Row(cpu, GameProfiler.LightsTag),
+            ["draw"] = Row(cpu, GameProfiler.DrawTag),
+            ["gpu"] = Row(gpu, GameProfiler.GpuTag),
+        };
+
+        static JsonObject Row(IProfilerSource source, ProfilerTag? tag)
+        {
+            (double last, double average, double frameAverage, int frames) = GameProfiler.Read(source, tag);
+            return new JsonObject
+            {
+                ["name"] = tag is null ? null : System.Text.Encoding.UTF8.GetString(tag.RawBytes),
+                ["last"] = Number(last, 4),
+                ["average"] = Number(average, 4),
+                ["frameAverage"] = Number(frameAverage, 3),
+                ["frames"] = frames,
+            };
+        }
     }
 
     /// <summary>Queues a step of the effect's animation clock; the next frame update applies it, paused or not.</summary>

@@ -114,6 +114,21 @@ internal sealed unsafe partial class PlasmaRenderer
             return;
         }
 
+        // The plasma's row in the game's GPU profiler, while that records (GameProfiler).
+        bool zone = GameProfiler.BeginGpu(commands);
+        try
+        {
+            RecordView(commands, target, pipelines, useCustomRenderPass, anySheath, anyWake, anySparks, anyStreamers);
+        }
+        finally
+        {
+            GameProfiler.EndGpu(zone, commands);
+        }
+    }
+
+    private void RecordView(CommandBuffer commands, RenderTarget target, PipelineSet pipelines, bool useCustomRenderPass,
+        bool anySheath, bool anyWake, bool anySparks, bool anyStreamers)
+    {
         // Stock callers pass true: KSA has already ended its own scope, so re-open the scene target (MSAA attachments
         // when enabled) with Load/Store and leave the resolve to KSA. With false the caller's scope is still open and
         // only draws may be appended.
