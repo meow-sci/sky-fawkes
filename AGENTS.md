@@ -55,7 +55,8 @@ measured from recordings, is in `docs/reference/`.
   pattern for a test against a particular vehicle: copy it and change the design's name.
 - Two large craft of stock parts are kept there for the shapes the launcher does not have: `flexo-1i` (63 m long
   and 57 m across) and `purrpose-two-1a` (a station of 4310 parts; give its `vehicle.spawn` `--timeout-ms 300000`).
-  A design must use stock parts only: the test instance loads no mod but this one and the harness's bridge.
+  `tests/game/scenarios/large-craft.json` runs both. A design must use stock parts only: the test instance loads
+  no mod but this one and the harness's bridge.
 - A new scenario is checked without the game by `harness/ksa-agent run <file> --check`, then run once with
   `--continue-on-error` to see every expectation's actual value; set the ranges from those.
 

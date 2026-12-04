@@ -273,6 +273,7 @@ took in the `low` profile:
 | `entry-conditions.json` | Holds the controlled vehicle at four fixed entry conditions and checks what the mod computes and draws at each. | 42, 34 s |
 | `entry-flight.json` | Flies a whole entry at 8x with the attitude held, with a picture and a reading at five points. | 33, 62 s |
 | `launched-design.json` | Launches a design, checks it stands on the pad in one piece, moves it to an entry condition, checks the mod and takes pictures in two attitudes, removes it. The pattern for testing against a particular vehicle. | 38, 12 s |
+| `large-craft.json` | Launches the two large designs kept under `tests/game/vehicles`, one after the other, holds each at an entry condition in three attitudes, checks the mod's mesh and wake numbers and takes a picture of each, removes it. | 123, 36 s |
 
 The expected ranges in these files were set from what the game gave when they were first run, with margin; they
 are there to catch a change, not to say what is physically right.

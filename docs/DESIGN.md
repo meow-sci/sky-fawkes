@@ -874,6 +874,13 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   colour is right; the same pink-white on three of them is the emission of hot hydrogen and nitrogen saturating.
 - **The stored scenarios after all of the above** (`low` profile): `smoke`, `entry-conditions`, `entry-motion`,
   `entry-flight` and `launched-design` ran with every expectation met.
+- **The large craft from the repository's own files** (`large-craft.json`; `low` profile, night side, 60 km and
+  7 km/s, each craft launched from its design and held tail first, at 45 degrees of pitch and broadside, seen from
+  the side). Run in an instance deployed from `tests/game/vehicles` with no mod but this one. `flexo-1i`: 428
+  parts, a mesh of 19 027 vertices with panels of 4.86 m and rounding 1, the wake starting 13.5, 27.0 and 16.2 m
+  along the flow. `purrpose-two-1a`: 4310 parts, 17 929 vertices, panels of 4.81 m, rounding 1, the wake starting
+  83.5, 50.0 and 13.4 m along. 123 steps in 36 s, every expectation met in two runs; the column is attached to the
+  craft in all six pictures.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
