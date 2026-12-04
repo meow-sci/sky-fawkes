@@ -416,7 +416,7 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 | Streak contrast | `mix(0.45, 0.9, saturate((log10 ρ + 5.5)/2)) · (1 − 0.7·rarefaction)` |
 | Raggedness | `mix(0.45, 0.25, rarefaction)` |
 | Neck ratio | 0.55 |
-| Spark rate | `smoothstep(700 K, 1800 K, T_w) · smoothstep(0, 3 kPa, ρV²/2) · (1 − smoothstep(0.1, 0.5, rarefaction)) · debris setting`, clamped to 0..1, and 0 while no plasma is drawn (sparks take the shock and wake colours). Every edge is an estimate |
+| Spark rate | `smoothstep(700 K, 1800 K, T_w) · smoothstep(0, 3 kPa, ρV²/2) · (1 − smoothstep(0.1, 0.5, rarefaction)) · debris setting`, clamped to 0..1, times `smoothstep(0.004, 0.1, B)`: 0 while no plasma is drawn (sparks take the shock and wake colours) and coming in with it. Every edge is an estimate |
 | Scroll rate | `6 + 42·smoothstep(0.05, 0.25, B) + 48·B` radii per second: calm at onset (9 at B 0.06), turbulent once the glow is established (61 at B 0.27, 78 at B 0.63). It sets the pace of all motion (2) |
 | Visible | B > 0.004 or hull radiance above 0.01 |
 
@@ -790,8 +790,26 @@ definitions, meshes and textures as a mod without code (a folder under `.harness
   frame rate shows it instead: uncapped, 40.8 frames a second with the effect against 42.1 without, tail first
   from the side, and 40.3 against 41.9 close and downstream of the broadside station; about 0.8 ms a frame. The
   frame hook's CPU time: 0.011 ms on average. The bake of its mesh takes 260 ms on a worker.
-- **Where the wake starts on a turning craft** (2; `low` profile, night side, 60 km and 7 km/s, held). A second
-  independent pass (below) found the station's column jumping: its start moved 36 m between 40 and 41 degrees of
+- **A second independent pass** (a separate agent given the task and not the author's conclusions, after the
+  rounding of wide panels; 1083 pictures). The launcher, `flexo-1i` and `purrpose-two-2a`, each held at 60 km and
+  7 km/s unless it says otherwise: 13 attitudes (pitch 0 to 135, yaw 45 and 90, pitch with yaw and with roll,
+  nose first) from four views each; altitudes from 95 to 35 km and speeds from 2.7 to 10.5 km/s, day and night;
+  cameras from 0.8 to 6 radii away, from above, from inside the wake and from straight downstream; pitch in
+  steps of 1 to 5 degrees from 0 to 90; every look setting at its ends; and at the `high` profile 90 pictures
+  1/30 s apart of each craft. It reported no renderer failure, no error of the mod in the logs, no isolated
+  point flash and no black blotch. What it found wrong and what became of it:
+
+  - The station's column jumped as the craft turned and stood off behind a dark band at `trailLength` 0.5;
+    its head stood apart from the craft at 90 degrees of yaw. Fixed: the next entry.
+  - The column's outline was made of flat panels with straight edges that changed in every frame, and showed
+    as flat sheets from above and from behind. Fixed: "The column's flat panels" below.
+  - The sparks started at more than half their full rate where the glow goes out. Fixed: below.
+  - Left as they are, in the list after this one: the pink film and bright rim on every edge of the hull, which
+    the hull glow and light settings do not change; white at 10.5 km/s; a pink head with a peach wake between
+    75 and 45 km; a combed look to the wake's streaks; the glow next to the hull nearly still while the far
+    wake churns, the reverse of the recordings.
+- **Where the wake starts on a turning craft** (2; `low` profile, night side, 60 km and 7 km/s, held). The second
+  independent pass found the station's column jumping: its start moved 36 m between 40 and 41 degrees of
   pitch, and stood off below the broadside station behind a dark band at `trailLength` 0.5. With the start
   measured from all sheltered surfaces: `purrpose-two-2a` at 0, 20, 33, 38, 40, 41, 43, 60 and 90 degrees of
   pitch from the side, the column starts among the modules at each and moves evenly from one to the next (the
@@ -823,6 +841,36 @@ definitions, meshes and textures as a mod without code (a folder under `.harness
   and 7.7 W during the run, so these say only that the cost is of the size it was (0.5, 0.9 and 1.3 W). The
   lattice's own share, measured by hot-reloading a vertex stage that does 2.4 times the work: 0.3 and 0.2 W
   more in the close view, so about 0.1 W for the work it does now.
+- **The sparks where the glow goes out** (4.4; `low` profile, the launcher tail first held at 35 km on the night
+  side, the speed stepped down from 4500 to 2700 m/s with six seconds at each). The second independent pass
+  found the sparks starting at more than half their full rate (0.55) at a brightness of 0.018, with hardly any
+  glow to belong to. With the rate tied to the brightness: 0.58 at 3000 m/s (brightness 0.14), 0.54 at 2900
+  (0.097), 0.41 at 2850 (0.073), 0.21 at 2800 (0.048), 0.10 at 2775 (0.034), 0.03 at 2750 (0.019), none at 2725
+  (0.003, below the drawing line) and at 2700.
+- **Other bodies** (`low` profile, the launcher, day side, held tail first and then at 45 degrees, seen from the
+  side and from three quarters downstream; the altitude at each body is the one where the brightness is 0.7 at
+  the speed given, found by bisection, or the lowest one tried where the air is too thin for that). The gas came
+  from the game's equilibrium table for every one of them, with no fault reported, and the column and the
+  streamers were attached at both attitudes on all of them.
+
+  | Body | Speed, km/s | Altitude, km | Density, kg/m3 | Brightness | Spark rate | Colour of head and wake |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Venus | 11 | 109.2 | 6.0e-6 | 0.70 | 0.03 | violet |
+  | Earth | 7.5 | 55.4 | 5.3e-4 | 0.70 | 1 | pink head, peach wake |
+  | Mars | 5.8 | 31.9 | 8.0e-4 | 0.70 | 1 | blue-white |
+  | Io | 8 | 2.5 | 6.8e-9 | 0.12 | 0 | faint violet-blue; the hull is not hidden |
+  | Jupiter | 47 | 243.7 | 1.1e-6 | 0.70 | 0.36 | white with a pink edge |
+  | Saturn | 27 | 282.3 | 7.5e-5 | 0.70 | 1 | magenta |
+  | Titan | 6 | 503.9 | 3.4e-6 | 0.70 | 0.001 | violet |
+  | Uranus | 22 | 77.4 | 1.9e-2 | 0.71 | 1 | pink-white |
+  | Neptune | 25 | 220.0 | 4.8e-5 | 0.70 | 1 | pink-white |
+  | Triton | 6 | 3.6 | 8.8e-5 | 0.51 | 0.55 | salmon |
+  | Pluto | 10 | 7.5 | 4.4e-5 | 0.57 | 0.81 | pink-white |
+
+  The colours are what the pictures show, not checked against anything. Nobody has judged whether a body's
+  colour is right; the same pink-white on three of them is the emission of hot hydrogen and nitrogen saturating.
+- **The stored scenarios after all of the above** (`low` profile): `smoke`, `entry-conditions`, `entry-motion`,
+  `entry-flight` and `launched-design` ran with every expectation met.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -865,6 +913,17 @@ Seen in those pictures and not yet acted on:
 - `flexo-1i` broadside seen from above, with the camera two radii away: the far streamers read as a fan of
   straight rays.
 - Pieces of a broken-up vehicle go dark below about 30 km while still fast (the first item above, seen again).
+- From the second independent pass. A pink film covers the hull with a bright rim 12 to 16 pixels wide on every
+  edge of its outline, at `hullGlow` 0 and with the light off as well: it is the sheath's skin and innermost
+  shells, not the hull's own glow. Between 75 and 45 km the head is pink and the wake peach, two colours with
+  no blend between them. The wake's streaks are even and parallel enough to look combed. Next to the hull the
+  glow hardly moves while the far wake churns; the recordings show the reverse, and the wake's speed was asked
+  for. With the camera inside the wake a dark wedge with a straight edge crosses the picture (it may be the
+  planet's edge). At 0.8 radii from `flexo-1i` the shock cap is a flat pink plate with a stepped outline. Seen
+  from straight downstream the wake is about half as bright as from the side. The station by day at 90 km wears
+  a flat salmon curtain. A vehicle parked in orbit stays in `fallingstar.state` with `secondsSinceNeeded` 0.
+  Not looked at by that pass: a kitten on EVA, the fade on the two large craft, and a craft slowing down on its
+  own.
 
 ### 9.2 Open
 
@@ -892,7 +951,8 @@ Seen in those pictures and not yet acted on:
   directory), and that `Program.Dispose` runs before the loader's unload hook.
 - The look was calibrated in `tools/preview`, which reproduces the game's exposure, tone curve and bloom from the
   decompiled shaders; the two have not been compared side by side for one condition.
-- Bodies other than Earth, more than one glowing vehicle at once, and the settings window.
+- More than one glowing vehicle at once, and the settings window. Other bodies have been run for one vehicle in
+  two attitudes each (9.1); what their colours should be has not been looked into.
 - Windows and Linux.
 - Sprawling craft. Two have been run (9.1), both of one user's making. One wake column still serves the whole
   craft, sized to what blocks the flow, so it is narrower than the craft; the streamers carry the parts outside

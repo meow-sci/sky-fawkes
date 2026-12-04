@@ -117,8 +117,12 @@ public static class PlasmaLookSolver
         frame.StreakContrast = Lerp(LookTuning.ContrastThin, LookTuning.ContrastDense, dense) * (1f - LookTuning.ContrastRarefactionCut * rarefaction);
         frame.Raggedness = Lerp(LookTuning.RaggednessContinuum, LookTuning.RaggednessRarefied, rarefaction);
 
-        // Debris streaks take their colours from the shock layer and the wake: without plasma they would add nothing.
-        frame.SparkRate = plasma ? SparkRate(wall, in stream, rarefaction, settings.Debris) : 0f;
+        // Debris streaks take their colours from the shock layer and the wake: without plasma they would add nothing,
+        // and they come in with it instead of starting at whatever rate the wall and the air allow.
+        frame.SparkRate = plasma
+            ? SparkRate(wall, in stream, rarefaction, settings.Debris)
+              * SmoothStep(LookTuning.VisibleBrightness, LookTuning.SparkFullBrightness, brightness)
+            : 0f;
 
         frame.ShockRadiance = shock;
         frame.WakeRadiance = wake;
@@ -144,7 +148,8 @@ public static class PlasmaLookSolver
     /// <summary>
     /// The share of spark slots alive at a time (DESIGN 4.4), 0..1: 0 on a cold wall and in rarefied flow, rising with
     /// the wall temperature and the dynamic pressure, times the debris setting. Every constant is in
-    /// <see cref="LookTuning"/>. <see cref="Solve"/> also sets it to 0 while no plasma is drawn.
+    /// <see cref="LookTuning"/>. <see cref="Solve"/> also sets it to 0 while no plasma is drawn, and brings it in
+    /// with the brightness up to <see cref="LookTuning.SparkFullBrightness"/>.
     /// </summary>
     /// <param name="wallTemperature">The lagged wall temperature, K.</param>
     /// <param name="stream">Free stream (density and speed give the dynamic pressure).</param>

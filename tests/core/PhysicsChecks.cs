@@ -764,6 +764,22 @@ public static class PhysicsChecks
         checks.Check(cold.SparkRate == 0f, "Solve: a cold wall under a bright shock sheds nothing");
         (_, PlasmaFrameParams hullOnly) = Solve(State(0.0, pink), footprint, stream, 2400, LookSettings.Default);
         checks.Check(hullOnly.SparkRate == 0f, "Solve: no plasma drawn, no sparks (they take the shock and wake colours)");
+        // As the glow goes out with the wall still hot, the sparks go with it: no step where the plasma stops being drawn.
+        float full = PlasmaLookSolver.SparkRate(2400, stream, 0.05, 1f);
+        float lastRate = 0f, largestStep = 0f;
+        bool rising = true;
+        for (int i = 0; i <= 100; i++)
+        {
+            double b = LookTuning.SparkFullBrightness * 1.2 * i / 100.0;
+            (_, PlasmaFrameParams faint) = Solve(State(b, pink), footprint, stream, 2400, LookSettings.Default);
+            rising &= faint.SparkRate >= lastRate - 1e-6f;
+            largestStep = MathF.Max(largestStep, faint.SparkRate - lastRate);
+            lastRate = faint.SparkRate;
+        }
+
+        (_, PlasmaFrameParams justDrawn) = Solve(State(LookTuning.VisibleBrightness * 1.5, pink), footprint, stream, 2400, LookSettings.Default);
+        checks.Check(rising && largestStep < 0.03f * full && lastRate == full && justDrawn.SparkRate < 0.01f * full,
+            $"Solve: the sparks come in with the plasma (rate {justDrawn.SparkRate:F4} just above the drawing line, full rate {full:F2} from B = {LookTuning.SparkFullBrightness}; largest step {largestStep:F4} per 0.0012 of B)");
         (_, PlasmaFrameParams off) = Solve(State(0.5, pink), footprint, stream, 2400, LookSettings.Default with { Debris = 0f });
         checks.Check(off.SparkRate == 0f, "Solve: debris 0 turns sparks off");
         var owned = new PlasmaFrameParams { SparkCount = 64 };

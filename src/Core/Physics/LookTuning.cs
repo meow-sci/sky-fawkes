@@ -203,7 +203,14 @@ public static class LookTuning
     public const float LightGain = 1f;
 
     // Debris streaks (sparks). Spark rate = saturate(smoothstep(onset, full, T_w) * smoothstep(0, full, q)
-    // * (1 - smoothstep(onset, limit, rarefaction)) * debris setting), and 0 while no plasma is drawn.
+    // * (1 - smoothstep(onset, limit, rarefaction)) * debris setting) * smoothstep(VisibleBrightness,
+    // SparkFullBrightness, B): 0 while no plasma is drawn, and coming in with it.
+
+    /// <summary>Brightness at which the sparks are at their full rate. Below the brightness at which plasma is drawn
+    /// there are none, and at the end of an entry the wall is still hot and the air dense when the glow goes out
+    /// (near Mach 9): without this the sparks stopped and started at more than half their full rate as the brightness
+    /// crossed that line.</summary>
+    public const float SparkFullBrightness = 0.1f;
 
     /// <summary>Wall temperature (K) below which nothing breaks off. An estimate: charring ablators and tile
     /// coatings start to shed somewhere around here; not taken from measurements.</summary>
