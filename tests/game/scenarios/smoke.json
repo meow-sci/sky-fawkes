@@ -9,6 +9,7 @@
     { "expect": { "path": "game.controlledVehicle", "exists": true } },
     { "call": "fallingstar.state", "save": "mod" },
     { "expect": { "path": "mod.ready", "equals": true } },
+    { "expect": { "path": "mod.modsMenuEntries", "equals": 2 } },
     { "expect": { "path": "mod.renderer.failed", "equals": false } },
     { "call": "vehicle.info", "save": "vehicle" },
     { "log": "controlling ${vehicle.id}: ${vehicle.situation} at ${vehicle.altitude} m over ${vehicle.parent}" },

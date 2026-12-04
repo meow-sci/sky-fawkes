@@ -17,7 +17,7 @@ What real entries look like, measured from two recordings (how fast the glow cha
 colours), with stills, is in `docs/reference/reentry-footage.md`. The motion of the effect and the debris streaks
 were set against it (2, 4.4).
 
-Target: KSA build 2026.11.25.5949, StarMap.API 0.3.6, Lib.Harmony 2.4.2, .NET 10.
+Target: KSA build 2026.11.25.5949, StarMap.API 0.5.4, Lib.Harmony 2.4.2, .NET 10.
 
 ## 1. Rules
 
@@ -565,7 +565,12 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 
 ### 5.4 UI
 
-- A `falling-star` menu (`Program.DrawProgramMenusHook()` postfix): Enabled, Settings.
+- Two entries in StarMap's Mods menu (`IModMenuService.AddModMenuItem`, added once the runtime exists):
+  "falling-star: Toggle effect", which turns the effect on or off, and "falling-star: Settings", which shows or
+  hides the settings window. That menu is one flat list for all mods, keyed by label, and draws plain items with
+  no check mark and no disabled state: so the labels carry the mod's name, the first says what a click does and
+  not a state, and it ignores a click until the runtime is ready. `fallingstar.state` reports the number of
+  entries (`modsMenuEntries`) and whether the window is open (`settingsWindow`).
 - A settings window in `[StarMapAfterGui]` following the `imgui-design` skill: look controls, preview controls,
   and a diagnostics section for the controlled vehicle (atmosphere, speed, Mach, density, heating in W/cm², shock
   temperature, brightness B, wall temperature, spark rate and sparks submitted, mesh vertex and triangle counts,
@@ -573,10 +578,12 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 
 ### 5.5 Loader contract
 
-`[StarMapMod] FallingStar.Mod` with `[StarMapBeforeMain]`, `[StarMapAfterGui]` and `[StarMapUnload]` only. The
-"all mods loaded" moment is taken from the mod's own postfix on `ModLibrary.LoadAll(IContentLoadProgress)`,
-installed in BeforeMain, because StarMap releases up to 0.5.2 cannot forward `ImmediateLoad`/`AllModsLoaded` on
-this game build. The Unload hook runs after the device is gone and must not touch the GPU.
+`[StarMapMod] FallingStar.Mod` with `[StarMapBeforeMain]`, `[StarMapAfterGui]` and `[StarMapUnload]` only, and one
+public constructor that takes StarMap's `IModMenuService` (constructor injection, so StarMap 0.5 or later); Unload
+disposes the menu entries' handles. The "all mods loaded" moment is taken from the mod's own postfix on
+`ModLibrary.LoadAll(IContentLoadProgress)`, installed in BeforeMain, because StarMap releases up to 0.5.2 cannot
+forward `ImmediateLoad`/`AllModsLoaded` on this game build. The Unload hook runs after the device is gone and must
+not touch the GPU.
 
 Other hooks: `Program.OnGameLoaded()` postfix (reset per-world caches), `SaveSystemRestart.RestartInto(string,
 string)` prefix (flush settings).
@@ -972,6 +979,13 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   - `tests/game/scenarios/trail-length.json` holds the launcher at this condition and reads the state at 1, 0.5,
     0.25 and 2: wake 176, 88, 44 and 352 m long, streamers 19.8, 9.9, 4.9 and 39.5 m, cut 0, 0.5, 0.75 and 0.
   - Not looked at: the `high` profile, daylight, other bodies, quality Low and High, a craft slowing down.
+- **StarMap's Mods menu** (5.4; `low` profile, StarMap 0.5.4). With the mod built against StarMap.API 0.5.4 and
+  its entry class taking the menu service in its constructor, the game started, StarMap created the entry and
+  the mod came up ready; `fallingstar.state` reported `modsMenuEntries` 2, so the service took both entries, and
+  the logs of the run held no error and no exception. `smoke` (which now expects the two entries),
+  `entry-conditions`, `trail-length` and `launched-design` ran with every expectation met. A picture of the
+  window with its interface shows no menu bar at all, because the game hides it until the pointer is at the top
+  of the window: the menu was not seen and its entries were not clicked (9.2).
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -1058,6 +1072,12 @@ Seen in those pictures and not yet acted on:
   directory), and that `Program.Dispose` runs before the loader's unload hook.
 - The look was calibrated in `tools/preview`, which reproduces the game's exposure, tone curve and bloom from the
   decompiled shaders; the two have not been compared side by side for one condition.
+- The Mods menu itself has not been opened in the game (9.1 has what was run): that "Mods" shows both entries
+  and no `falling-star` menu stands beside it, that a click on each does what it says, and how the game behaves
+  while the menu is open (the mod's own menu used to tell the viewport that the menu bar was in use; StarMap's
+  does not). The game shows its menu bar only with the pointer at the top of the window, and the harness sends
+  no input, so this wants a hand on the mouse. Loaders older than StarMap 0.5 have no menu service and cannot
+  create the entry class; none was tried.
 - More than one glowing vehicle at once, and the settings window. Other bodies have been run for one vehicle in
   two attitudes each (9.1); what their colours should be has not been looked into.
 - Windows and Linux.

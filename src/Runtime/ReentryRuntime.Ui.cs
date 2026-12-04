@@ -114,21 +114,24 @@ internal sealed partial class ReentryRuntime
         _diagnostics.MeshError = effect.MeshError;
     }
 
-    // ------------------------------------------------------------------ menu (Program.DrawProgramMenusHook postfix)
+    // ------------------------------------------------------------------ StarMap's Mods menu (entries added in Mod.cs)
 
-    internal void DrawMenu()
+    /// <summary>How many entries the mod has in StarMap's Mods menu (reported by <c>fallingstar.state</c>).</summary>
+    internal int ModsMenuEntries { get; set; }
+
+    /// <summary>"Toggle effect" in the Mods menu. That menu draws plain items, with no check mark and no disabled
+    /// state, so a click before the runtime is ready does nothing.</summary>
+    internal void ToggleEnabled()
     {
-        if (_disposed || !ImGuiHelper.BeginMenu("falling-star")) return;
-        try
-        {
-            ((IGameViewportLifecycle)Program.HoveredViewport).SetMenuBarInUse(true);
-            if (ImGui.MenuItem("Enabled", default(ImString), _settings.Enabled, _ready)) SetEnabled(!_settings.Enabled);
-            if (ImGui.MenuItem("Settings", default(ImString), _windowVisible)) _windowVisible = !_windowVisible;
-        }
-        finally
-        {
-            ImGui.EndMenu();
-        }
+        if (_disposed || !_ready) return;
+        SetEnabled(!_settings.Enabled);
+    }
+
+    /// <summary>"Settings" in the Mods menu: shows or hides the settings window.</summary>
+    internal void ToggleSettingsWindow()
+    {
+        if (_disposed) return;
+        _windowVisible = !_windowVisible;
     }
 
     private void SetEnabled(bool enabled)

@@ -269,7 +269,7 @@ took in the `low` profile:
 
 | File | What it does | Steps, time |
 | --- | --- | --- |
-| `smoke.json` | The game is in flight with a vehicle, the mod is loaded and healthy, a picture can be taken. | 12, under 1 s |
+| `smoke.json` | The game is in flight with a vehicle, the mod is loaded and healthy with its entries in StarMap's Mods menu, a picture can be taken. | 13, under 1 s |
 | `entry-conditions.json` | Holds the controlled vehicle at four fixed entry conditions and checks what the mod computes and draws at each. | 42, 34 s |
 | `entry-flight.json` | Flies a whole entry at 8x with the attitude held, with a picture and a reading at five points. | 33, 62 s |
 | `launched-design.json` | Launches a design, checks it stands on the pad in one piece, moves it to an entry condition, checks the mod and takes pictures in two attitudes, removes it. The pattern for testing against a particular vehicle. | 38, 12 s |

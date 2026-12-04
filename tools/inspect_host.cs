@@ -33,7 +33,6 @@ static class HostInspection
         new("KSA.Program", "UpdateRenderingResources", false, MethodAttributes.Public, "System.Void",
             ("System.Int32", "frameIndex")),
         new("KSA.Program", "Dispose", false, MethodAttributes.Public, "System.Void"),
-        new("KSA.Program", "DrawProgramMenusHook", false, MethodAttributes.Public, "System.Void"),
         new("KSA.Program", "OnGameLoaded", true, MethodAttributes.Public, "System.Void"),
         new("KSA.SaveSystemRestart", "RestartInto", true, MethodAttributes.Public, "System.Void",
             ("System.String", "saveName"), ("System.String", "systemId")),
@@ -51,6 +50,12 @@ static class HostInspection
         ("StarMapUnloadAttribute", []),
     ];
     private static readonly string[] Forbidden = ["StarMapImmediateLoadAttribute", "StarMapAllModsLoadedAttribute"];
+    // What StarMap 0.5 can put in the entry's constructor (it creates the entry with ActivatorUtilities).
+    private static readonly string[] InjectedServices =
+    [
+        "StarMap.API.Services.IModMenuService", "StarMap.API.Services.IEventBus", "StarMap.API.Services.IPatchService",
+        "StarMap.API.Registries.IModServiceRegistry",
+    ];
     private static readonly string[] LoaderAssemblies = ["StarMap.API", "0Harmony"];
 
     public static int Run(string[] arguments)
@@ -200,9 +205,11 @@ static class HostInspection
               && (flags & TypeAttributes.Abstract) == 0,
             $"the [StarMapMod] type is the public, concrete class {EntryType}", $"found {name} ({flags})");
         var constructors = image.Methods(entry, ".ctor").Where(h =>
-            image.Signature(h).ParameterTypes.Length == 0
-            && (image.Reader.GetMethodDefinition(h).Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public).ToArray();
-        Check(constructors.Length == 1, $"{name} has a public parameterless constructor", "StarMap must be able to create it");
+            (image.Reader.GetMethodDefinition(h).Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public).ToArray();
+        var injected = constructors.Length == 1 ? image.Signature(constructors[0]).ParameterTypes : ImmutableArray<string>.Empty;
+        Check(constructors.Length == 1 && injected.All(InjectedServices.Contains),
+            $"{name} has one public constructor, taking only StarMap services ({string.Join(", ", injected)})",
+            $"found {string.Join("; ", constructors.Select(image.Describe).DefaultIfEmpty("none"))}; StarMap must be able to create it");
 
         var methods = type.GetMethods().ToArray();
         var attributed = methods.ToDictionary(h => h, h => image.Attributes(image.Reader.GetMethodDefinition(h).GetCustomAttributes())

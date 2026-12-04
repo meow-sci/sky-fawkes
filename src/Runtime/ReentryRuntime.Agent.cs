@@ -108,6 +108,9 @@ internal sealed partial class ReentryRuntime
             ["fault"] = _fault,
             ["lastError"] = RuntimeLog.LastError,
             ["enabled"] = _settings.Enabled,
+            // Entries the mod has in StarMap's Mods menu (2 once loaded), and whether its settings window is open.
+            ["modsMenuEntries"] = ModsMenuEntries,
+            ["settingsWindow"] = _windowVisible,
             ["inEditor"] = InEditor,
             // Values of the frame that was last drawn.
             ["drawsSubmitted"] = _submittedThisFrame,
