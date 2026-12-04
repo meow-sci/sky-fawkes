@@ -53,7 +53,7 @@ vertex shader does all the shaping:
 
 **Wake.** Two draws: the *streamers*, which are the gas leaving the hull's own surfaces (below), and the *column*,
 which is the trail they merge into. The column is a lattice generated in the vertex shader from the vertex index
-(no vertex buffers), drawn instanced once per nested tube. Its cross-section is the hull's outline seen along the
+(no vertex buffers), 32 streamlines around by 48 rings along, drawn instanced once per nested tube. Its cross-section is the hull's outline seen along the
 flow, approximated by an ellipse; it starts where the hull ends for each streamline (below), necks in about a
 diameter behind it, then spreads slowly and frays into wisps of different lengths. This is the part that reads as
 a falling star from a distance.
@@ -70,14 +70,25 @@ The column has no rim and no hard sides:
   stayed bright up to a straight edge one lattice segment wide.
 - It also fades toward its real outline. The chord runs out at the outline of a straight tube seen from the
   side; this tube flares, sways and bulges, and far down the wake the camera looks along it, so its outline lies
-  elsewhere. Each vertex takes the lattice's own normal from its neighbours on both sides and fades as the cosine
-  between that and the line of sight, over the sine between the line of sight and the flow, falls below 0.35.
+  elsewhere. Each vertex takes the lattice's own normal from its neighbours on both sides, around and along, and
+  fades as the cosine between that and the line of sight, over the sine between the line of sight and the flow,
+  falls from 0.45 to 0.1, where nothing is left. The fade does not wait for 0: the outline of a lattice runs along
+  its edges, whose points still face the eye by up to half the turn between two streamlines, and a fade that ended
+  at 0 left up to a third of the glow on that edge.
 - Toward any outline the fragment stage lets the glow run out smoothly (a smoothstep of the cosine), not on a
   straight ramp that ends in a visible line.
-- Its bulges span several streamlines (about seven around the column) and every ring of the lattice sways as
-  one. With a width and a sway of its own for every streamline the tube was creased from end to end, and a crease
-  that lies on the outline is a hard edge that no fade can soften: one facet faces the camera and the next does
-  not. The streamlines still have lengths of their own, so the column ends in wisps.
+- Everything that shapes it is noise read at the lattice's points, and the lattice is several points to a noise
+  cell both ways: about seven bulges around the column (4.6 streamlines each), tongues of four streamlines that
+  reach further than their neighbours, and along the column a bulge every 4.5 rings and a whip every 7. With a
+  width or a length of its own for every streamline the tube was creased from end to end, and a crease that lies
+  on the outline is a hard edge that no fade can soften: one facet faces the camera and the next does not. With
+  20 rings the bulges were as long as the rings were apart: they came out as flat panels with straight edges
+  metres long, which changed shape from one frame to the next as they streamed past the points (9.1).
+- Its shape is a matter of where a point is, not of which streamline brought it there. The bulges and the whip
+  are read at the point's real distance behind the body, counted in rings of a streamline of full length, so a
+  tongue that licks out lights more of the column without dragging its bulges along. Counting in rings rather
+  than metres makes the bulges as long as the lattice is fine: short next to the body, long down the tail. The
+  fine wisps at the tips are the fragment stage's.
 
 The sheath and the wake share a fragment stage: streak noise that runs along streamlines, limb-brightened shells
 that dissolve at the silhouette, and a wake that relaxes from the shock-layer colour to its own. Three
@@ -791,6 +802,27 @@ definitions, meshes and textures as a mod without code (a folder under `.harness
   0, 20, 30, 35, 60 and 90 from the side, look as they did. On `flexo-1i` in 2 degree steps from 0 to 40 the
   rise still moves by up to 8 m in a step (26 to 19 to 11 m over the first 4 degrees, 8 to 31 m between 24 and
   32), without a jump: a far part of a long craft swinging through the rim of the wake's ellipse.
+- **The column's flat panels** (2; the `high` profile, 2560x1440, the launcher tail first at 60 km and 7 km/s
+  on the night side, sparks off, seen from three quarters downstream at three radii; 90 pictures 1/30 s of the
+  effect's clock apart, the same run as the second independent pass made). That pass found the column's outline
+  made of flat translucent panels with straight edges up to 240 pixels long that changed shape in every picture,
+  worst next to the hull. With the lattice of 32 by 48, the tongues several streamlines wide and the shape read
+  at each point's own distance: the same view shows curved, soft-edged folds in every one of the 90 pictures and
+  no straight edge. The pictures still differ from one to the next as much as before (mean difference between
+  consecutive pictures 0.187 of the brighter one, against 0.175): that is the speed of the bulges, the tongues
+  and the surges, which was asked for, and at 30 pictures a second it is more than a picture can follow.
+  `flexo-1i` at 45 degrees from three quarters downstream, 40 pictures: the same. At the `low` profile the
+  launcher broadside from above, at pitch 60 and yaw -30 from three quarters downstream, tail first from the
+  side and from straight downstream at 0 and 45 degrees; `flexo-1i` in six views and `purrpose-two-2a` in six
+  (side, above, three quarters upstream and downstream, at 0, 40, 45 and 90 degrees of pitch and 90 of yaw): no
+  flat sheet and no gap. From straight downstream of the launcher flying tail first, with the camera inside the
+  column, the nearest tube still shows a faint many-sided outline below the hull.
+- **The cost of the finer lattice** (the launcher, `low` profile, 60 fps). The effect on against off, twice each
+  per view, in watts of GPU power: tail first 0.9 and 0.4, broadside 1.7 and 0.6, close and downstream of the
+  broadside hull 1.8 and 1.4, then 1.7 and 1.4 in a second round; the effect-off figure itself moved between 5.0
+  and 7.7 W during the run, so these say only that the cost is of the size it was (0.5, 0.9 and 1.3 W). The
+  lattice's own share, measured by hot-reloading a vertex stage that does 2.4 times the work: 0.3 and 0.2 W
+  more in the close view, so about 0.1 W for the work it does now.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -832,8 +864,6 @@ Seen in those pictures and not yet acted on:
   the launcher show dark patches in their glow at 45 degrees. Raising the lift from 3 to 10 cm shrank them.
 - `flexo-1i` broadside seen from above, with the camera two radii away: the far streamers read as a fan of
   straight rays.
-- A dark gap with straight edges can open in the column where a bulge folds over (the launcher tail first, from
-  the side, in one picture at twice the size).
 - Pieces of a broken-up vehicle go dark below about 30 km while still fast (the first item above, seen again).
 
 ### 9.2 Open

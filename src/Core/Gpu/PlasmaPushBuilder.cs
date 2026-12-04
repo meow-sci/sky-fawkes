@@ -6,7 +6,7 @@ namespace FallingStar.Gpu;
 public static class PlasmaPushBuilder
 {
     /// <summary>Vertices of the generated wake lattice (FS_WAKE_VERTEX_COUNT in PlasmaCore.glsl).</summary>
-    public const int WakeVertexCount = 24 * 20 * 6;
+    public const int WakeVertexCount = 32 * 48 * 6;
 
     /// <summary>Vertices per spark instance: three streaks (the spark and two shower pieces), each a quad of two
     /// triangles (FS_SPARK_VERTEX_COUNT in PlasmaSparks.glsl).</summary>

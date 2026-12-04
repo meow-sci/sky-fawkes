@@ -71,9 +71,17 @@ const float FS_HEAT_BLUNT = 0.55;
 const float FS_HEAT_SHARP = 1.75;
 
 // Wake lattice: quads around the column x quads along it, six vertices each.
-const int FS_WAKE_SEGMENTS = 24;
-const int FS_WAKE_RINGS = 20;
+// Everything that shapes the column is noise sampled at the lattice's points,
+// so the lattice has to be several points to a noise cell both ways (see
+// FS_WAKE_LOBES, FS_WAKE_TONGUES, FS_WAKE_BULGE). With fewer, the bulges came
+// out as flat panels with straight edges metres long, and changed shape from
+// one frame to the next as they streamed past the points.
+const int FS_WAKE_SEGMENTS = 32;
+const int FS_WAKE_RINGS = 48;
 const int FS_WAKE_VERTEX_COUNT = FS_WAKE_SEGMENTS * FS_WAKE_RINGS * 6;
+// Rings crowd toward the body, where the column changes shape fastest: ring k
+// of n sits at the share (k / n) ^ this of its streamline.
+const float FS_WAKE_CROWD = 1.7;
 // Distance from separation to the wake neck, in major semi-axes.
 const float FS_WAKE_NECK_AT = 1.5;
 // The column comes up from nothing over this many major semi-axes behind the
@@ -89,13 +97,26 @@ const float FS_WAKE_RISE_OUTER = 2.2;
 const float FS_WAKE_CHORD_GAIN = 1.5;
 // The column also fades toward its real outline: where the cosine between
 // its surface and the line of sight, over the sine between the line of sight
-// and the flow, falls below this.
-const float FS_WAKE_LIMB = 0.35;
+// and the flow, falls below FS_WAKE_LIMB, to nothing at FS_WAKE_LIMB_GONE.
+// The outline of a lattice runs along its edges, whose points face the eye by
+// up to half the turn between two streamlines (sin 5.6 degrees = 0.098 with
+// 32): a fade that ended at 0 left up to a third of the glow on that edge.
+const float FS_WAKE_LIMB = 0.45;
+const float FS_WAKE_LIMB_GONE = 0.1;
 // How many bulges the column has around it (a noise frequency on the unit
-// circle). Several streamlines share one: a column whose every streamline had
-// its own width was creased from end to end, and a crease on the outline is a
-// hard edge that nothing can fade.
+// circle; the circle is 2 pi times this many noise cells round). Several
+// streamlines share one: a column whose every streamline had its own width
+// was creased from end to end, and a crease on the outline is a hard edge
+// that nothing can fade.
 const float FS_WAKE_LOBES = 1.1;
+// The same for the tongues: runs of streamlines that reach further than their
+// neighbours. A streamline with a length of its own made the column a zig-zag
+// of facets; the fine wisps at the tips are the fragment stage's (fray).
+const float FS_WAKE_TONGUES = 1.25;
+// Noise cells per ring of the lattice along the column, for its bulges and
+// for the whip of its tail: 4.5 and 7 rings to a cell.
+const float FS_WAKE_BULGE = 0.22;
+const float FS_WAKE_WHIP = 0.14;
 
 // Gust clock units per body radius of gas travel (the phase): about three a
 // second at the usual streaming speed.
@@ -335,8 +356,28 @@ float fsWakeWidth(float x, float neck)
     return mix(0.95, neck, smoothstep(0.0, FS_WAKE_NECK_AT, x)) + 0.045 * max(x - FS_WAKE_NECK_AT, 0.0);
 }
 
-// One point of the lattice: streamline `line` (0..FS_WAKE_SEGMENTS-1) of tube
-// `layerIndex`, at the share `span` (0 at the body .. 1 at the tip) of its length.
+// The share of its streamline at which ring `row` (0..FS_WAKE_RINGS) sits.
+float fsWakeSpan(float row)
+{
+    return pow(row / float(FS_WAKE_RINGS), FS_WAKE_CROWD);
+}
+
+// How far streamline `line` (0..FS_WAKE_SEGMENTS-1) of tube `layerIndex`
+// reaches, as a share of the tube's length: tongues of several streamlines
+// lick out and fall back a few times a second.
+float fsWakeReach(int line, float layerIndex)
+{
+    float angle = float(line) * (6.2831853 / float(FS_WAKE_SEGMENTS));
+    vec2 around = vec2(cos(angle), sin(angle));
+    float seed = fsTuneSeed() + layerIndex * 3.0 + 40.0;
+    float time = fsSlowClock();
+    float rag = fsNoise3(vec3(around * FS_WAKE_TONGUES + seed, time * 2.4));
+    float flicker = fsNoise3(vec3(around * (0.8 * FS_WAKE_TONGUES), time * 4.0 + seed));
+    return mix(1.0 - fsTuneRagged(), 1.0, rag) * mix(0.7, 1.1, flicker);
+}
+
+// One point of the lattice: streamline `line` of tube `layerIndex`, which
+// reaches `reach` of the tube's length (fsWakeReach), at ring `row`.
 struct FsWakePoint
 {
     vec3 world;     // mesh frame, m
@@ -344,9 +385,10 @@ struct FsWakePoint
     float along;    // and along it
     float x;        // distance behind where the streamline leaves the body, major semi-axes
     vec2 around;    // unit direction of the streamline around the column
+    float span;     // share of its streamline, 0 at the body .. 1 at the tip
 };
 
-FsWakePoint fsWakePoint(int line, float span, float layerIndex)
+FsWakePoint fsWakePoint(int line, float row, float layerIndex, float reach)
 {
     FsWakePoint p;
 
@@ -367,15 +409,13 @@ FsWakePoint fsWakePoint(int line, float span, float layerIndex)
     vec3 axisMajor = e1 * ca + e2 * sa;
     vec3 axisMinor = e2 * ca - e1 * sa;
 
-    // Streamline length: every streamline has its own, and tongues of several
-    // streamlines lick out and fall back a few times a second.
     float seed = fsTuneSeed() + layerIndex * 3.0 + 40.0;
     vec2 around = vec2(cos(angle), sin(angle));
-    float rag = fsRandom(vec3(float(line) + 0.5, layerIndex + 0.5, 0.5), seed);
-    rag = mix(rag, fsNoise3(vec3(around * 2.9 + seed, time * 2.4)), 0.65);
-    float flicker = fsNoise3(vec3(around * 2.3, time * 4.0 + seed));
-    float reach = mix(1.0 - fsTuneRagged(), 1.0, rag) * mix(0.7, 1.1, flicker);
-    float run = uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)) * reach * span;
+    float span = fsWakeSpan(row);
+    // The point's share of a streamline of full length: its real distance
+    // behind the body over the tube's length.
+    float share = reach * span;
+    float run = uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)) * share;
     float tube = mix(0.6, 1.35, s);
     // Every streamline starts where the body ends for it.
     float root = fsWakeWidth(0.0, neck) * tube;
@@ -386,32 +426,32 @@ FsWakePoint fsWakePoint(int line, float span, float layerIndex)
     // neck about a diameter downstream where it closes in, then a slow spread.
     float x = run / major;
     float width = fsWakeWidth(x, neck) * tube;
-    // Where this ring would be on a streamline of full length: what the ring's
-    // streamlines share, whatever their own lengths.
-    float ringAt = uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)) * span / major;
-    // The tube bulges and pinches so it never reads as a clean surface.
-    float wobble = fsNoise3(vec3(around * FS_WAKE_LOBES + seed, ringAt * 0.45 - time * 3.0));
+    // The column's shape is a matter of where a point is, not of which
+    // streamline brought it there: the bulges and the whip below are read at
+    // the point's real distance behind the body, counted in rings of a
+    // streamline of full length. So a tongue that licks out lights more of the
+    // column without dragging its bulges along, and the bulges are as long as
+    // the lattice is fine there: short near the body, long down the tail.
+    float at = pow(share, 1.0 / FS_WAKE_CROWD) * float(FS_WAKE_RINGS);
+    // The tube bulges and pinches so it never reads as a clean surface; the
+    // bulges stream down it.
+    float wobble = fsNoise3(vec3(around * FS_WAKE_LOBES + seed, at * FS_WAKE_BULGE - time * 3.0));
     width *= mix(1.0, 0.55 + 0.9 * wobble, smoothstep(0.0, 1.5, x));
 
     // The tail whips: a wave that runs down the column.
     vec2 sway = vec2(
-        fsNoise3(vec3(seed, ringAt * 0.35 - time * 1.3, 1.5)) - 0.5,
-        fsNoise3(vec3(seed, ringAt * 0.35 - time * 1.3, 7.5)) - 0.5);
+        fsNoise3(vec3(seed, at * FS_WAKE_WHIP - time * 1.3, 1.5)) - 0.5,
+        fsNoise3(vec3(seed, at * FS_WAKE_WHIP - time * 1.3, 7.5)) - 0.5);
     vec3 across = axisMajor * (around.x * major * width) + axisMinor * (around.y * minor * width);
-    across += (e1 * sway.x + e2 * sway.y) * (major * 0.6 * span * span);
+    across += (e1 * sway.x + e2 * sway.y) * (major * 0.6 * share * share);
 
     p.world = across + flow * along;
     p.across = across;
     p.along = along;
     p.x = x;
     p.around = around;
+    p.span = span;
     return p;
-}
-
-// Rings crowd toward the body, where the column changes shape fastest.
-float fsWakeSpan(int ring)
-{
-    return pow(float(ring) / float(FS_WAKE_RINGS), 1.7);
 }
 
 FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
@@ -428,7 +468,6 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     int line = segment + du;
     line -= (line / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
     int row = ring + dv;
-    float span = fsWakeSpan(row);
 
     vec3 flow = uFlowTrail.xyz;
     float major = max(uBody.x, 1.0e-3);
@@ -445,7 +484,9 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     vec3 axisMajor = e1 * ca + e2 * sa;
     vec3 axisMinor = e2 * ca - e1 * sa;
 
-    FsWakePoint here = fsWakePoint(line, span, layerIndex);
+    float reach = fsWakeReach(line, layerIndex);
+    FsWakePoint here = fsWakePoint(line, float(row), layerIndex, reach);
+    float span = here.span;
     vec3 world = here.world;
     vec3 across = here.across;
     float along = here.along;
@@ -460,11 +501,13 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     nextLine -= (nextLine / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
     int lastLine = line + FS_WAKE_SEGMENTS - 1;
     lastLine -= (lastLine / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
-    int otherRow = row < FS_WAKE_RINGS ? row + 1 : row - 1;
-    // Across both neighbours: where two facets meet at a ridge this is their
-    // mean, which is what lets a ridge on the outline fade.
-    vec3 toNextLine = fsWakePoint(nextLine, span, layerIndex).world - fsWakePoint(lastLine, span, layerIndex).world;
-    vec3 toOtherRow = (fsWakePoint(line, fsWakeSpan(otherRow), layerIndex).world - world) * (row < FS_WAKE_RINGS ? 1.0 : -1.0);
+    float rowUp = float(min(row + 1, FS_WAKE_RINGS));
+    float rowDown = float(max(row - 1, 0));
+    // Across both neighbours each way: where two facets meet at a ridge this
+    // is their mean, which is what lets a ridge on the outline fade.
+    vec3 toNextLine = fsWakePoint(nextLine, float(row), layerIndex, fsWakeReach(nextLine, layerIndex)).world
+        - fsWakePoint(lastLine, float(row), layerIndex, fsWakeReach(lastLine, layerIndex)).world;
+    vec3 toOtherRow = fsWakePoint(line, rowUp, layerIndex, reach).world - fsWakePoint(line, rowDown, layerIndex, reach).world;
     vec3 clean = normalize(axisMajor * (around.x * minor) + axisMinor * (around.y * major));
     vec3 own = cross(toNextLine, toOtherRow);
     float ownLength = length(own);
@@ -499,7 +542,7 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     vec3 eye = toEye / max(length(toEye), 1.0e-6);
     float eyeAlong = dot(eye, flow);
     float eyeAcross = sqrt(max(1.0 - eyeAlong * eyeAlong, 0.0));
-    float limb = smoothstep(0.0, FS_WAKE_LIMB, abs(dot(own, eye)) / max(eyeAcross, 0.05));
+    float limb = smoothstep(FS_WAKE_LIMB_GONE, FS_WAKE_LIMB, abs(dot(own, eye)) / max(eyeAcross, 0.05));
     r.shade = vec4(0.0, 0.0, s, 1.0 - (1.0 - 0.8 * inside) * comeUp * limb);
     // Seen from the side, a column of thin glowing gas is brightest through
     // its middle and fades to nothing at its edges, as the chord through its

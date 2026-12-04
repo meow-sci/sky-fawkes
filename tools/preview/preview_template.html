@@ -264,7 +264,7 @@ in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
 out vec4 outColor;
 void main() { outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
   "wake", []);
-const WAKE_VERTEX_COUNT = 24 * 20 * 6;   // FS_WAKE_VERTEX_COUNT
+const WAKE_VERTEX_COUNT = 32 * 48 * 6;   // FS_WAKE_VERTEX_COUNT
 const emptyVao = gl.createVertexArray();
 
 const hullProg = program(
