@@ -131,6 +131,12 @@ internal sealed partial class ReentryRuntime
                 ["drawsLastFrame"] = _renderer.DrawsLastFrame,
                 ["pipelines"] = _renderer.PipelineCount,
                 ["shaderReloads"] = _renderer.ShaderReloads,
+                // The main thread's wait for a mesh to be copied to the GPU: once per bake, a hitch if it is long.
+                ["uploadMilliseconds"] = new JsonObject
+                {
+                    ["last"] = Number(_renderer.LastUploadMilliseconds, 3),
+                    ["longest"] = Number(_renderer.LongestUploadMilliseconds, 3),
+                },
             },
             ["meshBakes"] = new JsonObject
             {
@@ -138,6 +144,11 @@ internal sealed partial class ReentryRuntime
                 ["running"] = _meshes.Running,
                 ["awaitingUpload"] = _meshes.AwaitingUpload,
                 ["uploaded"] = _meshes.Uploaded,
+                ["uploadFrames"] = new JsonObject
+                {
+                    ["last"] = _meshes.LastUploadFrames,
+                    ["longest"] = _meshes.LongestUploadFrames,
+                },
             },
             ["frameHookMilliseconds"] = _settings.DebugTimings
                 ? new JsonObject
@@ -145,6 +156,25 @@ internal sealed partial class ReentryRuntime
                     ["last"] = Number(_timings.Last, 4),
                     ["average"] = Number(_timings.Average, 4),
                     ["peakLastSecond"] = Number(_timings.PeakLastSecond, 4),
+                }
+                : null,
+            // The light hook and every view's draw hook, added up over a frame.
+            ["renderHooksMilliseconds"] = _settings.DebugTimings
+                ? new JsonObject
+                {
+                    ["last"] = Number(_hookCosts.Render.Last, 4),
+                    ["average"] = Number(_hookCosts.Render.Average, 4),
+                    ["peakLastSecond"] = Number(_hookCosts.Render.PeakLastSecond, 4),
+                }
+                : null,
+            // What the frame, light and draw hooks allocated on the main thread: none of them should allocate in
+            // a frame in which no mesh is baked or uploaded.
+            ["hooksAllocatedBytes"] = _settings.DebugTimings
+                ? new JsonObject
+                {
+                    ["lastFrame"] = _hookCosts.AllocatedLastFrame,
+                    ["total"] = _hookCosts.AllocatedTotal,
+                    ["frames"] = _hookCosts.Frames,
                 }
                 : null,
         }.ToJsonString();
@@ -201,6 +231,13 @@ internal sealed partial class ReentryRuntime
 
             if (!next.Enabled) next.PreviewEnabled = false;
             next.Validate();
+            if (next.DebugTimings != _settings.DebugTimings)
+            {
+                // Switching the timings on starts them, and what the hooks allocated, from nothing.
+                _timings = default;
+                _hookCosts = default;
+            }
+
             _settings.CopyFrom(next);
             if (window is { } visible) _windowVisible = visible;
         }

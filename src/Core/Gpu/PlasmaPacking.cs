@@ -49,6 +49,14 @@ public static class PlasmaPacking
         return ((uint)exponent << 27) | (mb << 18) | (mg << 9) | mr;
     }
 
+    /// <summary>
+    /// True when a packed colour is black: its three mantissas are 0, so the shader unpacks exactly (0, 0, 0)
+    /// whatever the exponent. A draw whose every term is multiplied by such a colour adds nothing and need not be
+    /// made (the wake column and the streamers when the wake radiance is black, the sheath's shells when the
+    /// shock radiance is).
+    /// </summary>
+    public static bool IsBlack(uint packed) => (packed & ((1u << (3 * MantissaBits)) - 1u)) == 0u;
+
     /// <summary>Inverse of <see cref="PackRadiance"/>, as the shader computes it.</summary>
     public static Vector3 UnpackRadiance(uint packed)
     {

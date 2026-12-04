@@ -47,7 +47,8 @@
 //   sheath  the vehicle's hull mesh, instanced once per layer. Layer 0 is the
 //           skin (hull incandescence); layers 1..N-1 are plasma shells that
 //           stand off the windward side and end at the shoulder.
-//   wake    a generated lattice (no vertex buffers), instanced once per shell:
+//   wake    a generated lattice (no vertex buffers; the vertex index is the
+//           lattice point, see sfWakeLatticeVertex), instanced once per shell:
 //           nested ragged tubes that neck in behind the body and fade out.
 // The fragment stage reads only the phase, the flow direction, uBody.x (a
 // body radius in both draws) and uPacked.
@@ -80,6 +81,11 @@ const float SF_HEAT_SHARP = 1.75;
 const int SF_WAKE_SEGMENTS = 32;
 const int SF_WAKE_RINGS = 48;
 const int SF_WAKE_VERTEX_COUNT = SF_WAKE_SEGMENTS * SF_WAKE_RINGS * 6;
+// The lattice's points: every streamline at every ring, the first and the last
+// included. The game's draw is indexed (PlasmaPushBuilder.WakeLatticeIndices),
+// so each point is worked out once and not once for each of the six triangles
+// that meet at it.
+const int SF_WAKE_POINT_COUNT = SF_WAKE_SEGMENTS * (SF_WAKE_RINGS + 1);
 // Rings crowd toward the body, where the column changes shape fastest: ring k
 // of n sits at the share (k / n) ^ this of its streamline.
 const float SF_WAKE_CROWD = 1.7;
@@ -235,6 +241,45 @@ float sfRandom(vec3 p, float salt)
     return sfUnit(h);
 }
 
+// The weight of a lattice coordinate's fraction: level at both ends, to the
+// second derivative.
+float sfFade(float f)
+{
+    return f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+}
+
+// One layer of the lattice sfNoise3 reads: the four values round the cell `c`
+// of the layer whose hash is `layer` (sfScramble of its third lattice
+// coordinate), blended across the cell by the weights `w`. sfNoise3 is two of
+// these blended along the third coordinate, so a stage that knows a point's
+// first two coordinates before the third can work the layers out ahead: the
+// streamers' vertex stage does it for their fragment stage, which is the
+// largest part of what the effect costs (PlasmaStreamers.glsl).
+float sfNoiseLayer(ivec2 c, vec2 w, uint layer)
+{
+    uint y0 = sfScramble(uint(c.y) + layer);
+    uint y1 = sfScramble(uint(c.y + 1) + layer);
+    uint x0 = uint(c.x);
+    uint x1 = uint(c.x + 1);
+
+    float n00 = sfUnit(sfScramble(x0 + y0));
+    float n10 = sfUnit(sfScramble(x1 + y0));
+    float n01 = sfUnit(sfScramble(x0 + y1));
+    float n11 = sfUnit(sfScramble(x1 + y1));
+    return mix(mix(n00, n10, w.x), mix(n01, n11, w.x), w.y);
+}
+
+// sfNoise3 at a point whose third coordinate is already resolved: the hashes
+// of its two layers and the weight between them.
+float sfNoiseBetween(vec2 p, uint lower, uint upper, float weight)
+{
+    vec2 cell = floor(p);
+    vec2 f = p - cell;
+    vec2 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    ivec2 c = ivec2(cell);
+    return mix(sfNoiseLayer(c, w, lower), sfNoiseLayer(c, w, upper), weight);
+}
+
 // Trilinear value noise in [0,1).
 float sfNoise3(vec3 p)
 {
@@ -243,26 +288,8 @@ float sfNoise3(vec3 p)
     vec3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     ivec3 c = ivec3(cell);
 
-    uint z0 = sfScramble(uint(c.z));
-    uint z1 = sfScramble(uint(c.z + 1));
-    uint y00 = sfScramble(uint(c.y) + z0);
-    uint y10 = sfScramble(uint(c.y + 1) + z0);
-    uint y01 = sfScramble(uint(c.y) + z1);
-    uint y11 = sfScramble(uint(c.y + 1) + z1);
-    uint x0 = uint(c.x);
-    uint x1 = uint(c.x + 1);
-
-    float n000 = sfUnit(sfScramble(x0 + y00));
-    float n100 = sfUnit(sfScramble(x1 + y00));
-    float n010 = sfUnit(sfScramble(x0 + y10));
-    float n110 = sfUnit(sfScramble(x1 + y10));
-    float n001 = sfUnit(sfScramble(x0 + y01));
-    float n101 = sfUnit(sfScramble(x1 + y01));
-    float n011 = sfUnit(sfScramble(x0 + y11));
-    float n111 = sfUnit(sfScramble(x1 + y11));
-
-    float a = mix(mix(n000, n100, w.x), mix(n010, n110, w.x), w.y);
-    float b = mix(mix(n001, n101, w.x), mix(n011, n111, w.x), w.y);
+    float a = sfNoiseLayer(c.xy, w.xy, sfScramble(uint(c.z)));
+    float b = sfNoiseLayer(c.xy, w.xy, sfScramble(uint(c.z + 1)));
     return mix(a, b, w.z);
 }
 
@@ -375,7 +402,9 @@ SfVertexResult sfPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
 // streamlines around the flow axis, each a strip of SF_WAKE_RINGS quads. Every
 // streamline has its own length, so the column ends in ragged wisps, and each
 // instance is one of several nested tubes (tight bright core to wide dim
-// envelope). Draw SF_WAKE_VERTEX_COUNT vertices as a triangle list.
+// envelope). Two numberings: sfWakeLatticeVertex takes the lattice point
+// (SF_WAKE_POINT_COUNT of them, drawn with an index buffer), sfWakeVertex the
+// corner of a triangle list of SF_WAKE_VERTEX_COUNT vertices without one.
 // Column width in major radii at a distance x (major radii) behind the wake
 // station: the flow closes to a neck, then spreads slowly.
 float sfWakeWidth(float x)
@@ -485,20 +514,11 @@ SfWakePoint sfWakePoint(int line, float row, float layerIndex, float reach)
     return p;
 }
 
-SfVertexResult sfWakeVertex(int vertexIndex, float layerIndex)
+// The lattice point of streamline `line` (0..SF_WAKE_SEGMENTS-1) at ring `row`
+// (0..SF_WAKE_RINGS) of tube `layerIndex`.
+SfVertexResult sfWakePointVertex(int line, int row, float layerIndex)
 {
     SfVertexResult r;
-
-    int quad = vertexIndex / 6;
-    int corner = vertexIndex - quad * 6;
-    int ring = quad / SF_WAKE_SEGMENTS;
-    int segment = quad - ring * SF_WAKE_SEGMENTS;
-    // Two triangles per quad: (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1).
-    int du = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;
-    int dv = (corner == 2 || corner == 3 || corner == 5) ? 1 : 0;
-    int line = segment + du;
-    line -= (line / SF_WAKE_SEGMENTS) * SF_WAKE_SEGMENTS;
-    int row = ring + dv;
 
     vec3 flow = uFlowTrail.xyz;
     float major = max(uBody.x, 1.0e-3);
@@ -634,6 +654,33 @@ SfVertexResult sfWakeVertex(int vertexIndex, float layerIndex)
     return r;
 }
 
+// Lattice point `pointIndex` (0..SF_WAKE_POINT_COUNT-1): ring by ring, the
+// streamlines of one ring in order. The index buffer that makes the triangles
+// of it is PlasmaPushBuilder.WakeLatticeIndices.
+SfVertexResult sfWakeLatticeVertex(int pointIndex, float layerIndex)
+{
+    int row = pointIndex / SF_WAKE_SEGMENTS;
+    return sfWakePointVertex(pointIndex - row * SF_WAKE_SEGMENTS, row, layerIndex);
+}
+
+// Corner `vertexIndex` (0..SF_WAKE_VERTEX_COUNT-1) of the same lattice as a
+// triangle list without an index buffer: six corners to a quad, which costs
+// six times the work for the same picture. The look-dev harness draws this
+// way.
+SfVertexResult sfWakeVertex(int vertexIndex, float layerIndex)
+{
+    int quad = vertexIndex / 6;
+    int corner = vertexIndex - quad * 6;
+    int ring = quad / SF_WAKE_SEGMENTS;
+    int segment = quad - ring * SF_WAKE_SEGMENTS;
+    // Two triangles per quad: (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1).
+    int du = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;
+    int dv = (corner == 2 || corner == 3 || corner == 5) ? 1 : 0;
+    int line = segment + du;
+    line -= (line / SF_WAKE_SEGMENTS) * SF_WAKE_SEGMENTS;
+    return sfWakePointVertex(line, ring + dv, layerIndex);
+}
+
 // ---------------------------------------------------------------------------
 // Fragment stage
 // ---------------------------------------------------------------------------
@@ -653,6 +700,17 @@ vec4 sfPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam)
     float lee = clamp(flowPos.w, 0.0, 1.0);
     float s = clamp(shade.z, 0.0, 1.0);
     float skin = clamp(shade.w, 0.0, 1.0);
+    // Where nothing is added. Below, the plasma is multiplied by 1 - skin and
+    // every term of it by 1 - lee or by the trail's fade, which is 0 at lee 1;
+    // the skin's glow is multiplied by skin and every term of it by heat. So
+    // this is exactly what the rest would return, without its three noise
+    // lookups: for the skin layer over every surface the flow does not heat
+    // (the whole lee side), for a shell over a surface turned right away from
+    // the flow, and for the wake column where its outline fade is complete.
+    if ((skin == 1.0 || lee == 1.0) && (skin == 0.0 || heat == 0.0))
+    {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
     float layers = sfTuneLayers();
     vec3 shockColor = sfUnpackColor(uPacked.x);
     vec3 wakeTint = sfUnpackColor(uPacked.y);

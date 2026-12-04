@@ -2,8 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Sky Fawkes - wake column, vertex stage.
-// No vertex buffers: the lattice is generated from the vertex index. Drawn
-// instanced, one instance per nested tube; shares Plasma.frag.
+// No vertex buffers: the lattice is generated from the vertex index, which
+// is the lattice point (the draw is indexed, so each point is worked out
+// once). Drawn instanced, one instance per nested tube; shares Plasma.frag.
 
 #include "Content/SkyFawkes/PlasmaParams.glsl"
 #include "Content/SkyFawkes/PlasmaCore.glsl"
@@ -15,7 +16,7 @@ layout(location = 3) out vec3 vToCam;
 
 void main()
 {
-    SfVertexResult r = sfWakeVertex(gl_VertexIndex, float(gl_InstanceIndex));
+    SfVertexResult r = sfWakeLatticeVertex(gl_VertexIndex, float(gl_InstanceIndex));
     gl_Position = r.clip;
     vFlowPos = r.flowPos;
     vShade = r.shade;

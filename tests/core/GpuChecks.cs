@@ -71,6 +71,20 @@ public static class GpuChecks
         checks.Check(float.IsFinite(huge.X) && huge.X <= PlasmaPacking.MaxRadiance && huge.X > 0.99f * PlasmaPacking.MaxRadiance, "values above the maximum clamp to it");
         uint packed = PlasmaPacking.PackRadiance(new Vector3(1f, 0.5f, 0.25f));
         checks.Check(packed >> 27 is > 0 and <= 31 && (packed & 511u) >= 256u, "exponent in the top 5 bits, red mantissa normalised");
+
+        // A draw is left out when a colour every term of it is multiplied by is black, so the test must agree with
+        // what the shader unpacks: black exactly when all three channels are 0.
+        bool blackAgrees = PlasmaPacking.IsBlack(0u) && PlasmaPacking.IsBlack(31u << 27) && !PlasmaPacking.IsBlack(1u) && !PlasmaPacking.IsBlack(1u << 26);
+        for (double log = -9.0; log <= 5.0; log += 0.01)
+        {
+            foreach (Vector3 hue in hues)
+            {
+                uint word = PlasmaPacking.PackRadiance(hue * (float)Math.Pow(10.0, log));
+                blackAgrees &= PlasmaPacking.IsBlack(word) == (PlasmaPacking.UnpackRadiance(word) == Vector3.Zero);
+            }
+        }
+
+        checks.Check(blackAgrees, "IsBlack is true exactly for the words that unpack to (0, 0, 0), whatever their exponent");
     }
 
     private static void Tune(CheckRunner checks)
@@ -213,6 +227,37 @@ public static class GpuChecks
         checks.Check(s6.FlowTrail.W == 0f && s6.Body.X == 1e-3f && s6.Body.Y == 1e-3f && s6.Body.W == 0f && s6.FlowTrail.Z == 1f,
             "streamers: negative length clamps, axis and width floored, NaN gather gives 0, zero flow falls back to +Z");
         checks.Check(PlasmaPushBuilder.StreamerVertexCount == 48, "a streamer instance is forty-eight vertices (eight quads)");
+
+        // The wake lattice, indexed: the corner the shader's sfWakeVertex makes of vertex k without an index buffer
+        // (PlasmaCore.glsl) must be the lattice point index k names, so the triangles are the same either way.
+        int[] lattice = PlasmaPushBuilder.WakeLatticeIndices();
+        bool sameCorners = lattice.Length == PlasmaPushBuilder.WakeVertexCount;
+        var used = new bool[PlasmaPushBuilder.WakePointCount];
+        for (int k = 0; sameCorners && k < lattice.Length; k++)
+        {
+            int quad = k / 6, corner = k - quad * 6;
+            int ring = quad / PlasmaPushBuilder.WakeSegments, segment = quad - ring * PlasmaPushBuilder.WakeSegments;
+            int du = corner is 1 or 4 or 5 ? 1 : 0, dv = corner is 2 or 3 or 5 ? 1 : 0;
+            int line = (segment + du) % PlasmaPushBuilder.WakeSegments;
+            int point = (ring + dv) * PlasmaPushBuilder.WakeSegments + line;
+            sameCorners = lattice[k] == point && point < used.Length;
+            if (sameCorners) used[point] = true;
+        }
+
+        checks.Check(sameCorners && Array.TrueForAll(used, u => u),
+            $"wake lattice: {lattice.Length} indices name the corners sfWakeVertex generates, and use every one of the {used.Length} points");
+        checks.Check(PlasmaPushBuilder.WakeVertexCount == 9216 && PlasmaPushBuilder.WakePointCount == 1568,
+            "wake lattice: 32 streamlines by 48 quads is 9216 corners over 1568 points");
+
+        // A hull still glowing after the plasma has gone: the gas colours are black, and the draws that only add
+        // multiples of them are left out (PlasmaRenderer.Record).
+        PlasmaFrameParams afterglow = frame with { ShockRadiance = Vector3.Zero, WakeRadiance = Vector3.Zero };
+        checks.Check(PlasmaPacking.IsBlack(PlasmaPushBuilder.Sheath(afterglow, matrix, camera, 1f, 6).Shock)
+                     && PlasmaPacking.IsBlack(PlasmaPushBuilder.Wake(afterglow, matrix, camera, 1f, 4).Wake)
+                     && PlasmaPacking.IsBlack(PlasmaPushBuilder.Streamers(afterglow, matrix, camera, 1f, 0.5f).Wake)
+                     && !PlasmaPacking.IsBlack(PlasmaPushBuilder.Sheath(afterglow, matrix, camera, 1f, 6).Hull)
+                     && !PlasmaPacking.IsBlack(sheath.Shock) && !PlasmaPacking.IsBlack(wake.Wake) && !PlasmaPacking.IsBlack(streamers.Wake),
+            "without plasma the shock and wake colours of every draw are black and the hull's is not; with it none is");
     }
 
     private static bool Near(Vector3 actual, Vector3 expected)

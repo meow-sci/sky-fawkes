@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Brutal.ImGuiApi;
@@ -87,6 +88,54 @@ internal sealed partial class ReentryRuntime
             PeakLastSecond = Peak;
             Peak = 0.0;
             WindowStart = nowSeconds;
+        }
+    }
+
+    /// <summary>
+    /// What the hooks that run every frame cost while "Debug timings" is on, beyond the frame hook's time: the time
+    /// of the render hooks (the light hook and every view's draw hook, added up over a frame) and the memory all of
+    /// them allocate on the main thread. A frame is closed by the next frame hook.
+    /// </summary>
+    private struct HookCosts
+    {
+        /// <summary>Render hooks of the last whole frame, ms.</summary>
+        public FrameTimings Render;
+
+        /// <summary>Bytes the frame, light and draw hooks allocated in the last whole frame.</summary>
+        public long AllocatedLastFrame;
+
+        /// <summary>The same, added up since the timings were switched on, and the frames it was added up over.</summary>
+        public long AllocatedTotal;
+
+        public long Frames;
+        private long _renderTicks;
+        private long _allocated;
+        private bool _open;
+
+        /// <summary>The memory this thread has allocated so far and the time now: what <see cref="Add"/> measures from.</summary>
+        public static (long Ticks, long Bytes) Mark() => (Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread());
+
+        /// <summary>Closes the frame before, at the start of a frame hook.</summary>
+        public void NextFrame(double nowSeconds)
+        {
+            if (_open)
+            {
+                Render.Record(_renderTicks * 1000.0 / Stopwatch.Frequency, nowSeconds);
+                AllocatedLastFrame = _allocated;
+                AllocatedTotal += _allocated;
+                Frames++;
+            }
+
+            _open = true;
+            _renderTicks = 0;
+            _allocated = 0;
+        }
+
+        /// <summary>Adds one hook's cost since <paramref name="mark"/> to the frame.</summary>
+        public void Add((long Ticks, long Bytes) mark, bool render)
+        {
+            _allocated += GC.GetAllocatedBytesForCurrentThread() - mark.Bytes;
+            if (render) _renderTicks += Stopwatch.GetTimestamp() - mark.Ticks;
         }
     }
 
@@ -336,11 +385,16 @@ internal sealed partial class ReentryRuntime
         {
             _settings.DebugTimings = timings;
             _timings = default;
+            _hookCosts = default;
         }
 
-        ImGui.SetItemTooltip("Measures the per-frame update (sampling, physics, mesh upkeep).");
+        ImGui.SetItemTooltip("Measures the per-frame update (sampling, physics, mesh upkeep), the hooks that record lights and draws, and what they allocate.");
         if (_settings.DebugTimings)
+        {
             ImGui.Text($"Frame hook: {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak (1 s)");
+            ImGui.Text($"Render hooks: {_hookCosts.Render.Last:F3} ms last, {_hookCosts.Render.Average:F3} ms average, {_hookCosts.Render.PeakLastSecond:F3} ms peak (1 s)");
+            ImGui.Text($"Allocated by the hooks: {_hookCosts.AllocatedLastFrame} bytes last frame, {_hookCosts.AllocatedTotal} over {_hookCosts.Frames} frames");
+        }
 
         if (!BeginSettingsTable("##diagnostics")) return;
         try
@@ -442,6 +496,7 @@ internal sealed partial class ReentryRuntime
         _settings.PreviewEnabled = false;
         _settings.Validate();
         _timings = default;
+        _hookCosts = default;
     }
 
     /// <summary>Plain-text diagnostics for the clipboard (allocates; only on request).</summary>
@@ -478,7 +533,11 @@ internal sealed partial class ReentryRuntime
             .Append(c, $"draws last frame {_renderer.DrawsLastFrame}, submitted {_submittedThisFrame}, pipelines {_renderer.PipelineCount}; ")
             .Append(c, $"atmospheres cached {_atmospheres.Count}\n");
         if (_settings.DebugTimings)
-            text.Append(c, $"Frame hook {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak\n");
+        {
+            text.Append(c, $"Frame hook {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak\n")
+                .Append(c, $"Render hooks {_hookCosts.Render.Last:F3} ms last, {_hookCosts.Render.Average:F3} ms average, {_hookCosts.Render.PeakLastSecond:F3} ms peak; ")
+                .Append(c, $"hooks allocated {_hookCosts.AllocatedLastFrame} bytes last frame, {_hookCosts.AllocatedTotal} over {_hookCosts.Frames} frames\n");
+        }
         text.Append("Renderer: ").Append(_renderer.Failed ? "failed" : "ok").Append(", last error: ").Append(_renderer.LastError ?? "none").Append('\n');
         text.Append("Last error: ").Append(RuntimeLog.LastError ?? "none").Append('\n');
         if (_fault is not null) text.Append(_fault).Append('\n');

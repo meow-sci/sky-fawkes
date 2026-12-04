@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Brutal;
@@ -88,6 +89,11 @@ internal sealed unsafe partial class PlasmaRenderer
     private readonly List<PlasmaDrawItem> _items = new(16);
     private readonly Dictionary<PassKey, PipelineSet> _pipelines = new();
     private readonly HashSet<PlasmaGpuMesh> _meshes = new();
+
+    /// <summary>The index buffer of the wake lattice (<see cref="PlasmaPushBuilder.WakeLatticeIndices"/>), shared by
+    /// every wake draw; null until made and after a failure, and then no wake is drawn.</summary>
+    private PlasmaGpuMesh? _lattice;
+    private bool _latticeFailed;
     private ShaderReference? _sheathVertexAsset;
     private ShaderReference? _wakeVertexAsset;
     private ShaderReference? _fragmentAsset;
@@ -109,6 +115,16 @@ internal sealed unsafe partial class PlasmaRenderer
 
     /// <summary>The latched failure came from building pipelines, so new shader modules are worth one more try.</summary>
     private bool _failedInPipelines;
+
+    /// <summary>The most frames in a row that go without the check of the pipelines while nothing can be drawn
+    /// (<see cref="BeginFrame"/>): what the game changes under them, a recompiled shader or a view's target of
+    /// another format, is then taken up that many frames later at most, and before anything is drawn in any case.</summary>
+    private const int IdleCheckInterval = 8;
+
+    /// <summary>True once this frame's check of the pipelines was made.</summary>
+    private bool _pipelinesChecked;
+
+    private int _framesSinceCheck;
     private bool _lightsFailed;
     private bool _disposed;
     private int _drawsThisFrame;
@@ -128,11 +144,24 @@ internal sealed unsafe partial class PlasmaRenderer
     /// <summary>Times the pipelines were dropped because the game replaced the module of a shader asset.</summary>
     public int ShaderReloads { get; private set; }
 
+    /// <summary>How long the main thread spent starting the last mesh upload and the longest so far, ms: making the
+    /// buffers, filling the staging memory and handing the copy to the GPU. The copy itself is not waited for
+    /// (<see cref="CreateMesh"/>).</summary>
+    public double LastUploadMilliseconds { get; private set; }
+
+    public double LongestUploadMilliseconds { get; private set; }
+
     /// <summary>
     /// Main thread, outside command recording, once per frame before any <see cref="Submit"/>. Clears the draw list
     /// and makes sure the layout and the sheath, wake and spark pipelines exist for every visible plasma view's target.
     /// </summary>
-    public void BeginFrame()
+    /// <param name="mayDraw">False when nothing was submitted in the last frame, so nothing is expected to be in
+    /// this one. The check of the shader modules and of the views' targets reads some thirty objects the game has
+    /// long pushed out of the processor's caches, which is most of what a frame with nothing glowing costs; such a
+    /// frame makes it one time in <see cref="IdleCheckInterval"/> once the pipelines exist. A frame that does
+    /// submit something has always made it first (<see cref="Submit"/> makes it when this did not), so no draw is
+    /// ever recorded with pipelines that were not checked in the same frame.</param>
+    public void BeginFrame(bool mayDraw = true)
     {
         if (_disposed)
         {
@@ -143,12 +172,26 @@ internal sealed unsafe partial class PlasmaRenderer
         _drawsThisFrame = 0;
         _items.Clear();
         _viewDraws.Clear();
+        _pipelinesChecked = false;
         if (_failed && !(_failedInPipelines && ShaderAssetsChanged()))
         {
             return;
         }
 
-        // Either nothing has failed, or pipeline creation failed and the game has since recompiled a shader.
+        if (!mayDraw && !_failed && _pipelines.Count > 0 && ++_framesSinceCheck < IdleCheckInterval)
+        {
+            return;
+        }
+
+        CheckPipelines();
+    }
+
+    /// <summary>This frame's check of the pipelines: either nothing has failed, or pipeline creation failed and the
+    /// game has since recompiled a shader.</summary>
+    private void CheckPipelines()
+    {
+        _pipelinesChecked = true;
+        _framesSinceCheck = 0;
         _failed = false;
         _failedInPipelines = false;
         try
@@ -170,6 +213,16 @@ internal sealed unsafe partial class PlasmaRenderer
             return;
         }
 
+        if (!_pipelinesChecked)
+        {
+            // BeginFrame expected nothing to be drawn in this frame and left the check out.
+            CheckPipelines();
+            if (_failed)
+            {
+                return;
+            }
+        }
+
         try
         {
             _items.Add(item);
@@ -181,8 +234,11 @@ internal sealed unsafe partial class PlasmaRenderer
     }
 
     /// <summary>
-    /// Uploads a sheath mesh into device-local memory (main thread, outside command recording; waits for this upload
-    /// only). After the mesh's own vertices come <paramref name="emitterCount"/> spark emitters from
+    /// Starts the upload of a sheath mesh into device-local memory (main thread, outside command recording) and does
+    /// not wait for it: the copy is handed to the GPU, which gets to it after what it already has to do, and the mesh
+    /// is drawable from when <see cref="PlasmaGpuMesh.PollUpload"/> says the copy is done. Waiting here held the
+    /// game's main thread for as long as the GPU was busy: 0.2 to 0.6 ms as a rule and 10 to 17 ms now and then
+    /// (DESIGN 9.1). After the mesh's own vertices come <paramref name="emitterCount"/> spark emitters from
     /// <paramref name="emitterStart"/> on (<c>SparkEmitters.Append</c>), then <paramref name="streamerCount"/> streamer
     /// roots (<c>StreamerRoots.Append</c>) <paramref name="streamerSpacing"/> metres apart; no index may refer to
     /// either. Returns null on empty or invalid input or on failure, with <see cref="LastError"/> set.
@@ -234,7 +290,7 @@ internal sealed unsafe partial class PlasmaRenderer
 
         try
         {
-            return Upload(vertices, indices, emitterStart, emitterCount, streamerCount, streamerSpacing);
+            return Upload(vertices, indices, emitterStart, emitterCount, streamerCount, streamerSpacing, wait: false);
         }
         catch (Exception ex)
         {
@@ -376,6 +432,15 @@ internal sealed unsafe partial class PlasmaRenderer
             _layout = renderer.Device.CreatePipelineLayout(
                 default(ReadOnlySpan<VkDescriptorSetLayout>), new ReadOnlySpan<VkPushConstantRange>(ref range), null);
             _hasLayout = true;
+        }
+
+        if (_lattice is null && !_latticeFailed)
+        {
+            // SimpleVkMesh holds vertices too; the wake pipeline has no vertex input, so the one here is never read.
+            Span<PlasmaVertex> unread = stackalloc PlasmaVertex[1];
+            unread.Clear();
+            _lattice = Upload(unread, PlasmaPushBuilder.WakeLatticeIndices(), 1, 0, 0, 0f, wait: true);
+            _latticeFailed = _lattice is null;
         }
 
         foreach (IViewport viewport in ViewportRegistry.Views)
@@ -590,8 +655,11 @@ internal sealed unsafe partial class PlasmaRenderer
         Offset = (ByteSize32)offset,
     };
 
+    /// <param name="wait">True to wait until the copy is done, so the mesh is drawable at once (the wake's lattice,
+    /// once, while the game starts); false to leave the copy to the GPU and the staging memory with the mesh until
+    /// it is done.</param>
     private PlasmaGpuMesh? Upload(ReadOnlySpan<PlasmaVertex> vertices, ReadOnlySpan<int> indices, int emitterStart, int emitterCount,
-        int streamerCount, float streamerSpacing)
+        int streamerCount, float streamerSpacing, bool wait)
     {
         if (Program.GetRenderer() is not { } renderer)
         {
@@ -608,6 +676,7 @@ internal sealed unsafe partial class PlasmaRenderer
         StagingPool? pool = null;
         CommandBuffer commands = default;
         bool recording = false;
+        long started = Stopwatch.GetTimestamp();
         try
         {
             native = new SimpleVkMesh(renderer, vertices.Length, indices.Length, renderer.Allocator);
@@ -638,8 +707,18 @@ internal sealed unsafe partial class PlasmaRenderer
 
         try
         {
-            // Submits on the graphics queue and waits on this pool's own fence only (no device idle).
-            pool.Dispose();
+            // Submits on the graphics queue. The barrier above orders the copy before the vertex input of everything
+            // submitted to that queue afterwards.
+            if (wait)
+            {
+                // Waits on this pool's own fence only (no device idle), then frees the staging memory.
+                pool.Dispose();
+                pool = null;
+            }
+            else
+            {
+                pool.Submit();
+            }
         }
         catch (Exception ex)
         {
@@ -648,7 +727,9 @@ internal sealed unsafe partial class PlasmaRenderer
             return null;
         }
 
-        var mesh = new PlasmaGpuMesh(this, native, vertices.Length, indices.Length, emitterStart, emitterCount, streamerCount,
+        LastUploadMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        LongestUploadMilliseconds = Math.Max(LongestUploadMilliseconds, LastUploadMilliseconds);
+        var mesh = new PlasmaGpuMesh(this, native, pool, vertices.Length, indices.Length, emitterStart, emitterCount, streamerCount,
             streamerSpacing);
         _meshes.Add(mesh);
         return mesh;

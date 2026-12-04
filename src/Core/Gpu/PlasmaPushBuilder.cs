@@ -5,8 +5,19 @@ namespace SkyFawkes.Gpu;
 /// <summary>Builds the push-constant block for each of the four draws of a vehicle in one view.</summary>
 public static class PlasmaPushBuilder
 {
-    /// <summary>Vertices of the generated wake lattice (SF_WAKE_VERTEX_COUNT in PlasmaCore.glsl).</summary>
-    public const int WakeVertexCount = 32 * 48 * 6;
+    /// <summary>Streamlines round the wake column (SF_WAKE_SEGMENTS in PlasmaCore.glsl).</summary>
+    public const int WakeSegments = 32;
+
+    /// <summary>Quads along one streamline of the wake column (SF_WAKE_RINGS).</summary>
+    public const int WakeRings = 48;
+
+    /// <summary>Corners of the wake lattice's triangles, six to a quad: the index count of the wake draw
+    /// (SF_WAKE_VERTEX_COUNT).</summary>
+    public const int WakeVertexCount = WakeSegments * WakeRings * 6;
+
+    /// <summary>Points of the wake lattice: every streamline at every ring, the first and the last included
+    /// (SF_WAKE_POINT_COUNT). The vertex stage runs once for each of these, not once for each corner.</summary>
+    public const int WakePointCount = WakeSegments * (WakeRings + 1);
 
     /// <summary>Vertices per spark instance: three streaks (the spark and two shower pieces), each a quad of two
     /// triangles (SF_SPARK_VERTEX_COUNT in PlasmaSparks.glsl).</summary>
@@ -33,6 +44,37 @@ public static class PlasmaPushBuilder
     public const float StreamerLift = 0.3f;
 
     /// <summary>
+    /// The triangles of the wake lattice as indices of its points (<c>sfWakeLatticeVertex</c> in PlasmaCore.glsl:
+    /// point = ring * <see cref="WakeSegments"/> + streamline). Quad by quad, ring by ring, each quad as the two
+    /// triangles (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1) in (streamline, ring): the corners <c>sfWakeVertex</c>
+    /// generates without an index buffer, in the same order, so the triangles and the order they are blended in
+    /// are the same either way.
+    /// </summary>
+    public static int[] WakeLatticeIndices()
+    {
+        var indices = new int[WakeVertexCount];
+        int next = 0;
+        for (int ring = 0; ring < WakeRings; ring++)
+        {
+            int near = ring * WakeSegments;
+            int far = near + WakeSegments;
+            for (int segment = 0; segment < WakeSegments; segment++)
+            {
+                // The last streamline's quads close the tube on the first.
+                int beside = segment + 1 == WakeSegments ? 0 : segment + 1;
+                indices[next++] = near + segment;
+                indices[next++] = near + beside;
+                indices[next++] = far + segment;
+                indices[next++] = far + segment;
+                indices[next++] = near + beside;
+                indices[next++] = far + beside;
+            }
+        }
+
+        return indices;
+    }
+
+    /// <summary>
     /// The sheath draw: the hull mesh, instanced <paramref name="layers"/> times (skin + shells).
     /// </summary>
     /// <param name="frame">Per-vehicle frame parameters.</param>
@@ -50,7 +92,7 @@ public static class PlasmaPushBuilder
     }
 
     /// <summary>
-    /// The wake draw: <see cref="WakeVertexCount"/> generated vertices, instanced <paramref name="tubes"/> times.
+    /// The wake draw: the lattice (<see cref="WakeLatticeIndices"/>), instanced <paramref name="tubes"/> times.
     /// </summary>
     public static PlasmaPush Wake(in PlasmaFrameParams frame, in Matrix4x4 meshToClip, Vector3 cameraInMeshFrame, float radianceScale, int tubes)
     {

@@ -9,10 +9,16 @@
 
 layout(location = 0) centroid in vec4 vRibbon;
 layout(location = 1) centroid in vec4 vLane;
+layout(location = 2) flat in vec4 vBroad;
+layout(location = 3) flat in vec4 vBillowNear;
+layout(location = 4) flat in vec4 vBillowFar;
+layout(location = 5) flat in ivec2 vFrom;
+layout(location = 6) flat in uvec2 vFineLayers;
+layout(location = 7) flat in float vFineWeight;
 
 layout(location = 0) out vec4 outColor;
 
 void main()
 {
-    outColor = sfStreamerFragment(vRibbon, vLane);
+    outColor = sfStreamerFragment(vRibbon, vLane, vBroad, vBillowNear, vBillowFar, vFrom, vFineLayers, vFineWeight);
 }

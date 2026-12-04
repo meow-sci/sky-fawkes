@@ -854,6 +854,20 @@ def check_constants(root: Path, report: Reporter) -> None:
                             f"{ints['SF_WAKE_VERTEX_COUNT']}, not SF_WAKE_SEGMENTS * SF_WAKE_RINGS * 6")
         report.check(not problems, f"SF_WAKE_SEGMENTS * SF_WAKE_RINGS * 6 = {segments} * {rings} * 6 = {glsl_count} "
                      f"== PlasmaPushBuilder.WakeVertexCount ({cs_count})", "\n      ".join(problems))
+        # The wake draw is indexed: the vertex stage is handed a lattice point, the C# side builds the index buffer.
+        glsl_points = segments * (rings + 1)
+        cs_points = cs_const(root / PUSH_BUILDER_CS, "PlasmaPushBuilder", "WakePointCount")
+        problems = [] if glsl_points == cs_points else [f"GLSL {segments} * ({rings} + 1) = {glsl_points}, C# {cs_points}"]
+        if ints.get("SF_WAKE_POINT_COUNT") != glsl_points:
+            problems.append(f"SF_WAKE_POINT_COUNT = {expressions.get('SF_WAKE_POINT_COUNT')} = "
+                            f"{ints.get('SF_WAKE_POINT_COUNT')}, not SF_WAKE_SEGMENTS * (SF_WAKE_RINGS + 1)")
+        for cs_name, glsl_value in (("WakeSegments", segments), ("WakeRings", rings)):
+            cs_value = cs_const(root / PUSH_BUILDER_CS, "PlasmaPushBuilder", cs_name)
+            if cs_value != glsl_value:
+                problems.append(f"PlasmaPushBuilder.{cs_name} = {cs_value}, GLSL {glsl_value}")
+        report.check(not problems, f"SF_WAKE_POINT_COUNT = {segments} * ({rings} + 1) = {glsl_points} "
+                     f"== PlasmaPushBuilder.WakePointCount ({cs_points}); WakeSegments and WakeRings agree",
+                     "\n      ".join(problems))
     except KeyError as exc:
         report.fail(f"{CORE_GLSL} defines SF_WAKE_SEGMENTS and SF_WAKE_RINGS", f"missing {exc}")
     except (CheckError, OSError, UnicodeDecodeError) as exc:

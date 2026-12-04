@@ -322,17 +322,23 @@ internal sealed unsafe partial class PlasmaRenderer
                 }
 
                 PlasmaPush push = PlasmaPushBuilder.Sheath(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f, draw.Layers);
+                // Every term of a shell is multiplied by the shock colour. While that is black (a hull still
+                // glowing after the plasma has gone) only instance 0, the skin, adds anything.
+                int instances = PlasmaPacking.IsBlack(push.Shock) ? 1 : draw.Layers;
                 mesh.BindVertexStream(commands, MeshAttribute.Interleaved, 0);
                 mesh.BindIndices(commands);
                 commands.PushConstants(_layout, PushStages, ByteSize.Zero, push);
-                commands.DrawIndexed(mesh.IndexCount, draw.Layers, 0, 0, 0);
+                commands.DrawIndexed(mesh.IndexCount, instances, 0, 0, 0);
                 _drawsThisFrame++;
             }
         }
 
-        if (anyWake)
+        if (anyWake && _lattice?.Drawable is { } lattice)
         {
             commands.BindPipeline(VkPipelineBindPoint.Graphics, pipelines.Wake);
+            // The vertex index is the lattice point, so each point is worked out once for the six corners that meet
+            // at it. The pipeline has no vertex input; only the indices are bound.
+            lattice.BindIndices(commands);
             for (int i = 0; i < draws.Length; i++)
             {
                 ref readonly ViewDraw draw = ref draws[i];
@@ -342,8 +348,14 @@ internal sealed unsafe partial class PlasmaRenderer
                 }
 
                 PlasmaPush push = PlasmaPushBuilder.Wake(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f, draw.Tubes);
+                if (PlasmaPacking.IsBlack(push.Wake))
+                {
+                    // The column's colour is the wake colour, or the shock colour at the wake's luminance.
+                    continue;
+                }
+
                 commands.PushConstants(_layout, PushStages, ByteSize.Zero, push);
-                commands.Draw(PlasmaPushBuilder.WakeVertexCount, draw.Tubes, 0, 0);
+                commands.DrawIndexed(PlasmaPushBuilder.WakeVertexCount, draw.Tubes, 0, 0, 0);
                 _drawsThisFrame++;
             }
         }
@@ -362,6 +374,12 @@ internal sealed unsafe partial class PlasmaRenderer
                 // As the sparks below: instance k reads vertex firstInstance + k, here the roots after the emitters.
                 PlasmaPush push = PlasmaPushBuilder.Streamers(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f,
                     draw.StreamerWidth);
+                if (PlasmaPacking.IsBlack(push.Wake))
+                {
+                    // As the wake column: a streamer's colour is nothing without the wake's.
+                    continue;
+                }
+
                 mesh.BindVertexStream(commands, MeshAttribute.Interleaved, 0);
                 commands.PushConstants(_layout, PushStages, ByteSize.Zero, push);
                 commands.Draw(PlasmaPushBuilder.StreamerVertexCount, draw.Streamers, 0, firstInstance: draw.FirstRoot);

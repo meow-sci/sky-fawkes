@@ -75,7 +75,78 @@ struct SfStreamerResult
                   // random number 0..1 (how fast its pattern runs, how soon its colour relaxes)
     vec4 lane;    // xy the root's place across the flow (major semi-axes), z distance along the flow (major
                   // semi-axes), w a second random number 0..1
+    // The same for every corner of one streamer (the entry stages hand these on flat): the fragment stage's
+    // three noise patterns, as far as they can be worked out before the place along the streamer is known.
+    vec4 broad;        // sfNoiseLayer of the broad pattern for the lattice layers from.x, from.x + 1, ...
+    vec4 billowNear;   // the same for the billow pattern, layers from.y ..
+    vec4 billowFar;    // .. and the four after them
+    ivec2 from;        // the first lattice layer of each table: where the root lies
+    uvec2 fineLayers;  // the fine pattern's third coordinate is the streamer's own: the hashes of its two layers
+    float fineWeight;  // and the weight between them
 };
+
+// Where the fragment stage reads its patterns. Two of the three are fixed across a streamer and stream along it:
+// their first two coordinates are the root's, the third is the place along the streamer less the scroll. Their
+// lattice layers are therefore the same for every pixel of the streamer, and the vertex stage blends each layer
+// once (sfNoiseLayer) instead of every pixel hashing its eight lattice points: SF_STREAMER_BROAD_LAYERS of the
+// broad pattern and SF_STREAMER_BILLOW_LAYERS of the billow, from the layer the root lies in, which covers a
+// streamer 13 major semi-axes long (the longest are 12.5 at a trail-length setting of 2). A pixel past the
+// tables works its noise out in full, as every pixel used to.
+const float SF_STREAMER_BROAD_ACROSS = 2.6;
+const float SF_STREAMER_BROAD_SHIFT = 17.0;
+const float SF_STREAMER_BROAD_ALONG = 0.22;
+const float SF_STREAMER_BILLOW_ACROSS = 1.3;
+const float SF_STREAMER_BILLOW_SHIFT = 5.0;
+const float SF_STREAMER_BILLOW_ALONG = 0.4;
+const float SF_STREAMER_FINE_OWN = 29.0;
+const int SF_STREAMER_BROAD_LAYERS = 4;
+const int SF_STREAMER_BILLOW_LAYERS = 8;
+
+// How fast a streamer's patterns run along it: each at its own speed.
+float sfStreamerScroll(float own)
+{
+    return sfPhase() * mix(1.25, 0.75, own);
+}
+
+// sfNoise3(whole), where whole.z = along and the vertex stage has blended the lattice layers `from`, `from` + 1,
+// .. of the cell whole.xy lies in.
+float sfStreamerLayered(vec4 layers, int from, float along, vec3 whole)
+{
+    float cell = floor(along);
+    int at = int(cell) - from;
+    if (at >= 0 && at <= SF_STREAMER_BROAD_LAYERS - 2)
+    {
+        return mix(layers[at], layers[at + 1], sfFade(along - cell));
+    }
+    return sfNoise3(whole);
+}
+
+float sfStreamerLayered(vec4 near, vec4 far, int from, float along, vec3 whole)
+{
+    float cell = floor(along);
+    int at = int(cell) - from;
+    if (at >= 0 && at <= SF_STREAMER_BILLOW_LAYERS - 2)
+    {
+        float layers[8] = float[8](near.x, near.y, near.z, near.w, far.x, far.y, far.z, far.w);
+        return mix(layers[at], layers[at + 1], sfFade(along - cell));
+    }
+    return sfNoise3(whole);
+}
+
+// Four layers of the lattice from `from` on, blended at `across` (what sfNoise3 does first with a point's first two
+// coordinates).
+vec4 sfStreamerLayers(vec2 across, int from)
+{
+    vec2 cell = floor(across);
+    vec2 f = across - cell;
+    vec2 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    ivec2 c = ivec2(cell);
+    return vec4(
+        sfNoiseLayer(c, w, sfScramble(uint(from))),
+        sfNoiseLayer(c, w, sfScramble(uint(from + 1))),
+        sfNoiseLayer(c, w, sfScramble(uint(from + 2))),
+        sfNoiseLayer(c, w, sfScramble(uint(from + 3))));
+}
 
 // The k-th random number in [0,1) of a streamer.
 float sfStreamerRandom(uint h, uint k)
@@ -120,6 +191,12 @@ SfStreamerResult sfStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     r.clip = SF_STREAMER_CLIPPED;
     r.ribbon = vec4(0.0);
     r.lane = vec4(0.0);
+    r.broad = vec4(0.0);
+    r.billowNear = vec4(0.0);
+    r.billowFar = vec4(0.0);
+    r.from = ivec2(0);
+    r.fineLayers = uvec2(0u);
+    r.fineWeight = 0.0;
 
     vec3 flow = uFlowTrail.xyz;
     float leaving = sfStreamerLeaving(normal, flow, expPos, expNeg);
@@ -200,13 +277,29 @@ SfStreamerResult sfStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     r.clip = uModelToClip * vec4(world, 1.0);
     r.ribbon = vec4(across, t, brightness, own);
     r.lane = vec4(place, (startAlong + run) / major, other);
+
+    // The fragment stage's patterns (sfStreamerFragment), as far as they are the same for the whole streamer.
+    float scroll = sfStreamerScroll(own);
+    float rootAlong = startAlong / major;
+    r.from = ivec2(
+        int(floor(rootAlong * SF_STREAMER_BROAD_ALONG - scroll * SF_STREAMER_BROAD_ALONG)),
+        int(floor(rootAlong * SF_STREAMER_BILLOW_ALONG - scroll * SF_STREAMER_BILLOW_ALONG)));
+    r.broad = sfStreamerLayers(place * SF_STREAMER_BROAD_ACROSS + own * SF_STREAMER_BROAD_SHIFT, r.from.x);
+    vec2 billowAcross = place * SF_STREAMER_BILLOW_ACROSS + own * SF_STREAMER_BILLOW_SHIFT;
+    r.billowNear = sfStreamerLayers(billowAcross, r.from.y);
+    r.billowFar = sfStreamerLayers(billowAcross, r.from.y + 4);
+    float fineOwn = own * SF_STREAMER_FINE_OWN;
+    float fineCell = floor(fineOwn);
+    r.fineLayers = uvec2(sfScramble(uint(int(fineCell))), sfScramble(uint(int(fineCell) + 1)));
+    r.fineWeight = sfFade(fineOwn - fineCell);
     return r;
 }
 
 // Additive radiance of a streamer (rgb; alpha unused): white-hot at the shock-layer colour where it leaves the
 // hull, relaxing to the wake colour and deepening as it cools, soft across, broken into filaments that stream
 // along it and fraying into wisps toward the tip.
-vec4 sfStreamerFragment(vec4 ribbon, vec4 lane)
+vec4 sfStreamerFragment(vec4 ribbon, vec4 lane, vec4 broadLayers, vec4 billowNear, vec4 billowFar, ivec2 from,
+    uvec2 fineLayers, float fineWeight)
 {
     float across = clamp(ribbon.x, -1.0, 1.0);
     float t = clamp(ribbon.y, 0.0, 1.0);
@@ -218,11 +311,19 @@ vec4 sfStreamerFragment(vec4 ribbon, vec4 lane)
     vec3 wakeTint = sfUnpackColor(uPacked.y);
 
     // The pattern is fixed to the ribbon across it and streams along it, each streamer at its own speed.
-    float scroll = sfPhase() * mix(1.25, 0.75, own);
+    float scroll = sfStreamerScroll(own);
     float sigma = lane.z;
-    float broad = sfNoise3(vec3(lane.xy * 2.6 + own * 17.0, sigma * 0.22 - scroll * 0.22));
-    float fine = sfNoise3(vec3(across * 1.6 + lane.w * 41.0, sigma * 0.4 - scroll * 0.4, own * 29.0));
-    float billow = sfNoise3(vec3(lane.xy * 1.3 + own * 5.0, sigma * 0.4 - scroll * 0.4));
+    // Each is sfNoise3 at the point written out here; the vertex stage has done the part of it that is the same
+    // for the whole streamer (sfStreamerVertex).
+    float broadAlong = sigma * SF_STREAMER_BROAD_ALONG - scroll * SF_STREAMER_BROAD_ALONG;
+    float broad = sfStreamerLayered(broadLayers, from.x, broadAlong,
+        vec3(lane.xy * SF_STREAMER_BROAD_ACROSS + own * SF_STREAMER_BROAD_SHIFT, broadAlong));
+    // vec3(across * 1.6 + lane.w * 41.0, sigma * 0.4 - scroll * 0.4, own * SF_STREAMER_FINE_OWN)
+    float fine = sfNoiseBetween(vec2(across * 1.6 + lane.w * 41.0, sigma * 0.4 - scroll * 0.4),
+        fineLayers.x, fineLayers.y, fineWeight);
+    float billowAlong = sigma * SF_STREAMER_BILLOW_ALONG - scroll * SF_STREAMER_BILLOW_ALONG;
+    float billow = sfStreamerLayered(billowNear, billowFar, from.y, billowAlong,
+        vec3(lane.xy * SF_STREAMER_BILLOW_ACROSS + own * SF_STREAMER_BILLOW_SHIFT, billowAlong));
     float surge = clamp((billow - 0.5) * 2.4 + 0.5, 0.0, 1.0);
     float filament = 1.0 - abs(2.0 * fine - 1.0);
     filament *= filament;

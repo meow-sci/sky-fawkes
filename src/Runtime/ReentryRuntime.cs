@@ -76,6 +76,7 @@ internal sealed partial class ReentryRuntime : IDisposable
     private int _submittedThisFrame;
     private ControlledDiagnostics _diagnostics;
     private FrameTimings _timings;
+    private HookCosts _hookCosts;
 
     internal ReentryRuntime(string directory)
     {
@@ -119,7 +120,9 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal void Frame(double dtPlayer)
     {
         if (!_ready || _shutDown || _disposed) return;
-        long started = _settings.DebugTimings ? Stopwatch.GetTimestamp() : 0;
+        bool timed = _settings.DebugTimings;
+        (long Ticks, long Bytes) mark = timed ? HookCosts.Mark() : default;
+        if (timed) _hookCosts.NextFrame(mark.Ticks / (double)Stopwatch.Frequency);
         try
         {
             _autosaver.Observe(_settings, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
@@ -142,11 +145,14 @@ internal sealed partial class ReentryRuntime : IDisposable
                 return;
             }
 
-            _renderer.BeginFrame();
+            // What the last frame submitted is the best guess at this one. A hull that only cools keeps its effect
+            // for minutes and submits nothing; the first submission after such frames makes the check itself.
+            _renderer.BeginFrame(mayDraw: _submittedThisFrame > 0);
             _drawListDirty = false;
             _submittedThisFrame = 0;
             if (_renderer.Failed) return;
 
+            _meshes.AdoptUploads(_renderer);
             UpdateVehicles(dt, simulationDt, Universe.IsPaused());
             _animationStep = 0.0;
             _meshes.Pump(_renderer);
@@ -158,7 +164,11 @@ internal sealed partial class ReentryRuntime : IDisposable
         }
         finally
         {
-            if (started != 0) _timings.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+            if (timed)
+            {
+                _timings.Record(Stopwatch.GetElapsedTime(mark.Ticks).TotalMilliseconds, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+                _hookCosts.Add(mark, render: false);
+            }
         }
     }
 
@@ -201,9 +211,15 @@ internal sealed partial class ReentryRuntime : IDisposable
 
     private void UpdateVehicle(Vehicle vehicle, bool controlled, double dt, double simulationDt, bool paused)
     {
+        // Every vehicle of the star system comes through here in every frame. One that is not flown, has no effect
+        // and either stands on something or is above its body's atmosphere (or round a body without one) needs
+        // nothing: Sample would answer GroundContact or NoAtmosphere and the next test would return.
+        VehicleEffect? effect = null;
+        if (_effects.Count > 0) _effects.TryGet(vehicle, out effect);
+        if (!controlled && effect is null && FlightSampler.NotFlyingInAir(vehicle)) return;
+
         bool preview = controlled && _settings.PreviewEnabled;
         FlightStatus status = FlightSampler.Sample(vehicle, out FlightSample sample);
-        _effects.TryGet(vehicle, out VehicleEffect? effect);
         if (controlled) BeginDiagnostics(vehicle, status, in sample, preview);
         if (effect is not null && effect.WasPreview && !preview)
         {
@@ -271,7 +287,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         QualityProfile quality = _settings.QualityProfile;
         _meshes.Track(effect, vehicle, quality.BakeResolution, _renderer);
 
-        Vector3 target = preview ? PreviewFlowDirection(in sample) : Downstream(sample.AirVelocityAsmb);
+        Vector3 target = preview ? PreviewFlowDirection(vehicle, in sample) : Downstream(FlightSampler.AirVelocityAsmb(vehicle, in sample));
         effect.SmoothFlow(target, dt);
 
         // Geometry: the baked plasma mesh (sheath and wake) or the bounding box (wake only).
@@ -405,9 +421,9 @@ internal sealed partial class ReentryRuntime : IDisposable
     /// ENU body frame, KSA/VehicleReferenceFrameEx.cs:57-87 with Vehicle.BODY2UPFRAME = diag(1,-1,-1)): +X is the nose,
     /// +Z the belly (down in level flight). Air moves past a vehicle opposite to the way it travels.
     /// </summary>
-    private Vector3 PreviewFlowDirection(in FlightSample sample) => _settings.PreviewFlow switch
+    private Vector3 PreviewFlowDirection(Vehicle vehicle, in FlightSample sample) => _settings.PreviewFlow switch
     {
-        PreviewFlow.Velocity when sample.AirSpeed > MinPreviewVelocity => Downstream(sample.AirVelocityAsmb),
+        PreviewFlow.Velocity when sample.AirSpeed > MinPreviewVelocity => Downstream(FlightSampler.AirVelocityAsmb(vehicle, in sample)),
         PreviewFlow.TailFirst => Vector3.UnitX,
         PreviewFlow.BellyFirst => -Vector3.UnitZ,
         _ => -Vector3.UnitX,
@@ -501,14 +517,31 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal void SubmitLights()
     {
         if (!_ready || _shutDown || !_settings.Enabled || !_settings.CastLight || _submittedThisFrame == 0 || InEditor) return;
+        if (!_settings.DebugTimings)
+        {
+            _renderer.SubmitLights();
+            return;
+        }
+
+        (long Ticks, long Bytes) mark = HookCosts.Mark();
         _renderer.SubmitLights();
+        _hookCosts.Add(mark, render: true);
     }
 
     /// <summary><c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix.</summary>
     internal void Draw(IViewport viewport, CommandBuffer commandBuffer, bool useCustomRenderPass)
     {
-        if (!_ready || _shutDown || !_settings.Enabled) return;
+        // Nothing was submitted in most frames of a game: this is all the hook then does, once for every view.
+        if (!_ready || _shutDown || !_settings.Enabled || _submittedThisFrame == 0) return;
+        if (!_settings.DebugTimings)
+        {
+            _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
+            return;
+        }
+
+        (long Ticks, long Bytes) mark = HookCosts.Mark();
         _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
+        _hookCosts.Add(mark, render: true);
     }
 
     /// <summary>Forgets everything tied to the current world (<c>Program.OnGameLoaded</c> postfix, system change).
