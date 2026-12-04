@@ -2,7 +2,8 @@
 """Validate the falling-star repository (--source, the default) and the staged mod folder (--stage).
 
 --source checks mod.toml, the csproj version and assembly name, the asset XML path references, that src/Core
-stays free of game and loader references.
+stays free of game and loader references, and that no compiled binary (the game's DLLs above all, which are not
+ours to distribute) is tracked or about to be.
 --stage [DIR] checks the folder written by `dotnet build FallingStar.slnx -c Release`
 (default artifacts/stage/falling-star): the exact package allowlist, one managed DLL, and Assets/ mirroring the
 source byte for byte.
@@ -17,6 +18,7 @@ import ast
 import json
 import re
 import struct
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
@@ -194,10 +196,42 @@ def check_core_purity(root: Path, report: Reporter) -> None:
                  "\n      ".join(problems) or "no files under src/Core")
 
 
+def committable_files(root: Path) -> list[str] | None:
+    """Every file git tracks or would add (untracked and not ignored), or None outside a git checkout."""
+    try:
+        listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                 capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return sorted(name for name in listing.decode("utf-8", "replace").split("\0") if name)
+
+
+def check_no_binaries(root: Path, report: Reporter) -> None:
+    """The game's assemblies are proprietary and the loader's are someone else's: the build reads them from where
+    they are installed, and none is ever copied into the repository. Nothing else compiled belongs in it either."""
+    names = committable_files(root)
+    if names is None:
+        report.check(True, "no compiled binary in the repository: not a git checkout, nothing to list")
+        return
+    found = []
+    for name in names:
+        path = root / name
+        if name.lower().endswith(BINARY_SUFFIXES):
+            found.append(name)
+        elif path.is_file():
+            with path.open("rb") as stream:
+                if stream.read(2) == b"MZ":
+                    found.append(f"{name} (a PE image under another name)")
+    report.check(not found, f"no compiled binary among the {len(names)} files git tracks or would add "
+                 f"({', '.join(BINARY_SUFFIXES)}, or a PE image): the game's DLLs are never copied in",
+                 "\n      ".join(found))
+
+
 def validate_source(root: Path, report: Reporter) -> None:
     manifest = check_manifest_and_project(root, report)
     check_asset_xml(root, manifest, "source", report)
     check_core_purity(root, report)
+    check_no_binaries(root, report)
 
 
 def is_managed_pe(data: bytes) -> bool:

@@ -53,8 +53,25 @@ measured from recordings, is in `docs/reference/`.
 - Test vehicles are designs under `tests/game/vehicles` (a folder with `vehicle.xml`, or a bare `.xml` file); a
   deploy installs them and `vehicle.spawn` launches one. `tests/game/scenarios/launched-design.json` is the
   pattern for a test against a particular vehicle: copy it and change the design's name.
+- Two large craft of stock parts are kept there for the shapes the launcher does not have: `flexo-1i` (63 m long
+  and 57 m across) and `purrpose-two-1a` (a station of 4310 parts; give its `vehicle.spawn` `--timeout-ms 300000`).
+  A design must use stock parts only: the test instance loads no mod but this one and the harness's bridge.
 - A new scenario is checked without the game by `harness/ksa-agent run <file> --check`, then run once with
   `--continue-on-error` to see every expectation's actual value; set the ranges from those.
+
+## What lives in this repository
+
+- Everything a check or a test in the game needs is in this repository: vehicle designs and scenarios under
+  `tests/game/`, reference stills under `docs/reference/`. A file a test needs is copied in, never read from a
+  folder above or beside the repository, and no tracked file names such a folder.
+- The one exception is the game's assemblies for the build, found the way purr2d2 finds them: `KSAFolder` in a
+  git-ignored `Local.Build.props`, else `KSA_DLL_DIR`, else a `ksa-game-assemblies` checkout beside this
+  repository (`../ksa-game-assemblies/current/dll`).
+- Where the game itself is installed is a fact about the machine: `game.path` in the git-ignored
+  `ksa-agent.local.json`, or `KSA_GAME_DIR` (`harness/docs/HARNESS.md`).
+- Nothing of the game's is ever copied in: no game or loader DLL, no decompiled source file, no game content. The
+  game is proprietary and not ours to distribute. `tools/validate.py --source` fails when a compiled binary is
+  tracked or about to be; builds leave their copies under the ignored `artifacts/`, `bin/` and `obj/` only.
 
 ## Finishing work
 
