@@ -13,6 +13,13 @@ measured from recordings, is in `docs/reference/`.
 - Hooks are Harmony prefixes and postfixes only, never transpilers. Every hook body is wrapped in `try`/`catch`, so
   no exception reaches the game loop. When a hook target changes, update the target table in
   `tools/inspect_host.cs` in the same change.
+- The three hooks that run in every frame (frame, lights, draw) allocate nothing once warm, wait for nothing (no
+  worker, no GPU fence), and cost about 2 microseconds together while nothing glows. Every vehicle of the star
+  system passes through the frame hook, so what a vehicle that will not glow costs is one or two reads.
+  `tests/game/scenarios/hook-cost.json` holds this; run it after a change to anything those hooks call.
+- `tests/core/OriginalGeometry.cs` keeps the routines that a faster one replaced, and the checks want the same
+  bytes from both. A change to what such a routine does (not only how fast) is made to its copy as well, or its
+  check is retired with it.
 
 ## Shaders
 
@@ -22,7 +29,11 @@ measured from recordings, is in `docs/reference/`.
   `#include "Content/SkyFawkes/<file>.glsl"`, and a shared file includes a sibling by its bare name.
 - Every file containing an `#include` declares `#extension GL_GOOGLE_include_directive : require` before it.
 - The push-constant block and `PlasmaPush`, the vertex inputs and `PlasmaVertex`, and the constants shared with C#
-  change together; `tools/check_shaders.py` compares them.
+  change together; `tools/check_shaders.py` compares them. The wake's lattice is among them: the game draws it
+  with the index buffer `PlasmaPushBuilder.WakeLatticeIndices` (`sfWakeLatticeVertex`), the look-dev harness
+  `tools/preview` without one (`sfWakeVertex`), and both must name the same points.
+- A value passed from a vertex stage to a fragment stage is declared `centroid` and clamped where it is read, or
+  it is `flat` (`docs/DESIGN.md` 6, interpolation overshoot).
 
 ## Testing in the game
 
@@ -66,6 +77,16 @@ measured from recordings, is in `docs/reference/`.
   `tests/game/scenarios/mods-menu.json` does this for the mod's own menu; run it after a change to the menu.
 - A new scenario is checked without the game by `harness/ksa-agent run <file> --check`, then run once with
   `--continue-on-error` to see every expectation's actual value; set the ranges from those.
+- What the effect costs is judged by the game's frame time. Make the GPU the limit (`call window.set width=2560
+  height=1052` on a display of twice that in pixels), hold the vehicle and pause, then alternate the two states
+  being compared eight times or so, `call bridge.frameTimes frames=240 uncapped=true` after each, and take the
+  median of the differences: one reading drifts by more than the difference sought whenever anything else uses
+  the machine. Two shader versions are alternated by copying files into the instance and `shader.reload`; the
+  effect against no effect by `skyfawkes.settings enabled=`. The main thread's share is in `skyfawkes.state`
+  with `debugTimings` on: `frameHookMilliseconds`, `renderHooksMilliseconds`, `hooksAllocatedBytes`. A change
+  made for speed is kept only when a measurement of this kind shows it, and must leave the picture as it was:
+  compare full-size pictures of the same paused frame pixel for pixel, against the difference two pictures of
+  the same shaders show (`docs/DESIGN.md` 9.1, the performance pass, has the method and the figures).
 
 ## What lives in this repository
 

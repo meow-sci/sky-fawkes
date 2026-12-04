@@ -56,7 +56,10 @@ vertex shader does all the shaping:
 
 **Wake.** Two draws: the *streamers*, which are the gas leaving the hull's own surfaces (below), and the *column*,
 which is the trail they merge into. The column is a lattice generated in the vertex shader from the vertex index
-(no vertex buffers), 32 streamlines around by 48 rings along, drawn instanced once per nested tube. Its cross-section is the hull's outline seen along the
+(no vertex buffers), 32 streamlines around by 48 rings along, drawn instanced once per nested tube. The vertex
+index is the lattice point (1568 of them) and one index buffer, shared by every wake draw, makes the 9216 triangle
+corners of them (`PlasmaPushBuilder.WakeLatticeIndices`), so a point is worked out once and not once for each of
+the six corners that meet at it. Its cross-section is the hull's outline seen along the
 flow, approximated by an ellipse; it starts where the hull ends for each streamline (below), necks in about a
 diameter behind it (to 0.55 of the body's width, `SF_WAKE_NECK`), then spreads slowly and frays into wisps of different lengths. This is the part that reads as
 a falling star from a distance.
@@ -199,6 +202,18 @@ and reads it through the sheath's vertex stream bound at instance rate, as the s
 - *Colour and motion.* The column's: the shock-layer colour at the wake's luminance where it leaves, relaxing to
   the wake colour and deepening as it cools; filaments that stream along it at the phase rate, each streamer at
   its own speed, and fraying into wisps toward the tip.
+- *Where the noise is worked out.* The fragment stage reads three noise patterns, and they were most of what the
+  whole effect cost: 42 integer hashes for every pixel a ribbon covers, and ribbons lie many deep. Two of the
+  three (the broad pattern and the billow) are fixed across a streamer and stream along it: two of their three
+  coordinates are the root's, the same for every pixel of the streamer. `sfNoise3` is a blend, along its third
+  coordinate, of lattice layers each blended over the first two (`sfNoiseLayer`), so the vertex stage blends the
+  layers a streamer can reach (four of the broad pattern, eight of the billow, from the layer its root lies in:
+  13 major semi-axes of streamer, and the longest are 12.5) and hands them to the fragment stage as `flat`
+  varyings; a pixel only blends the two layers it lies between. The third pattern varies across the ribbon, but
+  its third coordinate is the streamer's own number, so the vertex stage hashes its two layers and a pixel does
+  the rest (`sfNoiseBetween`). A pixel past the tables works its noise out in full, as before. Twelve hashes a
+  pixel are left of the 42. The values are the same function of the same numbers; what can differ is the last
+  bit of a sum (9.1 has the count of pixels this moves).
 
 Every number is a named constant at the top of `PlasmaStreamers.glsl`, except the width, length and brightness
 rules, which are in `LookTuning` and `PlasmaPushBuilder`, and the wall rule's, which are in `StreamerRoots`.
@@ -321,7 +336,9 @@ sparks and the streamers):
 | 2 | 24 | `R8G8B8A8_UNORM` | Flow exposure toward +X, +Y, +Z; sharpness |
 | 3 | 28 | `R8G8B8A8_UNORM` | Flow exposure toward -X, -Y, -Z; reserved (255) |
 
-Indices are 32-bit. The wake draw has no vertex input: `Draw(PlasmaPushBuilder.WakeVertexCount, tubes, 0, 0)`.
+Indices are 32-bit. The wake draw has no vertex input, only an index buffer of its own, which the renderer makes
+once (`PlasmaPushBuilder.WakeLatticeIndices`, 9216 indices over 1568 lattice points):
+`DrawIndexed(PlasmaPushBuilder.WakeVertexCount, tubes, 0, 0, 0)`.
 
 **Appended emitters.** `SparkEmitters.Append` adds up to 256 copies of hull vertices after the mesh's own vertices
 in the same vertex buffer; no index refers to them, so the sheath never draws them. The plasma mesh records where
@@ -389,14 +406,23 @@ numbers.
 All of this is on the main thread except the mesh bake.
 
 1. **Frame hook** (`Program.OnFrameEditor(double)` postfix), outside command recording:
-   1. `PlasmaRenderer.BeginFrame()`: clear the draw list, make sure pipelines exist for every visible view target.
-   2. For every vehicle in `Program.VehiclesInFrame`: sample the flight state (5.2), evaluate the entry model
+   1. `PlasmaRenderer.BeginFrame(mayDraw)`: clear the draw list, make sure pipelines exist for every visible view
+      target. After a frame that submitted nothing that check is made in one frame of eight (6, *Pipelines*).
+   2. Hand every mesh whose copy the GPU has finished to its effect and retire the mesh it replaces (5.1).
+   3. For every vehicle in `Program.VehiclesInFrame`: sample the flight state (5.2), evaluate the entry model
       (section 4), update the vehicle's effect state (smoothing, wall temperature, phase), keep its plasma mesh
-      current (5.1), and submit a draw item if anything is visible.
-   3. Collect finished mesh bakes, upload them, retire replaced meshes.
+      current (5.1), and submit a draw item if anything is visible. That list is every vehicle of the star
+      system, so the order of the tests is for the ones that will not glow: a vehicle that is not flown, has no
+      effect and either touches the ground or is outside an atmosphere returns before anything is sampled, and
+      one that is slow with a cold wall returns before the entry model.
+   4. Collect finished mesh bakes and start their uploads.
+
+   With nothing glowing the whole hook takes about 2 microseconds and allocates nothing (9.1); the scenario
+   `hook-cost.json` holds it to that.
 2. **Light hook** (`Program.UpdateRenderingResources(int)` prefix): optional point lights per glowing vehicle.
 3. **Draw hook** (`SuperMeshRenderSystem.RenderTranslucencyPass(IViewport viewport, CommandBuffer commandBuffer,
-   bool useCustomRenderPass)` postfix), inside the frame's command buffer: for each view, cull and draw.
+   bool useCustomRenderPass)` postfix), inside the frame's command buffer: for each view, cull and draw. In a
+   frame with nothing submitted the light and draw hooks return at their first test.
 4. **Shutdown** (`Program.Dispose()` prefix): wait for the device to idle, destroy pipelines, layout and meshes.
 
 ## 4. Entry model (`src/Core/Physics`, pure)
@@ -516,9 +542,17 @@ tripled its wake.
   mesh until the new one is ready. Drop it when the vehicle is disposed.
 - On change, copy positions and triangulate solids and sheets on the main thread (cheap), then bake on a worker:
   `PlasmaMeshBuilder.Build(positions, solidIndices, sheetIndices, options)` (welding, sheet slabs, refinement,
-  rounding, smooth normals, sharpness), `FlowExposureBaker.Bake`, `PlasmaVertexPacker.Pack`, `SparkEmitters.Append` and
-  `StreamerRoots.Append` (2.3). At most two bakes run at once; a newer mesh cancels an older bake of the same
-  vehicle.
+  rounding, smooth normals, sharpness), `FlowExposureBaker.Bake`, `PlasmaVertexPacker.Pack`, `SparkEmitters.Select` and
+  `StreamerRoots.Append` (2.3), which writes the mesh's vertices, the emitters and the roots into one array. At
+  most two bakes run at once; a newer mesh cancels an older bake of the same vehicle.
+- What the bake spends its time on was reworked without changing a byte of what it makes. The wall search of the
+  streamer roots (`StreamerRoots.ShutWalls`) takes the triangles in runs of 32 and passes over a run whose joint
+  box misses the root's cube; the triangles of every other run are tested and sampled in their own order, as
+  before. Refinement notes which edges of each triangle are split while it measures them, where it used to look
+  every edge up again twice. Rounding sorts each vertex's short list of neighbours on its own, where it sorted
+  all the directed edges together. `tests/core/OriginalGeometry.cs` keeps the routines these replaced, and the
+  checks run old and new on the same input and want the same bytes; a change to what one of them does is made
+  to its copy as well. In the game `flexo-1i` now bakes in 71 to 74 ms where it took 122 to 125 (9.1).
 - Refinement splits every edge longer than 8 % of the mesh's rough radius, with that limit kept within 0.25 to
   1 m (`PlasmaMeshOptions.ForBounds`), and stops before 40 000 triangles. The upper limit matters for large
   craft: the sheath displaces vertices, so with 5 m edges (what 8 % gave a 63 m craft) its shells were a few flat
@@ -539,14 +573,29 @@ tripled its wake.
   sharp rims the mesh had right: on plain eight-sided tanks 6 to 20 m across, full strength moves the surface
   4 to 10 cm on average and pulls the end rims 0.3 m inside, where the visible hull hides the skin layer and
   the tightest shells. Panels 3.5 m wide are themselves 0.3 m off a round hull, which is where the two errors
-  meet. `skyfawkes.state` reports `meshPanel` and `meshRounding`. Rounded, `flexo-1i` bakes in about 120 ms.
-- The finished bake is uploaded on the main thread in the frame hook (`PlasmaRenderer.CreateMesh`) and the old
-  GPU mesh is retired through the game's `RetiredResourceQueue`.
+  meet. `skyfawkes.state` reports `meshPanel` and `meshRounding`. Rounded, `flexo-1i` baked in about 120 ms, and
+  bakes in 71 to 74 ms since the bake's searches were reworked (above).
+- The upload of a finished bake is started on the main thread in the frame hook (`PlasmaRenderer.CreateMesh`)
+  and not waited for: the copy is handed to the GPU with the staging memory it reads, and the effect goes on
+  drawing what it drew. At the start of each later frame `PlasmaMeshes.AdoptUploads` asks, without waiting,
+  whether the copy is done (`PlasmaGpuMesh.PollUpload`); when it is, the effect gets the mesh and the one it
+  replaces is retired through the game's `RetiredResourceQueue`, before that frame's draw list is made. As a
+  rule that is the next frame, the frame the mesh was first drawn in when the upload was waited for. Waiting held
+  the main thread for as long as the GPU was busy with what it already had: 0.2 to 0.6 ms as a rule, and 10 to
+  17 ms three times in some 45 uploads, each the first after a craft was launched (9.1). Because the swap now
+  happens before the draw list is made, a rebake no longer leaves one frame in which the old mesh is already
+  retired and the vehicle is drawn with its wake column alone. `skyfawkes.state` reports
+  `meshBakes.uploadFrames` (frames from the start of an upload to its mesh being handed over, last and longest)
+  and `renderer.uploadMilliseconds` (what starting it cost the main thread).
 - Each frame `FlowFootprintCalculator.Compute(mesh, flow, exposure)` gives the cross radius, front extent,
   bounding ellipse, wake station, the slant of the sheltered side (2), frontal area and bluntness for the current
   flow direction, from which the body
   radius and wake scale of 4.4 follow. It is recomputed only
-  when the smoothed flow direction has turned by more than half a degree.
+  when the smoothed flow direction has turned by more than half a degree. That is on the main thread and takes
+  three passes over the vertices, so a tumbling craft of many parts pays for it in most frames: 0.20 to 0.22 ms
+  for the 19 000 vertices of `flexo-1i` (9.1). The first pass keeps where each vertex lies in the flow's frame
+  for the other two, in an array borrowed from the pool; every sum adds the same terms in the same order, and a
+  check compares the result with the routine it replaced, bit for bit.
 - While no plasma mesh exists (first frames, colliderless vehicles, failed builds) the vehicle gets a wake only,
   with the footprint of its bounding box (`Vehicle.BoundingBoxHalfExtentsAsmb` about
   `Props.GeometricCenterAsmb`).
@@ -567,7 +616,12 @@ Per `research/atmosphere-data.md`, "Recommended data path":
   `Mixture.ComputeSpeedOfSound(T)`.
 - Air-relative velocity `vehicle.GetSurfaceVelocityCci()`, rotated to assembly axes
   (`.Transform(body.GetCci2Cce()).Transform(vehicle.Body2Cce.Inverse())`). The flow direction is its negation,
-  normalised, low-pass filtered (0.1 s).
+  normalised, low-pass filtered (0.1 s). The sample keeps the velocity in the body's inertial axes and its
+  length; the rotation is done only for a vehicle that has passed the speed test
+  (`FlightSampler.AirVelocityAsmb`).
+- A vehicle that is not the controlled one and has no effect is asked only whether it touches ground or water
+  (one field) or is outside an atmosphere (`FlightSampler.NotFlyingInAir`: the tests of the sample on the same
+  values, the cheapest first) before anything else is read.
 - Mixture components from `atm.Mixture.Components` (`component.Gas.Substance.Id`, `MoleFraction`); the
   per-mixture constants are cached by `Mixture.Id` and cleared when a game is loaded.
 - Vehicles in ground contact are skipped.
@@ -635,15 +689,19 @@ window that shows the fault can be opened again.
 sections 2, 4, 6 and R1 to R8.
 
 - **Pipelines**: four per `(Samples, ColorFormat, DepthFormat)` of a view's `OffscreenTarget` (sheath, wake,
-  sparks, streamers), created in `BeginFrame` only, never while recording. A view whose pipelines do not exist yet
-  is skipped for that frame. All four: triangle list, no culling, depth test `GreaterOrEqual` without writes
+  sparks, streamers), created in the frame hook only, never while recording. A view whose pipelines do not exist yet
+  is skipped for that frame. The check that they exist and are current reads the seven shader assets and every
+  view's target, some thirty objects the game has long pushed out of the processor's caches, and was most of
+  what a frame with nothing glowing cost. So after a frame in which nothing was submitted `BeginFrame` makes it in
+  one frame of eight, once the pipelines exist; the first submission after such frames makes it in `Submit`, so
+  no draw is recorded with pipelines that were not checked in the same frame. All four: triangle list, no culling, depth test `GreaterOrEqual` without writes
   (`RenderingPresets.ReverseZDepthStencil.DepthTestNoWrite`), blend One/One on RGB with the alpha write masked
   off, `target.SetupGraphicsPipeline(ref info)`, one pipeline layout with a single 128-byte push-constant range
   for both stages. The sheath binds `PlasmaVertex` per vertex, the sparks and the streamers bind the same four
   attributes per instance (`VkVertexInputRate.Instance`, stride 32), the wake has no vertex input.
 - **Shader modules** belong to the game's shader assets and are never destroyed by the mod. The game replaces an
   asset's module when it recompiles the file and destroys the old one at once, so `EnsurePipelines` reads the seven
-  modules from the assets every frame; when one has changed, the pipelines go to `RetiredResourceQueue` and are
+  modules from the assets in every frame that draws (and in one of eight of the others); when one has changed, the pipelines go to `RetiredResourceQueue` and are
   built again from the new modules. A failure latched in pipeline creation is retried once the modules change.
   This is what lets a shader be edited while the game runs (`harness/docs/BRIDGE.md`, shaders without a restart).
 - **Draw** (per view): filter `viewport.Visible && !Program.EditorFlag && Type is Main or Secondary`; per item
@@ -652,12 +710,21 @@ sections 2, 4, 6 and R1 to R8.
   `camera.IsSphereOutsideFrustum`, pick layer counts from the projected size, then barrier, `BeginRendering` with
   Load/Store on the target's colour and depth attachments, `Program.SetViewport`, draw (every sheath, then
   every wake column, then every streamer draw, then every spark draw), `EndRendering` in `finally`.
+- **Draws that add nothing are not made.** Every term of the wake column and of a streamer is multiplied by the
+  wake colour, and every term of a sheath shell by the shock colour. Both are black while a hull still glows
+  after its plasma has gone (and at an Intensity of 0 with hull glow on), so then the column and the streamers
+  are left out and the sheath is drawn with one instance, its skin (`PlasmaPacking.IsBlack` on the packed word
+  the draw would have been given). Inside the shared fragment stage the same reasoning returns black before the
+  three noise lookups wherever every term is multiplied by an exact zero: the skin layer over a surface the flow
+  does not heat, a shell over a surface turned right away from the flow, the column where its outline fade is
+  complete.
 - **Interpolation overshoot.** With multisampling a pixel that a triangle only partly covers is shaded at its
   centre, which can lie outside the triangle; for a sliver seen edge-on that small step in the picture is a huge
   one across the triangle, and what the fragment stage receives lies far outside what the vertex stage wrote.
   One such pixel came out thousands of times too bright and bloomed into a white flash for a frame (9.1). Every
   fragment input is therefore declared `centroid`, and each fragment stage clamps what it reads to the range the
-  vertex stage can produce. A new varying needs both.
+  vertex stage can produce. A new varying needs both, unless it is `flat` (the streamers' noise tables): that is
+  one vertex's value and cannot overshoot.
 - **Level of detail**: the sheath is skipped below about 3 pixels of projected radius (the wake still draws);
   layer and tube counts fall with projected size. The sparks are skipped when the hull spans less than about 24
   pixels (twice the projected radius), when the spark rate is 0, or when the mesh has no emitters; otherwise the
@@ -666,7 +733,9 @@ sections 2, 4, 6 and R1 to R8.
   count, and in between it follows the size (never fewer than 24), with the roots drawn made wider to cover the
   same surface (2). A vehicle drawn with the wake only (no plasma mesh yet) has neither sparks nor streamers.
 - **Meshes**: `SimpleVkMesh` with `renderer.Allocator`, uploaded through a short-lived `StagingPool`; replaced
-  meshes go to `RetiredResourceQueue`.
+  meshes go to `RetiredResourceQueue`. The copy is submitted and not waited for; the mesh keeps the pool until
+  `PollUpload` finds the copy done and is drawable from then (5.1). A mesh released before that waits for its
+  copy first. The wake's index buffer is one more such mesh, made with the pipelines and waited for, once.
 - **Lights**: two unshadowed point lights per glowing vehicle, one ahead of the nose in the shock colour and one
   at the wake neck in the wake colour, each with intensity `0.5 · radiance · R²` (the game's punctual lights fall
   off as intensity / distance²).
@@ -1158,8 +1227,107 @@ Seen in those pictures and not yet acted on:
   broadside) were put beside those taken before the change and are the same in character. Those views are from
   five radii or more; nothing closer was compared.
 
+- **What the effect costs, in frame time** (the launcher `Rocket`, `low` profile, held at 60 km and 7 km/s on
+  the night side and paused). From here on cost is the time it adds to a frame; the watt figures above are the
+  records of earlier runs. The game's window is set to 2560 x 1052 points, a framebuffer of 5120 x 2104, so that
+  the GPU and not the display sets the frame rate (65 to 68 frames a second), and `bridge.frameTimes frames=240
+  uncapped=true` gives the frame time. One reading drifts by 0.1 to 0.5 ms within minutes when anything else
+  uses the machine, which a video and a screen-sharing program did during these runs, so every figure is the
+  median of the differences of two states switched back and forth eight times; a single difference lay within
+  0.3 ms of its median. Effect on against off, in milliseconds a frame, the build before this work (`4e43c9e`)
+  and the one after it, each in a session of its own:
+
+  | View | Before | After |
+  | --- | --- | --- |
+  | Broadside, camera 1.5 radii away and downstream (pitch 90, azimuth 150, elevation 10) | 3.22 | 2.02 |
+  | 45 degrees to the flow, 2 radii (azimuth 95, elevation 5) | 1.84 | 1.34 |
+  | Tail first, 3 radii (azimuth 95, elevation 5) | 1.00 | 0.71 |
+  | Broadside as above, Intensity 0 with the hull still hot (the hull's glow alone) | 2.98 | 0.09 |
+
+  A second session of the build after gave 1.86, 1.42, 0.73 and 0.14. At 1920 x 1080 the frame rate is the
+  display's, with or without the effect, so nothing was measured there; the parts of these costs that are work
+  per pixel are about a fifth of the above at that size, by the count of pixels.
+- **Where that went** (a build with a switch between the old way of drawing and the new, since removed; the same
+  paused frames, an earlier session in which readings repeated within 0.02 ms). Frame time with the old shaders
+  and draws, then with each change added: broadside 17.30, with the wake's lattice indexed 17.22, with the
+  streamers' noise tables 16.37, with the pixels that add nothing left out 16.29; at 45 degrees 16.05, 15.96,
+  15.42, 15.37; tail first 14.60, 14.49, 14.47 (the last step was not measured there). The hull's glow alone:
+  17.68 and 14.81, with one draw recorded in place of three. The streamers' vertex stage does more than it did
+  and costs the same: with the camera 80 radii away, where nothing is left but vertex work, the old and the new
+  streamer shaders switched ten times differ by a median of 0.000 ms (-0.05 to +0.04).
+- **That the picture is the same** (the same paused frame drawn with the old shaders and the new by a hot reload,
+  full-size pictures of 10 772 480 pixels compared pixel for pixel, with two pictures of the same shaders as the
+  measure of what differs anyway). The indexed lattice: no pixel differs. The pixels left out: none. The
+  streamers' tables: 3 pixels differ by one step of 255 in the close broadside view, 2 of them because the old
+  shader read values that are constant over a streamer through interpolation and one from the rounding of
+  arithmetic done in another order; none differ broadside from 6 radii or at 20 degrees of pitch from 2.5. In
+  four views with the planet's limb in the picture (0, 45, 135 and 180 degrees of pitch) two pictures of the
+  same shaders differ in 600 to 4500 pixels along the limb, old against new is at that level, and away from the
+  limb 7 to 22 pixels differ by one or two steps, which cannot be told from the limb's own. What the bake and
+  the footprint make was not compared by picture: `tests/core` compares their bytes with what the routines they
+  replaced make.
+- **The main thread** (`debugTimings` on, averages over 600 to 900 frames; `hook-cost.json` keeps the first three
+  as expectations). With nothing glowing, the launcher on the pad and one more vehicle: the frame hook takes
+  0.0022 to 0.0025 ms before this work and 0.0016 to 0.0027 ms after it, which these readings cannot tell apart:
+  on a quiet machine the idle hook was at two microseconds already. The light and draw hooks take nothing. With
+  twelve capsules parked in orbit as well: 0.0020 to 0.0024 ms after, not measured before. With the launcher
+  parked in orbit and its hull still cooling (the idle part of `hook-cost.json`): 0.0055 to 0.0062 ms while the
+  check of the pipelines followed whether an effect existed, 0.0040 in one run now that it follows whether
+  anything was submitted. The time is cache misses more than instructions: while another program was compiling
+  on every core the same hook took 0.007 to 0.012 ms, and timers inside it gave 0.0007 for the settings and the
+  simulation step, 0.0043 for the check of the pipelines, 0.0019 for two vehicles and 0.0003 for bakes and
+  sweeping; that check is the one now made in one idle frame of eight. Glowing: the frame hook 0.0083 ms before
+  (one reading) and 0.0105 to 0.0118 after, where the time after also holds the reading of the thread's
+  allocation counter and the closing of the frame's record, which exist only while the timings are on; the light
+  and draw hooks 0.019 to 0.025 ms (not measured before). The hooks
+  allocate nothing: 0 bytes over 600 to 900 frames idle, glowing, and with 14 vehicles; 123 kB once in the first
+  frames after the game starts; 5.3 kB once, with a peak of 0.12 ms, a second after a setting is changed (the
+  settings file).
+- **Turning a large craft** (`flexo-1i`, 19 027 vertices, held at 60 km and 7 km/s and turned a degree at a time,
+  a hundred times): the footprint is worked out again at every half degree, and the frame hook's peak in those
+  frames was 0.25 to 0.29 ms with the three separate passes and is 0.20 to 0.22 ms now.
+- **Mesh uploads** (the launcher, the capsule and `flexo-1i` baked again and again by changing the Quality; the
+  two large craft in `large-craft.json`). While the upload was waited for, timers gave the wait 0.17 to 0.61 ms,
+  and 9.6, 11.6 and 17.4 ms for three uploads in about 45, each the first after a craft had been launched and
+  placed. Now starting an upload takes 0.03 to 0.12 ms, and 1.1 ms at the longest in each of two runs of
+  `large-craft.json`; every one of more than 60 was handed to its effect in the next frame
+  (`meshBakes.uploadFrames` 1), the station's among them. A copy that takes the GPU longer than a frame was not
+  seen.
+- **Bakes** (`bakeMilliseconds`, on a worker, so none of it is frame time): the launcher 16 to 25 ms before and
+  12 to 23 after; the capsule 4.8 to 5.4 and 3.0 to 5.2; `flexo-1i` 122 to 125 and 71 to 74, and 92 for the
+  first of a session; the station 104 for its first, not measured before.
+- **The stored scenarios on the build after this work** (`low` profile): `smoke`, `hook-cost`, `capsule`,
+  `entry-conditions`, `entry-flight`, `entry-motion`, `launched-design`, `mods-menu`, `trail-length` and
+  `large-craft` pass with their expectations unchanged, twice: once before the last two changes (the check of
+  the pipelines following what was submitted, a world reset disowning uploads under way) and once after. `hook-cost.json` is new: 0 bytes allocated over 600
+  frames with nothing glowing and over 600 with the launcher glowing, the light and draw hooks at 0 with nothing
+  submitted, and one draw with the Intensity at 0 under a hot hull.
+- **Tried and left out, because the frame time did not move**: sharing the third lattice coordinate's hashes
+  between the two noise lookups of a streamer that use the same one (0.00 ms); fragment stages built for each
+  draw, without the branches of the others (0.03 to 0.05 ms, for one more asset a draw); leaving the scene
+  target open instead of opening it again for the plasma (0.0); the plasma's two lights (0.04); half as many
+  hashes in the wake column's sway (nothing once the lattice was indexed); working the streamers' tables out
+  for one vertex of each triangle only (the stage costs nothing measurable as it is).
+
 ### 9.2 Open
 
+- Frame time was measured on one machine (Apple silicon, MoltenVK) at one framebuffer size, with the launcher.
+  Not measured: another GPU or driver, the two large craft, a vehicle in motion, more than one glowing vehicle,
+  and 1920 x 1080, where the display sets the frame rate.
+- A mesh upload that the GPU takes longer than a frame to copy was never seen, so the frames in which an effect
+  goes on drawing what it drew before were not looked at; neither was a world reset or a shutdown with an upload
+  under way.
+- The build after the performance work was not compared with the one before it by picture across two sessions.
+  The shader and draw changes were compared in one session (9.1); the changes on the CPU side rest on the byte
+  comparisons in `tests/core`.
+- That a rebake used to leave one frame drawn with the wake column alone (5.1) comes from reading the code. That
+  frame was never caught in a picture, before the change or after it.
+- A failure latched while creating pipelines is not retried when the shaders change, although section 6 says it
+  is: the frame hook returns on `PlasmaRenderer.Failed` before it reaches `BeginFrame`, which is where the retry
+  is. Found by reading during the performance work, not provoked in the game, and not changed.
+- An effect whose hull is warmer than its surroundings is kept, with its GPU mesh, for as long as that lasts:
+  minutes in a vacuum, where a wall at 370 K cools slowly toward 250 K, though nothing shows below about 1000 K.
+  It costs a microsecond or so a frame. Dropping it sooner would start the next heating from a colder wall.
 - The draw has been run on one driver only (9.1), and never with validation layers; the barrier and
   `BeginRendering` behaviour when re-opening the scene target after the stock pass is otherwise verified by code
   reading (pattern proven by purr2d2 on earlier builds).
