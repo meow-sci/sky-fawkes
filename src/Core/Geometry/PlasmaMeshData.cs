@@ -53,6 +53,13 @@ public sealed class PlasmaMeshData
 
     public int TriangleCount => Indices.Length / 3;
 
+    /// <summary>How wide the input's panels were, m: the mean edge of its triangles, weighted by their area,
+    /// before refinement. 0 for an empty mesh.</summary>
+    public float InputPanel { get; internal init; }
+
+    /// <summary>How strongly the mesh was rounded (<see cref="PlasmaMeshOptions.RoundFromPanel"/>), 0 to 1.</summary>
+    public float Rounding { get; internal init; }
+
     internal static PlasmaMeshData CreateEmpty() => new([], [], [], [], []);
 
     internal static void ComputeBounds(ReadOnlySpan<Vector3> positions, out Vector3 min, out Vector3 max)

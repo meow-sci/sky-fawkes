@@ -37,6 +37,27 @@ public sealed record PlasmaMeshOptions
     /// </summary>
     public int MaxTriangles { get; init; } = 40000;
 
+    /// <summary>
+    /// Rounding of a coarse mesh. When the input's panels (the mean edge of its triangles, weighted by their area,
+    /// before refinement) are wider than this many metres, the refined mesh is smoothed: not at all at this width,
+    /// fully from <see cref="RoundFullPanel"/> on. 0 (or a negative or NaN value) turns rounding off.
+    /// </summary>
+    /// <remarks>
+    /// The game's aero mesh has panels about an eighth of the vehicle's section wide and follows the parts'
+    /// colliders. For a launcher that is half a metre and the mesh stands for the hull. For a craft tens of metres
+    /// across the panels are metres wide and the mesh is a crude faceted envelope, well clear of the visible hull
+    /// in places; shells standing off it look like crumpled foil. Refinement adds vertices but no shape, so the
+    /// shape is taken out here instead: the creases between panels are rounded off.
+    /// </remarks>
+    public float RoundFromPanel { get; init; } = 0f;
+
+    /// <summary>Panel width (m) from which rounding is at full strength. Not above <see cref="RoundFromPanel"/>:
+    /// full strength for every mesh that is rounded at all.</summary>
+    public float RoundFullPanel { get; init; } = 0f;
+
+    /// <summary>Smoothing passes at full strength (each a shrinking step and an inflating one, so volume is kept).</summary>
+    public int RoundPasses { get; init; } = 48;
+
     /// <summary>Shortest and longest edge limit <see cref="ForBounds"/> chooses, m.</summary>
     public const float FinestEdge = 0.25f;
 
@@ -46,11 +67,16 @@ public sealed record PlasmaMeshOptions
     /// </summary>
     public const float CoarsestEdge = 1f;
 
+    /// <summary>The panel widths (m) between which <see cref="ForBounds"/> brings rounding in.</summary>
+    public const float RoundFrom = 1f;
+
+    public const float RoundFull = 2.5f;
+
     /// <summary>
     /// The options used for a vehicle's aero mesh with the given bounds: refinement scaled to the shape,
     /// <see cref="MaxEdgeLength"/> = 0.08 x half the bounds diagonal, kept between <see cref="FinestEdge"/> and
     /// <see cref="CoarsestEdge"/>. Empty or non-finite bounds give the finest. <see cref="MaxTriangles"/> still
-    /// bounds the result.
+    /// bounds the result. Rounding from <see cref="RoundFrom"/> to <see cref="RoundFull"/>.
     /// </summary>
     public static PlasmaMeshOptions ForBounds(Vector3 min, Vector3 max)
     {
@@ -60,6 +86,11 @@ public sealed record PlasmaMeshOptions
             roughRadius = 0f;
         }
 
-        return new PlasmaMeshOptions { MaxEdgeLength = Math.Clamp(0.08f * roughRadius, FinestEdge, CoarsestEdge) };
+        return new PlasmaMeshOptions
+        {
+            MaxEdgeLength = Math.Clamp(0.08f * roughRadius, FinestEdge, CoarsestEdge),
+            RoundFromPanel = RoundFrom,
+            RoundFullPanel = RoundFull,
+        };
     }
 }

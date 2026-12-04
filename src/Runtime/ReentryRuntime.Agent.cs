@@ -87,6 +87,10 @@ internal sealed partial class ReentryRuntime
                 ["meshState"] = d.MeshState.ToString(),
                 ["meshVertices"] = d.MeshVertices,
                 ["meshTriangles"] = d.MeshTriangles,
+                // How wide the aero mesh's panels were before refinement (m), and how strongly the mesh was rounded
+                // for it (0: it stands for the hull as it is; 1: wide panels, a rounded envelope).
+                ["meshPanel"] = Number(d.MeshPanel, 3),
+                ["meshRounding"] = Number(d.MeshRounding, 3),
                 ["bakeMilliseconds"] = Number(d.BakeMilliseconds, 1),
                 ["meshError"] = d.MeshError,
             };

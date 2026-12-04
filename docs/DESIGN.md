@@ -441,13 +441,27 @@ tripled its wake.
   mesh until the new one is ready. Drop it when the vehicle is disposed.
 - On change, copy positions and triangulate solids and sheets on the main thread (cheap), then bake on a worker:
   `PlasmaMeshBuilder.Build(positions, solidIndices, sheetIndices, options)` (welding, sheet slabs, refinement,
-  smooth normals, sharpness), `FlowExposureBaker.Bake`, `PlasmaVertexPacker.Pack`, `SparkEmitters.Append` and
+  rounding, smooth normals, sharpness), `FlowExposureBaker.Bake`, `PlasmaVertexPacker.Pack`, `SparkEmitters.Append` and
   `StreamerRoots.Append` (2.3). At most two bakes run at once; a newer mesh cancels an older bake of the same
   vehicle.
 - Refinement splits every edge longer than 8 % of the mesh's rough radius, with that limit kept within 0.25 to
   1 m (`PlasmaMeshOptions.ForBounds`), and stops before 40 000 triangles. The upper limit matters for large
   craft: the sheath displaces vertices, so with 5 m edges (what 8 % gave a 63 m craft) its shells were a few flat
   facets per module. At 1 m that craft has 19 000 vertices and bakes in 65 to 85 ms on a worker.
+- Rounding. The game's aero mesh has panels about an eighth of the vehicle's section wide and follows the parts'
+  colliders (8.1). The launcher's are 0.9 m wide and its mesh stands for its hull. `flexo-1i`'s are 4.9 m wide:
+  1266 vertices for a 63 m craft, a faceted envelope that stands metres clear of the visible hull in places,
+  because a collider is often the convex hull of a part that is not convex. Shells standing off such a mesh
+  looked like crumpled foil, and no change to the standoff or the shading helped: with the standoff near zero
+  the picture was the same, since the facets are the mesh's own and refinement adds vertices but no shape. So
+  the builder measures the panel width of what it is given (the mean edge of its triangles, weighted by their
+  area, before refinement) and, above 1 m, smooths the refined mesh: 48 passes, each moving every vertex half
+  the way to the mean of its neighbours and then 0.526 of the way back out from the mean of the moved ones.
+  The second step undoes the shrinkage of the first for shapes much larger than an edge and not for creases, so
+  panels round off and the body keeps its size (a 12 m cube keeps its volume within 1 % and its faces within
+  15 cm). The strength rises smoothly from none at 1 m to full at 2.5 m; a mesh below 1 m is left bit for bit
+  as it was, because the skin layer has to stay on the hull it stands for. `fallingstar.state` reports
+  `meshPanel` and `meshRounding`. Rounded, `flexo-1i` bakes in about 120 ms.
 - The finished bake is uploaded on the main thread in the frame hook (`PlasmaRenderer.CreateMesh`) and the old
   GPU mesh is retired through the game's `RetiredResourceQueue`.
 - Each frame `FlowFootprintCalculator.Compute(mesh, flow, exposure)` gives the cross radius, front extent,
@@ -641,7 +655,9 @@ The preview assumes nose +X and belly +Z in the vehicle frame.
 What the mesher showed about its own output, which the effect inherits because it follows the aero mesh:
 
 - Panels are about an eighth of the vehicle's section wide (0.4 to 0.65 m for these vehicles), far coarser than
-  the visible hull. The mod refines edges but cannot add shape the panels do not have.
+  the visible hull. The mod refines edges but cannot add shape the panels do not have. In the game the
+  launcher's panels measure 0.92 m by the builder's measure (5.1) and those of the two large craft of 9.1,
+  4.8 to 4.9 m; above 1 m the mod rounds the mesh.
 - A shape thinner than a quarter of a panel becomes a zero-thickness plate (fins, wings); a plate can stop short
   of its free edges (the launcher's fins by 0.35 m, two thirds of a panel).
 - A solid between a quarter and one panel width thick can vanish away from where it joins other parts: a 12 cm
@@ -656,8 +672,11 @@ What the mesher showed about its own output, which the effect inherits because i
 Through the harness (`harness/docs/HARNESS.md`), on one machine: macOS on Apple silicon with the community port of
 build 2026.11.25.5949, in December 2026. The vehicle is the game's shipped 90-part launcher (the design named
 `Rocket`, and `Gemini7`, which is the same vehicle), both the one in the game's starting scene and one launched
-fresh from its design. Where it says so, also `flexo-1i`: a craft of the user's, 63 m long and 57 m across, built
-in the game's editor from stock parts and kept outside the repository. Profile `low` unless it says otherwise.
+fresh from its design. Where it says so, also two craft of the user's, built in the game's editor and kept
+outside the repository: `flexo-1i`, 63 m long and 57 m across, of stock parts, and `purrpose-two-2a`, a station of
+4315 parts, some of them seats from another mod. For the station the test instance was given that mod's part
+definitions, meshes and textures as a mod without code (a folder under `.harness`, listed in the ignored
+`ksa-agent.local.json`). Profile `low` unless it says otherwise.
 
 - **It loads and draws.** `tests/game/scenarios/smoke.json`: the mod is ready, the renderer reports no failure,
   and across every run below the game log has no error from the mod. The draw into the reopened scene target
@@ -736,6 +755,17 @@ in the game's editor from stock parts and kept outside the repository. Profile `
   had stepped, straight-edged bands. `flexo-1i` at the `low` profile, as above: the craft's structure shows
   through, each windward module carries its own shock cap, and the spikes and sheets between modules are gone.
   `smoke`, `entry-conditions`, `entry-motion` and `launched-design` pass on this build.
+- **Rounding of wide panels** (5.1; `low` profile, 60 km and 7 km/s, tail first, at 45 and 90 degrees in pitch
+  and 90 in yaw, from the side, from above and from three quarters upstream and downstream). `flexo-1i` (panels
+  4.86 m, rounding 1): seen from upstream flying broadside, the shock caps that were crystals of flat facets
+  with bright straight outlines are soft lobes; the other views keep their look. `purrpose-two-2a` (17 932
+  vertices, panels 4.81 m, rounding 1): every windward module carries its own cap, the streamers leave each
+  module and merge into the column at every attitude, no gap and no straight edge. The launcher reports panels
+  of 0.92 m and rounding 0, and looks as before at 45 degrees.
+- **The cost on the station.** The game alone loads the GPU fully there (19 W with the effect on or off), so the
+  frame rate shows it instead: uncapped, 40.8 frames a second with the effect against 42.1 without, tail first
+  from the side, and 40.3 against 41.9 close and downstream of the broadside station; about 0.8 ms a frame. The
+  frame hook's CPU time: 0.011 ms on average. The bake of its mesh takes 260 ms on a worker.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -766,8 +796,9 @@ Seen in those pictures and not yet acted on:
   the aero mesh's panels.
 - Saturation. At 60 km and 10.5 km/s everything near the hull is white; a kitten on EVA is a white egg at any
   condition; the shock caps of `flexo-1i`'s windward modules clip to white at 7 km/s.
-- The shock caps on `flexo-1i`'s large flat faces are faceted when seen from upstream: the aero mesh's panels
-  show through the shells.
+- The shock caps of the two large craft stand where the aero mesh is, which is metres clear of the visible hull
+  around parts whose colliders are much larger than what is drawn (reels, trusses, ring segments). The glow of
+  the skin layer floats there too.
 - Thin air. At 85 km the sheath is an even matte pink that shows the mesh's flat panels, and the wake at an angle
   is an even pink band with faint stripes.
 - One frame of dark blotches on the hull's glow in a strip at the `high` profile (the independent pass): the
@@ -808,13 +839,13 @@ Seen in those pictures and not yet acted on:
   decompiled shaders; the two have not been compared side by side for one condition.
 - Bodies other than Earth, more than one glowing vehicle at once, and the settings window.
 - Windows and Linux.
-- Sprawling craft. `flexo-1i` is the only one run (9.1). One wake column still serves the whole craft, sized to
-  what blocks the flow, so it is narrower than the craft; the streamers carry the parts outside it. Its cost has
-  not been measured, and its 384-root limit puts roots 4 m apart, which is coarse for its smaller modules. A
-  second craft of the user's, a station with parts from another mod, could not be launched in the test instance
-  because that mod is not installed there.
+- Sprawling craft. Two have been run (9.1), both of one user's making. One wake column still serves the whole
+  craft, sized to what blocks the flow, so it is narrower than the craft; the streamers carry the parts outside
+  it. The root limit puts roots 4 to 6 m apart on them, which is coarse for their smaller modules.
+- Craft between the launcher and those two in size, whose panels are 1 to 2.5 m wide and whose mesh is rounded
+  in part: the skin layer may then sit below the visible hull at sharp rims. None was available.
 - The streamers in free flight (every run above held the vehicle in place), on a capsule or a winged vehicle,
-  with several glowing vehicles in view, and `flexo-1i` at the `high` profile.
+  with several glowing vehicles in view, and the two large craft at the `high` profile.
 - The motion and the sparks have been judged from stepped pictures of one vehicle in two attitudes (engines
   first, and 45 degrees for the streamers) and by one person watching the window; not on a winged vehicle or a
   capsule, and not at frame rates other than 30 and 60.

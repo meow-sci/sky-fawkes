@@ -26,6 +26,7 @@ public static class GeometryChecks
         checks.Group("geometry: sharpness", () => Sharpness(checks));
         checks.Group("geometry: sheet slabs", () => SheetSlabs(checks));
         checks.Group("geometry: refinement", () => Refinement(checks));
+        checks.Group("geometry: rounding of wide panels", () => Rounding(checks));
         checks.Group("exposure: sphere", () => SphereExposure(checks));
         checks.Group("exposure: shielded stack", () => ShieldedStackExposure(checks));
         checks.Group("exposure: sheet slab and partial shadow", () => SlabAndShadowExposure(checks));
@@ -365,6 +366,96 @@ public static class GeometryChecks
             new PlasmaMeshOptions { MaxEdgeLength = 0.8f });
         checks.Check(IsClosed(finned) && LongestEdge(finned) <= 0.8f + 1e-5f, "refined finned stage (slabs included) is closed");
     }
+
+    private static void Rounding(CheckRunner checks)
+    {
+        // A 12 m cube in 12 triangles, edges of 12 and 17 m: like the wrap the game makes of a large craft.
+        Mesh box = TestShapes.Box(new Vector3(-6f), new Vector3(6f));
+        var refineOnly = new PlasmaMeshOptions { MaxEdgeLength = 1f };
+        var round = new PlasmaMeshOptions { MaxEdgeLength = 1f, RoundFromPanel = 1f, RoundFullPanel = 2.5f };
+        PlasmaMeshData faceted = PlasmaMeshBuilder.Build(box.Positions, box.Indices, refineOnly);
+        PlasmaMeshData rounded = PlasmaMeshBuilder.Build(box.Positions, box.Indices, round);
+        checks.Near(faceted.InputPanel, (12.0 + 12.0 + 12.0 * Math.Sqrt(2.0)) / 3.0, 1e-3, "panel width of a 12 m cube: its triangles' mean edge");
+        checks.Check(faceted.Rounding == 0f && rounded.Rounding == 1f, "rounding is off unless asked for, and full for 13.7 m panels");
+        checks.Check(rounded.Indices.AsSpan().SequenceEqual(faceted.Indices) && IsClosed(rounded), "rounding moves vertices only: same triangles, still closed");
+        double creaseBefore = SharpestCrease(faceted), creaseAfter = SharpestCrease(rounded);
+        // The sharpest is at a corner, where three faces meet: 90 degrees between two refined triangles before.
+        checks.Check(creaseBefore > 89.0 && creaseAfter < 45.0, $"sharpest crease {creaseBefore:F1} -> {creaseAfter:F1} degrees");
+        double volume = SignedVolume(rounded) / 1728.0;
+        checks.Check(volume > 0.85 && volume < 1.02, $"the rounded cube keeps its size: {volume:F3} of its volume");
+        float reach = MathF.Max(MaxAbs(rounded.BoundsMin), MaxAbs(rounded.BoundsMax));
+        checks.Check(reach > 5.4f && reach < 6.3f, $"its faces stay where they were: bounds reach {reach:F3} m of 6");
+        float corner = 0f;
+        foreach (Vector3 p in rounded.Positions) corner = MathF.Max(corner, p.Length());
+        checks.Check(corner < 6f * MathF.Sqrt(3f) - 0.25f, $"its corners are rounded off: farthest vertex {corner:F2} m of {6f * MathF.Sqrt(3f):F2}");
+        checks.Check(rounded.Positions.All(MeshMath.IsUsable) && rounded.Normals.All(n => MathF.Abs(n.Length() - 1f) < 1e-3f), "rounded mesh: finite positions, unit normals");
+        PlasmaMeshData again = PlasmaMeshBuilder.Build(box.Positions, box.Indices, round);
+        checks.Check(again.Positions.AsSpan().SequenceEqual(rounded.Positions), "rounding is deterministic");
+
+        // Panels of a launcher's size: the mesh stands for the hull and is left exactly as it is.
+        Mesh small = TestShapes.Box(new Vector3(-0.3f), new Vector3(0.3f));
+        PlasmaMeshData smallPlain = PlasmaMeshBuilder.Build(small.Positions, small.Indices, new PlasmaMeshOptions { MaxEdgeLength = 0.25f });
+        PlasmaMeshData smallRound = PlasmaMeshBuilder.Build(small.Positions, small.Indices,
+            new PlasmaMeshOptions { MaxEdgeLength = 0.25f, RoundFromPanel = 1f, RoundFullPanel = 2.5f });
+        checks.Check(smallRound.Rounding == 0f && smallRound.Positions.AsSpan().SequenceEqual(smallPlain.Positions),
+            $"0.6 m cube (panel {smallRound.InputPanel:F2} m) is not rounded");
+
+        // In between the two widths the strength is partial and the shape lies between the two.
+        Mesh middle = TestShapes.Box(new Vector3(-0.8f), new Vector3(0.8f));
+        PlasmaMeshData middleRound = PlasmaMeshBuilder.Build(middle.Positions, middle.Indices,
+            new PlasmaMeshOptions { MaxEdgeLength = 0.25f, RoundFromPanel = 1f, RoundFullPanel = 2.5f });
+        double middleCrease = SharpestCrease(middleRound);
+        checks.Check(middleRound.Rounding > 0.2f && middleRound.Rounding < 0.8f && middleCrease > 30.0 && middleCrease < 89.0,
+            $"1.6 m cube (panel {middleRound.InputPanel:F2} m): strength {middleRound.Rounding:F2}, sharpest crease {middleCrease:F1} degrees");
+
+        foreach (float off in new[] { 0f, -1f, float.NaN, float.PositiveInfinity })
+        {
+            PlasmaMeshData plain = PlasmaMeshBuilder.Build(box.Positions, box.Indices, new PlasmaMeshOptions { MaxEdgeLength = 1f, RoundFromPanel = off });
+            checks.Check(plain.Rounding == 0f && plain.Positions.AsSpan().SequenceEqual(faceted.Positions), $"RoundFromPanel {off}: no rounding");
+        }
+
+        PlasmaMeshData noPasses = PlasmaMeshBuilder.Build(box.Positions, box.Indices, round with { RoundPasses = 0 });
+        checks.Check(noPasses.Rounding == 0f, "no passes: no rounding");
+        PlasmaMeshData step = PlasmaMeshBuilder.Build(box.Positions, box.Indices, round with { RoundFullPanel = 0f });
+        checks.Check(step.Rounding == 1f, "without a full-strength width every rounded mesh is rounded fully");
+
+        PlasmaMeshOptions chosen = PlasmaMeshOptions.ForBounds(new Vector3(-30f), new Vector3(30f));
+        checks.Check(chosen.RoundFromPanel == PlasmaMeshOptions.RoundFrom && chosen.RoundFullPanel == PlasmaMeshOptions.RoundFull,
+            "ForBounds turns rounding on between the two panel widths");
+
+        var finnedStage = TestShapes.FinnedStage();
+        PlasmaMeshData finned = PlasmaMeshBuilder.Build(finnedStage.Positions, finnedStage.SolidIndices, finnedStage.SheetIndices,
+            new PlasmaMeshOptions { MaxEdgeLength = 0.8f, RoundFromPanel = 0.05f });
+        checks.Check(finned.Rounding == 1f && IsClosed(finned) && finned.Positions.All(MeshMath.IsUsable), "rounded finned stage (slabs included) is closed and finite");
+    }
+
+    /// <summary>The largest angle between the two triangles on either side of an edge, degrees.</summary>
+    private static double SharpestCrease(PlasmaMeshData mesh)
+    {
+        var first = new Dictionary<long, Vector3>();
+        double sharpest = 0.0;
+        for (int t = 0; t < mesh.Indices.Length; t += 3)
+        {
+            Vector3 a = mesh.Positions[mesh.Indices[t]], b = mesh.Positions[mesh.Indices[t + 1]], c = mesh.Positions[mesh.Indices[t + 2]];
+            Vector3 normal = Vector3.Normalize(Vector3.Cross(b - a, c - a));
+            for (int k = 0; k < 3; k++)
+            {
+                long key = MeshMath.EdgeKey(mesh.Indices[t + k], mesh.Indices[t + (k == 2 ? 0 : k + 1)]);
+                if (first.TryGetValue(key, out Vector3 other))
+                {
+                    sharpest = Math.Max(sharpest, Math.Acos(Math.Clamp(Vector3.Dot(normal, other), -1f, 1f)) * 180.0 / Math.PI);
+                }
+                else
+                {
+                    first[key] = normal;
+                }
+            }
+        }
+
+        return sharpest;
+    }
+
+    private static float MaxAbs(Vector3 v) => MathF.Max(MathF.Abs(v.X), MathF.Max(MathF.Abs(v.Y), MathF.Abs(v.Z)));
 
     // ------------------------------------------------------------------ exposure
 

@@ -11,8 +11,9 @@ namespace FallingStar.Geometry;
 /// <see cref="VertexWelder"/> (first occurrence keeps its position, nearest representative within
 /// <see cref="PlasmaMeshOptions.WeldDistance"/> wins); drop triangles that collapse or have near-zero area;
 /// compact unreferenced vertices; optionally flip every connected component with negative signed volume;
-/// optionally split edges longer than <see cref="PlasmaMeshOptions.MaxEdgeLength"/>; then angle-weighted smooth
-/// normals, sharpness (mean normal change per unit length over incident edges) and vertex areas.
+/// optionally split edges longer than <see cref="PlasmaMeshOptions.MaxEdgeLength"/>; optionally round a mesh of
+/// wide panels (<see cref="PlasmaMeshOptions.RoundFromPanel"/>); then angle-weighted smooth normals, sharpness
+/// (mean normal change per unit length over incident edges) and vertex areas.
 /// The output is deterministic for a given input and never throws on odd but finite input.
 /// </remarks>
 public static class PlasmaMeshBuilder
@@ -226,19 +227,164 @@ public static class PlasmaMeshBuilder
             OrientComponents(outPositions, outIndices, (min + max) * 0.5f);
         }
 
-        // 6. Optional refinement of long edges (winding preserved, watertight).
+        // 6. How wide the input's panels are, before refinement hides it.
+        float panel = PanelWidth(outPositions, outIndices);
+        float rounding = RoundingStrength(panel, settings);
+
+        // 7. Optional refinement of long edges (winding preserved, watertight).
         if (settings.MaxEdgeLength > 0f && float.IsFinite(settings.MaxEdgeLength))
         {
             Refine(ref outPositions, ref outIndices, settings.MaxEdgeLength, settings.MaxTriangles);
-            PlasmaMeshData.ComputeBounds(outPositions, out min, out max);
         }
 
-        // 7. Smooth normals, sharpness and vertex areas on the final mesh.
+        // 8. Optional rounding of a mesh of wide panels.
+        if (rounding > 0f)
+        {
+            Round(outPositions, outIndices, rounding, settings.RoundPasses);
+        }
+
+        PlasmaMeshData.ComputeBounds(outPositions, out min, out max);
+
+        // 9. Smooth normals, sharpness and vertex areas on the final mesh.
         float boundRadius = 0.5f * Vector3.Distance(min, max);
         Vector3[] normals = MeshMath.AngleWeightedNormals(outPositions, outIndices);
         float[] sharpness = ComputeSharpness(outPositions, normals, outIndices, boundRadius);
         float[] areas = ComputeVertexAreas(outPositions, outIndices);
-        return new PlasmaMeshData(outPositions, normals, sharpness, areas, outIndices);
+        return new PlasmaMeshData(outPositions, normals, sharpness, areas, outIndices) { InputPanel = panel, Rounding = rounding };
+    }
+
+    /// <summary>The mean edge length of the triangles, weighted by their area: the width of the panels that make
+    /// up most of the surface. 0 without area.</summary>
+    private static float PanelWidth(Vector3[] positions, int[] indices)
+    {
+        double weighted = 0.0, total = 0.0;
+        for (int t = 0; t < indices.Length; t += 3)
+        {
+            Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
+            double area = 0.5 * Vector3.Cross(b - a, c - a).Length();
+            double edge = (Vector3.Distance(a, b) + Vector3.Distance(b, c) + Vector3.Distance(c, a)) / 3.0;
+            if (double.IsFinite(area) && double.IsFinite(edge))
+            {
+                weighted += area * edge;
+                total += area;
+            }
+        }
+
+        return total > 0.0 ? (float)(weighted / total) : 0f;
+    }
+
+    private static float RoundingStrength(float panel, PlasmaMeshOptions settings)
+    {
+        float from = settings.RoundFromPanel;
+        if (!(from > 0f) || !float.IsFinite(from) || !(panel > from) || settings.RoundPasses <= 0)
+        {
+            return 0f;
+        }
+
+        float full = settings.RoundFullPanel;
+        if (!(full > from) || !float.IsFinite(full))
+        {
+            return 1f;
+        }
+
+        float t = Math.Clamp((panel - from) / (full - from), 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
+    // One pass moves every vertex toward the mean of its neighbours by RoundShrink of the way, then away from the
+    // mean of the moved neighbours by RoundInflate (Taubin's pair). The second step undoes the shrinkage of the
+    // first for shapes much larger than an edge and not for creases, so panels round off and the body keeps its
+    // size. 1 / RoundShrink - 1 / RoundInflate, here 0.1, is the spatial frequency left untouched.
+    private const float RoundShrink = 0.5f;
+    private const float RoundInflate = 0.5263158f;
+
+    /// <summary>
+    /// Rounds the creases of the mesh in place; the triangles stay as they are. <paramref name="strength"/> (0..1)
+    /// blends between the mesh as it came and the smoothed one.
+    /// </summary>
+    private static void Round(Vector3[] positions, int[] indices, float strength, int passes)
+    {
+        int count = positions.Length;
+        if (count == 0 || passes <= 0)
+        {
+            return;
+        }
+
+        // Neighbours across an edge, each once: sorted directed edges, duplicates skipped.
+        var edges = new long[indices.Length * 2];
+        int e = 0;
+        for (int t = 0; t < indices.Length; t += 3)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                long a = indices[t + k], b = indices[t + (k == 2 ? 0 : k + 1)];
+                edges[e++] = (a << 32) | b;
+                edges[e++] = (b << 32) | a;
+            }
+        }
+
+        Array.Sort(edges);
+        var start = new int[count + 1];
+        var neighbours = new int[edges.Length];
+        int n = 0;
+        long last = -1;
+        int vertex = 0;
+        for (int i = 0; i < edges.Length; i++)
+        {
+            if (edges[i] == last)
+            {
+                continue;
+            }
+
+            last = edges[i];
+            int from = (int)(last >> 32);
+            while (vertex < from)
+            {
+                start[++vertex] = n;
+            }
+
+            neighbours[n++] = (int)(last & 0xffffffffL);
+        }
+
+        while (vertex < count)
+        {
+            start[++vertex] = n;
+        }
+
+        var current = (Vector3[])positions.Clone();
+        var next = new Vector3[count];
+        for (int pass = 0; pass < passes * 2; pass++)
+        {
+            float step = (pass & 1) == 0 ? RoundShrink : -RoundInflate;
+            for (int i = 0; i < count; i++)
+            {
+                int first = start[i], end = start[i + 1];
+                if (end == first)
+                {
+                    next[i] = current[i];
+                    continue;
+                }
+
+                Vector3 sum = Vector3.Zero;
+                for (int k = first; k < end; k++)
+                {
+                    sum += current[neighbours[k]];
+                }
+
+                next[i] = current[i] + (sum / (end - first) - current[i]) * step;
+            }
+
+            (current, next) = (next, current);
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 rounded = Vector3.Lerp(positions[i], current[i], strength);
+            if (MeshMath.IsUsable(rounded))
+            {
+                positions[i] = rounded;
+            }
+        }
     }
 
     /// <summary>

@@ -55,6 +55,8 @@ internal sealed partial class ReentryRuntime
         public PlasmaMeshState MeshState;
         public int MeshVertices;
         public int MeshTriangles;
+        public float MeshPanel;
+        public float MeshRounding;
         public double BakeMilliseconds;
         public string? MeshError;
     }
@@ -103,6 +105,8 @@ internal sealed partial class ReentryRuntime
         _diagnostics.MeshState = effect.MeshState;
         _diagnostics.MeshVertices = effect.Mesh?.VertexCount ?? 0;
         _diagnostics.MeshTriangles = effect.Mesh?.TriangleCount ?? 0;
+        _diagnostics.MeshPanel = effect.Mesh?.InputPanel ?? 0f;
+        _diagnostics.MeshRounding = effect.Mesh?.Rounding ?? 0f;
         _diagnostics.BakeMilliseconds = effect.BakeMilliseconds;
         _diagnostics.MeshError = effect.MeshError;
     }
