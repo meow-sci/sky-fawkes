@@ -5,14 +5,14 @@ namespace SkyFawkes.Gpu;
 /// <summary>Builds the push-constant block for each of the four draws of a vehicle in one view.</summary>
 public static class PlasmaPushBuilder
 {
-    /// <summary>Vertices of the generated wake lattice (FS_WAKE_VERTEX_COUNT in PlasmaCore.glsl).</summary>
+    /// <summary>Vertices of the generated wake lattice (SF_WAKE_VERTEX_COUNT in PlasmaCore.glsl).</summary>
     public const int WakeVertexCount = 32 * 48 * 6;
 
     /// <summary>Vertices per spark instance: three streaks (the spark and two shower pieces), each a quad of two
-    /// triangles (FS_SPARK_VERTEX_COUNT in PlasmaSparks.glsl).</summary>
+    /// triangles (SF_SPARK_VERTEX_COUNT in PlasmaSparks.glsl).</summary>
     public const int SparkVertexCount = 18;
 
-    /// <summary>Vertices per streamer instance: a ribbon of eight quads of two triangles (FS_STREAMER_VERTEX_COUNT in
+    /// <summary>Vertices per streamer instance: a ribbon of eight quads of two triangles (SF_STREAMER_VERTEX_COUNT in
     /// PlasmaStreamers.glsl).</summary>
     public const int StreamerVertexCount = 8 * 6;
 

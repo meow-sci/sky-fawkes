@@ -18,7 +18,7 @@ layout(location = 0) out vec4 vSpark;
 
 void main()
 {
-    FsSparkResult r = fsSparkVertex(inPosition, inNormal, inExpPos, inExpNeg, gl_VertexIndex, gl_InstanceIndex);
+    SfSparkResult r = sfSparkVertex(inPosition, inNormal, inExpPos, inExpNeg, gl_VertexIndex, gl_InstanceIndex);
     gl_Position = r.clip;
     vSpark = r.spark;
 }

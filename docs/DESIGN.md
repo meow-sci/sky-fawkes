@@ -58,7 +58,7 @@ vertex shader does all the shaping:
 which is the trail they merge into. The column is a lattice generated in the vertex shader from the vertex index
 (no vertex buffers), 32 streamlines around by 48 rings along, drawn instanced once per nested tube. Its cross-section is the hull's outline seen along the
 flow, approximated by an ellipse; it starts where the hull ends for each streamline (below), necks in about a
-diameter behind it (to 0.55 of the body's width, `FS_WAKE_NECK`), then spreads slowly and frays into wisps of different lengths. This is the part that reads as
+diameter behind it (to 0.55 of the body's width, `SF_WAKE_NECK`), then spreads slowly and frays into wisps of different lengths. This is the part that reads as
 a falling star from a distance.
 
 The column has no rim and no hard sides:
@@ -97,7 +97,7 @@ The column has no rim and no hard sides:
   rings cover the first part: what remains is what the whole column shows there. A cut column must still end
   in nothing, so the dimming toward the tip, `1 - lee`, becomes `1 - lee - (1 - end)·(lee/end)^4`, with `end` the
   value of `lee` at the cut: zero at the cut, and up to half-way to it less than 0.06 below the whole column's
-  (`fsTrailDim`; it is `1 - lee` when nothing is cut). The streamers are cut the same way. The share cut off
+  (`sfTrailDim`; it is `1 - lee` when nothing is cut). The streamers are cut the same way. The share cut off
   travels in the tuning bits (2.2) in steps of 1/255, the length drawn in `uFlowTrail.w` exactly, so the end of
   the trail moves smoothly with the setting.
 - Toward any outline the fragment stage lets the glow run out smoothly (a smoothstep of the cosine), not on a
@@ -775,7 +775,7 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
 - **Sparks.** Drawn at 75 km and below in those conditions and in the whole entry of `entry-flight.json` (spark
   rate 0.0004 at 90 km, 0.74 at 70 km, 1 at 50 km and 35 km, 0 below Mach 2). The instance-rate binding with a
   non-zero `firstInstance` works on this driver: with every emitter drawn as a steady dot (the
-  `FS_SPARK_SHOW_EMITTERS` switch in `PlasmaSparks.glsl`) the dots sit all over the hull from three sides, not on
+  `SF_SPARK_SHOW_EMITTERS` switch in `PlasmaSparks.glsl`) the dots sit all over the hull from three sides, not on
   the first vertices of the mesh. Lifetime and speed were then set with a person watching the game window.
 - **Flying at an angle, first with the column alone** (the launcher held at 60 km and 7 km/s, turned 0, 20, 35,
   55, 75 and 90 degrees from tail first, seen from the side and from three quarters): before the column's start
@@ -989,6 +989,13 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   `entry-conditions`, `trail-length` and `launched-design` ran with every expectation met. A picture of the
   window with its interface shows no menu bar at all, because the game hides it until the pointer is at the top
   of the window: the menu was not seen and its entries were not clicked (9.2).
+- **After the rename to Sky Fawkes** (`low` profile). The harness installed the mod as `sky-fawkes` and removed
+  the folder of the old id from its instance; the mod loaded and came up ready with its two Mods menu entries;
+  all seven stored scenarios ran with every expectation met, once after the rename and once after the shaders'
+  identifiers changed their prefix; `shader.reload mod=sky-fawkes` reloaded the seven shaders; the logs of the
+  runs held no exception. Without the game: each of the seven shader stages, compiled in both macro variants
+  from the sources before the rename and from the sources after it and stripped of names, is the same file byte
+  for byte, so the rename changed no shader code.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the

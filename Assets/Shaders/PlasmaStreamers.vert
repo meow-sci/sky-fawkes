@@ -19,7 +19,7 @@ layout(location = 1) out vec4 vLane;
 
 void main()
 {
-    FsStreamerResult r = fsStreamerVertex(inPosition, inNormal, inExpPos, inExpNeg, gl_VertexIndex, gl_InstanceIndex);
+    SfStreamerResult r = sfStreamerVertex(inPosition, inNormal, inExpPos, inExpNeg, gl_VertexIndex, gl_InstanceIndex);
     gl_Position = r.clip;
     vRibbon = r.ribbon;
     vLane = r.lane;

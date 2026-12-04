@@ -628,7 +628,7 @@ public static class GeometryChecks
         Vector3 a = FlowFrame.ReferenceA, b = FlowFrame.ReferenceB;
         float k = Vector3.Dot(Vector3.UnitZ, b) / MathF.Max(1f + Vector3.Dot(Vector3.UnitZ, a), 1e-4f);
         Vector3 expected = Vector3.Normalize(b - (a + Vector3.UnitZ) * k);
-        checks.Check((expected - z1).Length() < 1e-6f, "matches the fsFlowFrame formula");
+        checks.Check((expected - z1).Length() < 1e-6f, "matches the sfFlowFrame formula");
         FlowFrame.Compute(minusA, out Vector3 antipode, out _);
         checks.Check(float.IsFinite(antipode.X) && MathF.Abs(antipode.Length() - 1f) < 1e-5f, "flow == -A still yields a finite frame");
     }

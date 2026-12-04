@@ -112,7 +112,7 @@ public static class FlowFootprintCalculator
     /// <param name="flowDirection">Direction pointing DOWNSTREAM in mesh space. Normalised here; a zero or
     /// non-finite vector falls back to +Z.</param>
     /// <param name="exposure">Optional baked exposure weighting <see cref="FlowFootprint.FrontalArea"/> and
-    /// <see cref="FlowFootprint.Bluntness"/> exactly like the shader's fsExposure; null means fully open.</param>
+    /// <see cref="FlowFootprint.Bluntness"/> exactly like the shader's sfExposure; null means fully open.</param>
     /// <exception cref="ArgumentException">The exposure was baked for a different vertex count.</exception>
     public static FlowFootprint Compute(PlasmaMeshData mesh, Vector3 flowDirection, FlowExposure? exposure = null)
     {
@@ -132,7 +132,7 @@ public static class FlowFootprintCalculator
         Vector3[] normals = mesh.Normals;
         float[] areas = mesh.VertexAreas;
 
-        // Exposure blend weights, as fsExposure: squared upstream components pick +axis or -axis bytes.
+        // Exposure blend weights, as sfExposure: squared upstream components pick +axis or -axis bytes.
         Vector3 square = upstream * upstream;
         bool pickX = upstream.X >= 0f, pickY = upstream.Y >= 0f, pickZ = upstream.Z >= 0f;
 

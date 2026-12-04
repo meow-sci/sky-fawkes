@@ -21,7 +21,7 @@
 //   uPacked        x shock-layer radiance (the root)   y wake radiance (the rest), already scaled for the
 //                  thickness of gas one streamer stands for   w tuning bits (contrast, trail cut, seed)
 //
-// Draw FS_STREAMER_VERTEX_COUNT vertices per instance, one instance per root. The four vertex attributes are the
+// Draw SF_STREAMER_VERTEX_COUNT vertices per instance, one instance per root. The four vertex attributes are the
 // sheath's, bound at instance rate: each instance reads one root, a point of the hull's surface appended after the
 // mesh's own vertices and the spark emitters. Its normal is the flat normal of the triangle it lies on. The
 // instance index (which includes the draw's firstInstance) is used only as a random seed.
@@ -34,40 +34,40 @@
 #include "PlasmaCore.glsl"
 
 // Quads along one streamer, and vertices per instance: six per quad (PlasmaPushBuilder.StreamerVertexCount).
-const int FS_STREAMER_SEGMENTS = 8;
-const int FS_STREAMER_VERTEX_COUNT = 48;
+const int SF_STREAMER_SEGMENTS = 8;
+const int SF_STREAMER_VERTEX_COUNT = 48;
 
 // Which surfaces shed: the cosine between the surface normal and the downstream direction.
-const float FS_STREAMER_FACE_MIN = 0.04;    // below this the surface lies along the flow and sheds nothing
-const float FS_STREAMER_FACE_FULL = 0.2;    // from this on it sheds in proportion to the cosine
-const float FS_STREAMER_LEAST = 0.02;       // a root shedding less than this share draws nothing
+const float SF_STREAMER_FACE_MIN = 0.04;    // below this the surface lies along the flow and sheds nothing
+const float SF_STREAMER_FACE_FULL = 0.2;    // from this on it sheds in proportion to the cosine
+const float SF_STREAMER_LEAST = 0.02;       // a root shedding less than this share draws nothing
 
 // Shape; lengths relative to the longest streamer, widths to the root half-width.
-const float FS_STREAMER_SHORT = 0.22;       // the shortest streamers; most are short, a few run the whole length
-const float FS_STREAMER_CROWD = 1.6;        // segments crowd toward the root: distance = length * t^this
-const float FS_STREAMER_ROOT_WIDTH = 0.55;  // half-width at the root ...
-const float FS_STREAMER_TIP_WIDTH = 2.1;    // ... and at the tip: the gas spreads as it goes
-const float FS_STREAMER_WANDER = 2.6;       // sideways wander at the tip, in root half-widths
-const float FS_STREAMER_NEAR = 1.4;         // roots farther from the flow axis than this many major semi-axes ...
-const float FS_STREAMER_FAR = 2.8;          // ... close in less, and beyond this not at all
+const float SF_STREAMER_SHORT = 0.22;       // the shortest streamers; most are short, a few run the whole length
+const float SF_STREAMER_CROWD = 1.6;        // segments crowd toward the root: distance = length * t^this
+const float SF_STREAMER_ROOT_WIDTH = 0.55;  // half-width at the root ...
+const float SF_STREAMER_TIP_WIDTH = 2.1;    // ... and at the tip: the gas spreads as it goes
+const float SF_STREAMER_WANDER = 2.6;       // sideways wander at the tip, in root half-widths
+const float SF_STREAMER_NEAR = 1.4;         // roots farther from the flow axis than this many major semi-axes ...
+const float SF_STREAMER_FAR = 2.8;          // ... close in less, and beyond this not at all
 
 // Brightness.
-const float FS_STREAMER_GAIN = 0.11;        // radiance of one streamer's root over the wake radiance
-const float FS_STREAMER_RISE = 0.22;        // share of the whole streamer over which it comes up from nothing
-const float FS_STREAMER_DECAY = 3.0;        // exp(-this * t): hot where it leaves, a long faint tail
-const float FS_STREAMER_END_ON = 0.55;      // looking along the flow, brightness grows up to 1 / this
-const float FS_STREAMER_BRIGHTEST = 2.4;    // the most the vertex stage hands on (1.3 / END_ON)
-const float FS_STREAMER_NEAR_FADE = 1.2;    // major semi-axes: streamers closer to the camera than this fade ...
-const float FS_STREAMER_NEAR_GONE = 0.15;   // ... and are gone at this
+const float SF_STREAMER_GAIN = 0.11;        // radiance of one streamer's root over the wake radiance
+const float SF_STREAMER_RISE = 0.22;        // share of the whole streamer over which it comes up from nothing
+const float SF_STREAMER_DECAY = 3.0;        // exp(-this * t): hot where it leaves, a long faint tail
+const float SF_STREAMER_END_ON = 0.55;      // looking along the flow, brightness grows up to 1 / this
+const float SF_STREAMER_BRIGHTEST = 2.4;    // the most the vertex stage hands on (1.3 / END_ON)
+const float SF_STREAMER_NEAR_FADE = 1.2;    // major semi-axes: streamers closer to the camera than this fade ...
+const float SF_STREAMER_NEAR_GONE = 0.15;   // ... and are gone at this
 
 // Hash salts.
-const uint FS_STREAMER_SLOT_SALT = 0x7f4a7c15u;
-const uint FS_STREAMER_DRAW_SALT = 0x68e31da4u;
+const uint SF_STREAMER_SLOT_SALT = 0x7f4a7c15u;
+const uint SF_STREAMER_DRAW_SALT = 0x68e31da4u;
 
-const float FS_STREAMER_EPSILON = 1.0e-6;
-const vec4 FS_STREAMER_CLIPPED = vec4(0.0, 0.0, 2.0, 1.0); // outside the clip volume for either depth convention
+const float SF_STREAMER_EPSILON = 1.0e-6;
+const vec4 SF_STREAMER_CLIPPED = vec4(0.0, 0.0, 2.0, 1.0); // outside the clip volume for either depth convention
 
-struct FsStreamerResult
+struct SfStreamerResult
 {
     vec4 clip;    // clip-space position
     vec4 ribbon;  // x across the ribbon -1..1, y along it 0 (root)..1 (tip), z brightness, w the streamer's own
@@ -77,36 +77,36 @@ struct FsStreamerResult
 };
 
 // The k-th random number in [0,1) of a streamer.
-float fsStreamerRandom(uint h, uint k)
+float sfStreamerRandom(uint h, uint k)
 {
-    return fsUnit(fsScramble(h + k * FS_STREAMER_DRAW_SALT));
+    return sfUnit(sfScramble(h + k * SF_STREAMER_DRAW_SALT));
 }
 
 // How much gas leaves the hull at a root, 0..1: the surface must face downstream, and nothing may stand behind it.
 // Every root stands for the same area of hull, and the column of gas leaving that area is as wide as the area looks
 // from downstream: the cosine. So a slanted surface, which has more roots under every square metre of wake, sheds
 // less from each, and the wake behind a hull is as bright at an angle as end-on.
-float fsStreamerLeaving(vec3 normal, vec3 flow, vec4 expPos, vec4 expNeg)
+float sfStreamerLeaving(vec3 normal, vec3 flow, vec4 expPos, vec4 expNeg)
 {
     float facing = dot(normal, flow);
     // The baked exposure answers "how open is this point toward a flow arriving from there"; asked for the
     // downstream direction it says whether the way out is clear.
-    float clear = fsExposure(flow, expPos.xyz, expNeg.xyz);
-    return smoothstep(FS_STREAMER_FACE_MIN, FS_STREAMER_FACE_FULL, facing) * clamp(facing, 0.0, 1.0) * clamp(clear, 0.0, 1.0);
+    float clear = sfExposure(flow, expPos.xyz, expNeg.xyz);
+    return smoothstep(SF_STREAMER_FACE_MIN, SF_STREAMER_FACE_FULL, facing) * clamp(facing, 0.0, 1.0) * clamp(clear, 0.0, 1.0);
 }
 
-// One corner (vertexIndex 0..FS_STREAMER_VERTEX_COUNT-1) of the ribbon of one root (instanceIndex). A root that
+// One corner (vertexIndex 0..SF_STREAMER_VERTEX_COUNT-1) of the ribbon of one root (instanceIndex). A root that
 // sheds nothing puts every corner on one point outside the clip volume, so it draws nothing.
-FsStreamerResult fsStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expNeg, int vertexIndex, int instanceIndex)
+SfStreamerResult sfStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expNeg, int vertexIndex, int instanceIndex)
 {
-    FsStreamerResult r;
-    r.clip = FS_STREAMER_CLIPPED;
+    SfStreamerResult r;
+    r.clip = SF_STREAMER_CLIPPED;
     r.ribbon = vec4(0.0);
     r.lane = vec4(0.0);
 
     vec3 flow = uFlowTrail.xyz;
-    float leaving = fsStreamerLeaving(normal, flow, expPos, expNeg);
-    if (!(leaving > FS_STREAMER_LEAST))
+    float leaving = sfStreamerLeaving(normal, flow, expPos, expNeg);
+    if (!(leaving > SF_STREAMER_LEAST))
     {
         return r;
     }
@@ -114,31 +114,31 @@ FsStreamerResult fsStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     float major = max(uBody.x, 1.0e-3);
     float rootWidth = max(uBody.y, 1.0e-4);
     float gather = clamp(uBody.w, 0.0, 1.0);
-    float time = fsSlowClock();
+    float time = sfSlowClock();
 
-    uint h = fsScramble(uint(instanceIndex) * FS_STREAMER_SLOT_SALT + uint(fsTuneSeed()));
-    float longness = fsStreamerRandom(h, 0u);
-    float fatness = fsStreamerRandom(h, 1u);
-    float glowing = fsStreamerRandom(h, 2u);
-    float own = fsStreamerRandom(h, 3u);
-    float other = fsStreamerRandom(h, 4u);
+    uint h = sfScramble(uint(instanceIndex) * SF_STREAMER_SLOT_SALT + uint(sfTuneSeed()));
+    float longness = sfStreamerRandom(h, 0u);
+    float fatness = sfStreamerRandom(h, 1u);
+    float glowing = sfStreamerRandom(h, 2u);
+    float own = sfStreamerRandom(h, 3u);
+    float other = sfStreamerRandom(h, 4u);
 
-    int index = vertexIndex - (vertexIndex / FS_STREAMER_VERTEX_COUNT) * FS_STREAMER_VERTEX_COUNT;
+    int index = vertexIndex - (vertexIndex / SF_STREAMER_VERTEX_COUNT) * SF_STREAMER_VERTEX_COUNT;
     int quad = index / 6;
     int corner = index - quad * 6;
     // Two triangles per quad: (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1) in (across, along).
     int du = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;
     int dv = (corner == 2 || corner == 3 || corner == 5) ? 1 : 0;
     // The strip covers the streamer as it is drawn: `drawn` of the length in uFlowTrail.w. t and u are the
-    // point's place on the whole streamer, which a trail cut short (fsTuneKept) stops before the tip.
-    float strip = float(quad + dv) / float(FS_STREAMER_SEGMENTS);
-    float drawn = pow(strip, FS_STREAMER_CROWD);
-    float t = strip * pow(fsTuneKept(), 1.0 / FS_STREAMER_CROWD);
-    float u = pow(t, FS_STREAMER_CROWD);
+    // point's place on the whole streamer, which a trail cut short (sfTuneKept) stops before the tip.
+    float strip = float(quad + dv) / float(SF_STREAMER_SEGMENTS);
+    float drawn = pow(strip, SF_STREAMER_CROWD);
+    float t = strip * pow(sfTuneKept(), 1.0 / SF_STREAMER_CROWD);
+    float u = pow(t, SF_STREAMER_CROWD);
 
     vec3 e1;
     vec3 e2;
-    fsFlowFrame(flow, e1, e2);
+    sfFlowFrame(flow, e1, e2);
 
     // The root: on the surface, lifted a little so the ribbon is not cut off by it.
     vec3 start = position + normal * max(uBody.z, 0.0);
@@ -148,37 +148,37 @@ FsStreamerResult fsStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     vec2 place = vec2(dot(startAcross, e1), dot(startAcross, e2)) / major;
 
     // Length: every streamer has its own, and tongues of neighbouring streamers lick out and fall back together.
-    float tongue = fsNoise3(vec3(place * 2.3 + 5.0, time * 3.0 + own * 7.0));
-    float reach = mix(FS_STREAMER_SHORT, 1.0, longness * longness) * mix(0.7, 1.1, tongue) * mix(0.55, 1.0, sqrt(leaving));
+    float tongue = sfNoise3(vec3(place * 2.3 + 5.0, time * 3.0 + own * 7.0));
+    float reach = mix(SF_STREAMER_SHORT, 1.0, longness * longness) * mix(0.7, 1.1, tongue) * mix(0.55, 1.0, sqrt(leaving));
     float run = max(uFlowTrail.w, 0.0) * reach * drawn;
     float x = run / major;
 
     // Behind a compact body the flow closes in on the axis, as the wake column does; what leaves a part standing
     // well away from the axis goes straight back.
-    float closing = gather * (1.0 - smoothstep(FS_STREAMER_NEAR, FS_STREAMER_FAR, fromAxis));
-    float width = mix(1.0, fsWakeWidth(x) / fsWakeWidth(0.0), closing);
+    float closing = gather * (1.0 - smoothstep(SF_STREAMER_NEAR, SF_STREAMER_FAR, fromAxis));
+    float width = mix(1.0, sfWakeWidth(x) / sfWakeWidth(0.0), closing);
     // It wanders: a wave running downstream that neighbours share, growing toward the tip.
     vec2 wander = vec2(
-        fsNoise3(vec3(place * 1.9 + 3.0, x * 0.9 - time * 2.2)) - 0.5,
-        fsNoise3(vec3(place * 1.9 + 9.0, x * 0.9 - time * 2.2 + 5.0)) - 0.5);
+        sfNoise3(vec3(place * 1.9 + 3.0, x * 0.9 - time * 2.2)) - 0.5,
+        sfNoise3(vec3(place * 1.9 + 9.0, x * 0.9 - time * 2.2 + 5.0)) - 0.5);
     vec3 world = flow * (startAlong + run) + startAcross * width
-        + (e1 * wander.x + e2 * wander.y) * (rootWidth * FS_STREAMER_WANDER * u);
+        + (e1 * wander.x + e2 * wander.y) * (rootWidth * SF_STREAMER_WANDER * u);
 
     // A ribbon facing the camera. Seen along the flow it has no length on screen and any direction across will do.
     vec3 toCamera = uCamPhase.xyz - world;
-    float camDistance = max(length(toCamera), FS_STREAMER_EPSILON);
+    float camDistance = max(length(toCamera), SF_STREAMER_EPSILON);
     vec3 side = cross(flow, toCamera);
     float sideLength = length(side);
     float sinAxis = sideLength / camDistance;
     side = sinAxis > 1.0e-4 ? side / sideLength : e1;
-    float halfWidth = rootWidth * mix(FS_STREAMER_ROOT_WIDTH, FS_STREAMER_TIP_WIDTH, pow(u, 0.6)) * mix(0.7, 1.35, fatness);
+    float halfWidth = rootWidth * mix(SF_STREAMER_ROOT_WIDTH, SF_STREAMER_TIP_WIDTH, pow(u, 0.6)) * mix(0.7, 1.35, fatness);
     float across = float(du) * 2.0 - 1.0;
     world += side * (across * halfWidth);
 
     // Looking along the flow the line of sight runs through more glowing gas. A streamer passing right by the
     // camera would fill the view.
-    float brightness = leaving * mix(0.55, 1.3, glowing) / max(sinAxis, FS_STREAMER_END_ON);
-    brightness *= smoothstep(FS_STREAMER_NEAR_GONE * major, FS_STREAMER_NEAR_FADE * major, camDistance);
+    float brightness = leaving * mix(0.55, 1.3, glowing) / max(sinAxis, SF_STREAMER_END_ON);
+    brightness *= smoothstep(SF_STREAMER_NEAR_GONE * major, SF_STREAMER_NEAR_FADE * major, camDistance);
 
     r.clip = uModelToClip * vec4(world, 1.0);
     r.ribbon = vec4(across, t, brightness, own);
@@ -189,54 +189,54 @@ FsStreamerResult fsStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
 // Additive radiance of a streamer (rgb; alpha unused): white-hot at the shock-layer colour where it leaves the
 // hull, relaxing to the wake colour and deepening as it cools, soft across, broken into filaments that stream
 // along it and fraying into wisps toward the tip.
-vec4 fsStreamerFragment(vec4 ribbon, vec4 lane)
+vec4 sfStreamerFragment(vec4 ribbon, vec4 lane)
 {
     float across = clamp(ribbon.x, -1.0, 1.0);
     float t = clamp(ribbon.y, 0.0, 1.0);
-    // Kept in range against interpolation overshoot (see fsPlasmaFragment).
-    float brightness = clamp(ribbon.z, 0.0, FS_STREAMER_BRIGHTEST);
+    // Kept in range against interpolation overshoot (see sfPlasmaFragment).
+    float brightness = clamp(ribbon.z, 0.0, SF_STREAMER_BRIGHTEST);
     float own = clamp(ribbon.w, 0.0, 1.0);
 
-    vec3 shockColor = fsUnpackColor(uPacked.x);
-    vec3 wakeTint = fsUnpackColor(uPacked.y);
+    vec3 shockColor = sfUnpackColor(uPacked.x);
+    vec3 wakeTint = sfUnpackColor(uPacked.y);
 
     // The pattern is fixed to the ribbon across it and streams along it, each streamer at its own speed.
-    float scroll = fsPhase() * mix(1.25, 0.75, own);
+    float scroll = sfPhase() * mix(1.25, 0.75, own);
     float sigma = lane.z;
-    float broad = fsNoise3(vec3(lane.xy * 2.6 + own * 17.0, sigma * 0.22 - scroll * 0.22));
-    float fine = fsNoise3(vec3(across * 1.6 + lane.w * 41.0, sigma * 0.4 - scroll * 0.4, own * 29.0));
-    float billow = fsNoise3(vec3(lane.xy * 1.3 + own * 5.0, sigma * 0.4 - scroll * 0.4));
+    float broad = sfNoise3(vec3(lane.xy * 2.6 + own * 17.0, sigma * 0.22 - scroll * 0.22));
+    float fine = sfNoise3(vec3(across * 1.6 + lane.w * 41.0, sigma * 0.4 - scroll * 0.4, own * 29.0));
+    float billow = sfNoise3(vec3(lane.xy * 1.3 + own * 5.0, sigma * 0.4 - scroll * 0.4));
     float surge = clamp((billow - 0.5) * 2.4 + 0.5, 0.0, 1.0);
     float filament = 1.0 - abs(2.0 * fine - 1.0);
     filament *= filament;
-    float contrast = fsTuneContrast() * smoothstep(0.0, 0.25, t);
+    float contrast = sfTuneContrast() * smoothstep(0.0, 0.25, t);
     float streak = mix(1.0, (0.45 + 1.5 * filament) * 1.25, contrast);
 
     // It frays into wisps toward the tip.
     float frayAt = t * 1.15;
     float fray = smoothstep(frayAt - 0.4, frayAt + 0.1, broad * 0.45 + fine * 0.3 + surge * 0.25);
-    fray = mix(1.0, fray, fsTuneContrast());
+    fray = mix(1.0, fray, sfTuneContrast());
 
     // Soft across; along, it comes up at once where it leaves the hull and dies away slowly. The root burns
     // steadily; the surges build up downstream.
     float soft = 1.0 - across * across;
-    float trail = smoothstep(0.0, FS_STREAMER_RISE, t) * exp(-FS_STREAMER_DECAY * t)
-        * fsTrailDim(t, pow(fsTuneKept(), 1.0 / FS_STREAMER_CROWD));
+    float trail = smoothstep(0.0, SF_STREAMER_RISE, t) * exp(-SF_STREAMER_DECAY * t)
+        * sfTrailDim(t, pow(sfTuneKept(), 1.0 / SF_STREAMER_CROWD));
     trail *= mix(1.0, mix(0.45, 1.6, surge), smoothstep(0.05, 0.4, t));
 
     // Colour, as the wake column's: the shock colour at the wake's luminance, relaxing, then deepening.
-    float wakeLuma = dot(wakeTint, FS_LUMA);
-    vec3 color = mix(shockColor * (wakeLuma / max(dot(shockColor, FS_LUMA), 1.0e-6)), wakeTint, smoothstep(0.0, 0.55, t + 0.25 * own));
+    float wakeLuma = dot(wakeTint, SF_LUMA);
+    vec3 color = mix(shockColor * (wakeLuma / max(dot(shockColor, SF_LUMA), 1.0e-6)), wakeTint, smoothstep(0.0, 0.55, t + 0.25 * own));
     vec3 cooled = wakeTint * wakeTint;
-    cooled *= wakeLuma / max(dot(cooled, FS_LUMA), 1.0e-6);
+    cooled *= wakeLuma / max(dot(cooled, SF_LUMA), 1.0e-6);
     color = mix(color, cooled, 0.6 * smoothstep(0.12, 0.7, t));
 
     // The scene target is an unsigned packed-float format: keep the result finite, non-negative and inside its
-    // range (as fsPlasmaFragment does).
-    vec3 radiance = clamp(color * (FS_STREAMER_GAIN * brightness * trail * soft * soft * streak * fray),
-        vec3(0.0), vec3(FS_MAX_RADIANCE));
+    // range (as sfPlasmaFragment does).
+    vec3 radiance = clamp(color * (SF_STREAMER_GAIN * brightness * trail * soft * soft * streak * fray),
+        vec3(0.0), vec3(SF_MAX_RADIANCE));
     // A comparison with NaN is false, so this also rejects undefined results.
-    if (!(radiance.r + radiance.g + radiance.b <= 3.0 * FS_MAX_RADIANCE))
+    if (!(radiance.r + radiance.g + radiance.b <= 3.0 * SF_MAX_RADIANCE))
     {
         radiance = vec3(0.0);
     }

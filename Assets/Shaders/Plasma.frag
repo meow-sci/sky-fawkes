@@ -16,5 +16,5 @@ layout(location = 0) out vec4 outColor;
 
 void main()
 {
-    outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam);
+    outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam);
 }

@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace SkyFawkes.Gpu;
 
-/// <summary>Bit packing shared with the shader (<c>fsUnpackColor</c> and <c>fsTune*</c> in PlasmaCore.glsl).</summary>
+/// <summary>Bit packing shared with the shader (<c>sfUnpackColor</c> and <c>sfTune*</c> in PlasmaCore.glsl).</summary>
 public static class PlasmaPacking
 {
     /// <summary>Largest radiance a packed colour can hold per channel.</summary>

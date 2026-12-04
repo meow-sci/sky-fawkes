@@ -243,28 +243,28 @@ const plasmaProg = program(
 in vec3 inPosition; in vec3 inNormal; in vec4 inExpPos; in vec4 inExpNeg;
 out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
 void main() {
-  FsVertexResult r = fsPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceID));
+  SfVertexResult r = sfPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceID));
   gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
 }`,
   HEAD + PARAMS + CORE + `
 in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
 out vec4 outColor;
-void main() { outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
   "plasma", ["inPosition", "inNormal", "inExpPos", "inExpNeg"]);
 
 const wakeProg = program(
   HEAD + PARAMS + CORE + `
 out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
 void main() {
-  FsVertexResult r = fsWakeVertex(gl_VertexID, float(gl_InstanceID));
+  SfVertexResult r = sfWakeVertex(gl_VertexID, float(gl_InstanceID));
   gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
 }`,
   HEAD + PARAMS + CORE + `
 in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
 out vec4 outColor;
-void main() { outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
   "wake", []);
-const WAKE_VERTEX_COUNT = 32 * 48 * 6;   // FS_WAKE_VERTEX_COUNT
+const WAKE_VERTEX_COUNT = 32 * 48 * 6;   // SF_WAKE_VERTEX_COUNT
 const emptyVao = gl.createVertexArray();
 
 const hullProg = program(
@@ -429,7 +429,7 @@ function draw(sc, tileX, tileY) {
     radius = Math.max(radius, V.len(V.sub(rel, V.mul(flow, a))));
     lo = Math.min(lo, a); hi = Math.max(hi, a);
   }
-  // The same frame the shader builds around the flow axis (fsFlowFrame).
+  // The same frame the shader builds around the flow axis (sfFlowFrame).
   const FA = [0.36, 0.48, 0.8], FB = [0.8, -0.6, 0.0];
   const k = V.dot(flow, FB) / Math.max(1 + V.dot(flow, FA), 1e-4);
   const e1 = V.norm(V.sub(FB, V.mul(V.add(FA, flow), k))), e2 = V.cross(flow, e1);

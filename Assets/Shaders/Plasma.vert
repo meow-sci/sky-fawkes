@@ -19,7 +19,7 @@ layout(location = 3) out vec3 vToCam;
 
 void main()
 {
-    FsVertexResult r = fsPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceIndex));
+    SfVertexResult r = sfPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceIndex));
     gl_Position = r.clip;
     vFlowPos = r.flowPos;
     vShade = r.shade;

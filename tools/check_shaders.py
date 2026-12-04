@@ -844,20 +844,20 @@ def check_constants(root: Path, report: Reporter) -> None:
         report.fail(f"{CORE_GLSL}: constants readable", str(exc))
         return
     try:
-        segments, rings = ints["FS_WAKE_SEGMENTS"], ints["FS_WAKE_RINGS"]
+        segments, rings = ints["SF_WAKE_SEGMENTS"], ints["SF_WAKE_RINGS"]
         glsl_count = segments * rings * 6
         cs_count = cs_const(root / PUSH_BUILDER_CS, "PlasmaPushBuilder", "WakeVertexCount")
         problems = [] if glsl_count == cs_count else [f"GLSL {segments} * {rings} * 6 = {glsl_count}, C# {cs_count}"]
-        if "FS_WAKE_VERTEX_COUNT" in ints and ints["FS_WAKE_VERTEX_COUNT"] != glsl_count:
-            problems.append(f"FS_WAKE_VERTEX_COUNT = {expressions['FS_WAKE_VERTEX_COUNT']} = "
-                            f"{ints['FS_WAKE_VERTEX_COUNT']}, not FS_WAKE_SEGMENTS * FS_WAKE_RINGS * 6")
-        report.check(not problems, f"FS_WAKE_SEGMENTS * FS_WAKE_RINGS * 6 = {segments} * {rings} * 6 = {glsl_count} "
+        if "SF_WAKE_VERTEX_COUNT" in ints and ints["SF_WAKE_VERTEX_COUNT"] != glsl_count:
+            problems.append(f"SF_WAKE_VERTEX_COUNT = {expressions['SF_WAKE_VERTEX_COUNT']} = "
+                            f"{ints['SF_WAKE_VERTEX_COUNT']}, not SF_WAKE_SEGMENTS * SF_WAKE_RINGS * 6")
+        report.check(not problems, f"SF_WAKE_SEGMENTS * SF_WAKE_RINGS * 6 = {segments} * {rings} * 6 = {glsl_count} "
                      f"== PlasmaPushBuilder.WakeVertexCount ({cs_count})", "\n      ".join(problems))
     except KeyError as exc:
-        report.fail(f"{CORE_GLSL} defines FS_WAKE_SEGMENTS and FS_WAKE_RINGS", f"missing {exc}")
+        report.fail(f"{CORE_GLSL} defines SF_WAKE_SEGMENTS and SF_WAKE_RINGS", f"missing {exc}")
     except (CheckError, OSError, UnicodeDecodeError) as exc:
         report.fail("wake vertex count agrees between GLSL and C#", str(exc))
-    for glsl_name, cs_name in (("FS_FRAME_A", "ReferenceA"), ("FS_FRAME_B", "ReferenceB")):
+    for glsl_name, cs_name in (("SF_FRAME_A", "ReferenceA"), ("SF_FRAME_B", "ReferenceB")):
         try:
             glsl_value = vectors[glsl_name]
             cs_value = cs_vector3(root / FLOW_FRAME_CS, "FlowFrame", cs_name)
@@ -871,27 +871,27 @@ def check_constants(root: Path, report: Reporter) -> None:
             report.fail(f"{glsl_name} agrees with FlowFrame.{cs_name}", str(exc))
     try:
         spark_ints, _, _ = glsl_constants(root / SPARKS_GLSL)
-        glsl_count = spark_ints["FS_SPARK_VERTEX_COUNT"]
+        glsl_count = spark_ints["SF_SPARK_VERTEX_COUNT"]
         cs_count = cs_const(root / PUSH_BUILDER_CS, "PlasmaPushBuilder", "SparkVertexCount")
-        quads = spark_ints["FS_SPARK_QUADS"]
-        report.check(glsl_count == cs_count == 6 * quads, f"FS_SPARK_VERTEX_COUNT ({glsl_count}) == PlasmaPushBuilder."
-                     f"SparkVertexCount ({cs_count}) == 6 * FS_SPARK_QUADS ({quads} quads of two triangles)",
+        quads = spark_ints["SF_SPARK_QUADS"]
+        report.check(glsl_count == cs_count == 6 * quads, f"SF_SPARK_VERTEX_COUNT ({glsl_count}) == PlasmaPushBuilder."
+                     f"SparkVertexCount ({cs_count}) == 6 * SF_SPARK_QUADS ({quads} quads of two triangles)",
                      "the spark vertex stage builds its quads from gl_VertexIndex, six vertices each")
     except KeyError:
-        report.fail(f"{SPARKS_GLSL} defines 'const int FS_SPARK_VERTEX_COUNT'")
+        report.fail(f"{SPARKS_GLSL} defines 'const int SF_SPARK_VERTEX_COUNT'")
     except (CheckError, OSError, UnicodeDecodeError) as exc:
         report.fail("spark vertex count agrees between GLSL and C#", str(exc))
     try:
         streamer_ints, _, _ = glsl_constants(root / STREAMERS_GLSL)
-        glsl_count = streamer_ints["FS_STREAMER_VERTEX_COUNT"]
+        glsl_count = streamer_ints["SF_STREAMER_VERTEX_COUNT"]
         cs_count = cs_const(root / PUSH_BUILDER_CS, "PlasmaPushBuilder", "StreamerVertexCount")
-        segments = streamer_ints["FS_STREAMER_SEGMENTS"]
-        report.check(glsl_count == cs_count == 6 * segments, f"FS_STREAMER_VERTEX_COUNT ({glsl_count}) == "
-                     f"PlasmaPushBuilder.StreamerVertexCount ({cs_count}) == 6 * FS_STREAMER_SEGMENTS ({segments} quads "
+        segments = streamer_ints["SF_STREAMER_SEGMENTS"]
+        report.check(glsl_count == cs_count == 6 * segments, f"SF_STREAMER_VERTEX_COUNT ({glsl_count}) == "
+                     f"PlasmaPushBuilder.StreamerVertexCount ({cs_count}) == 6 * SF_STREAMER_SEGMENTS ({segments} quads "
                      "of two triangles)",
                      "the streamer vertex stage builds its ribbon from gl_VertexIndex, six vertices per quad")
     except KeyError:
-        report.fail(f"{STREAMERS_GLSL} defines 'const int FS_STREAMER_VERTEX_COUNT' and 'FS_STREAMER_SEGMENTS'")
+        report.fail(f"{STREAMERS_GLSL} defines 'const int SF_STREAMER_VERTEX_COUNT' and 'SF_STREAMER_SEGMENTS'")
     except (CheckError, OSError, UnicodeDecodeError) as exc:
         report.fail("streamer vertex count agrees between GLSL and C#", str(exc))
 

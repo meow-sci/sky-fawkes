@@ -15,7 +15,7 @@ layout(location = 3) out vec3 vToCam;
 
 void main()
 {
-    FsVertexResult r = fsWakeVertex(gl_VertexIndex, float(gl_InstanceIndex));
+    SfVertexResult r = sfWakeVertex(gl_VertexIndex, float(gl_InstanceIndex));
     gl_Position = r.clip;
     vFlowPos = r.flowPos;
     vShade = r.shade;

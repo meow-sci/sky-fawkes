@@ -3,17 +3,17 @@ using System.Numerics;
 namespace SkyFawkes.Geometry;
 
 /// <summary>
-/// CPU twin of the shader's <c>fsFlowFrame</c>: an orthonormal basis (e1, e2) across the flow, obtained by the
+/// CPU twin of the shader's <c>sfFlowFrame</c>: an orthonormal basis (e1, e2) across the flow, obtained by the
 /// minimal rotation carrying reference A onto the flow applied to reference B. It turns smoothly with the flow
 /// everywhere except near flow == -A, an oblique direction no vehicle axis lines up with.
 /// (e1, e2, flow) is right-handed: e2 = cross(flow, e1).
 /// </summary>
 public static class FlowFrame
 {
-    /// <summary>FS_FRAME_A in PlasmaCore.glsl.</summary>
+    /// <summary>SF_FRAME_A in PlasmaCore.glsl.</summary>
     public static Vector3 ReferenceA => new(0.36f, 0.48f, 0.8f);
 
-    /// <summary>FS_FRAME_B in PlasmaCore.glsl (unit, perpendicular to A).</summary>
+    /// <summary>SF_FRAME_B in PlasmaCore.glsl (unit, perpendicular to A).</summary>
     public static Vector3 ReferenceB => new(0.8f, -0.6f, 0f);
 
     /// <param name="flow">Downstream flow direction; normalised here, +Z for a zero or non-finite vector.</param>

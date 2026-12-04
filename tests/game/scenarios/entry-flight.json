@@ -35,9 +35,9 @@
     { "call": "vehicle.waitUntil", "params": { "quantity": "mach", "below": 2, "speed": 8, "maxSeconds": 600 }, "timeoutMs": 180000, "save": "slow" },
     { "expect": { "path": "slow.reached", "equals": true } },
     { "sleep": 2 },
-    { "call": "skyfawkes.state", "save": "fsSlow" },
-    { "expect": { "path": "fsSlow.controlled.brightness", "max": 0.001 } },
-    { "expect": { "path": "fsSlow.controlled.sparkRate", "max": 0 } },
+    { "call": "skyfawkes.state", "save": "sfSlow" },
+    { "expect": { "path": "sfSlow.controlled.brightness", "max": 0.001 } },
+    { "expect": { "path": "sfSlow.controlled.sparkRate", "max": 0 } },
     { "shot": "mach2" },
 
     { "log": "wall temperature along the way: ${fs90.controlled.wallTemperature} K at 90 km, ${fs70.controlled.wallTemperature} K at 70 km, ${fs50.controlled.wallTemperature} K at 50 km, ${fs35.controlled.wallTemperature} K at 35 km" },
