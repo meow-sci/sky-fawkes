@@ -657,6 +657,11 @@ tools/
   check_shaders.py               glslc, spirv-val, push-constant layout against the C# struct
   validate.py                    stage layout, manifest, asset paths, version agreement
   check-release-archive.py       zip content equals the stage
+  release-metadata.sh            release version, tag and channel from the branch and the workflow run number
+  stamp-release-version.py       writes that version into the project file and mod.toml in the CI checkout
+  publish-release.sh             creates the GitHub release with the archive and its checksum
+  release-retention.py           picks the old releases of a channel to delete
+  check-release-policy.py        tests the four release scripts and the archive check offline
   inspect_host.cs                Harmony targets and entry contract against the game DLLs
   aero_host.py, AeroHost/        the game's aero mesher run from the DLLs, its output through the mod's mesh path
 ```
@@ -669,6 +674,7 @@ tools/
 | Build against the game DLLs | `dotnet build SkyFawkes.slnx -c Release` (0 warnings) |
 | Shaders | `python3 tools/check_shaders.py` |
 | Stage and archive | `python3 tools/validate.py --stage`, `python3 tools/check-release-archive.py` |
+| Release rules | `python3 tools/check-release-policy.py` |
 | Hook signatures | `dotnet run --file tools/inspect_host.cs -- <KSA.dll> <SkyFawkes.dll>` |
 | Aero mesh path | `python3 tools/aero_host.py` |
 | Look | `dotnet run --project tools/PreviewData -c Release`, `dotnet run --project tools/PreviewScenarios -c Release`, `python3 tools/preview/render.py --sheet` |
@@ -722,6 +728,30 @@ What the mesher showed about its own output, which the effect inherits because i
   thick box wing of 5.5 m half span was meshed only out to 2.7 m, around its junctions with the fuselage and
   nacelles. (The stand-in glider now uses a 7 cm wing, which the mesher treats as a plate.)
 - Junctions between parts are bumpy patches, not fillets.
+
+### 8.2 Releases
+
+`.github/workflows/release.yml` builds the mod on GitHub and publishes it, the same way purr2d2 does.
+
+- A push to `main` publishes the release `MAJOR.RUN.0`. A push to any other branch publishes the prerelease
+  `MAJOR.RUN.0-beta`, which is never marked as the latest release. A pull request into `main` builds and checks
+  and publishes nothing; one from a fork runs only the offline policy tests, because it has no access to the
+  game's assemblies. The workflow can also be started by hand for a branch.
+- `MAJOR` is the number in `release-major.txt`; raising it is a manual edit. `RUN` is the workflow's run number,
+  one counter across all branches, so the workflow file must not be deleted and recreated. The version is
+  stamped into `SkyFawkes.csproj` and `mod.toml` in the CI checkout and is never committed.
+- The workflow starts only when a file that goes into the shipped mod changes: `src/**/*.cs`, `Assets/**` except
+  Markdown, the project, solution and build property files, the package lock file, `mod.toml`, `LICENSE`,
+  `release-major.txt` and the two scripts that decide the version.
+- The build job checks out the private `ksa-game-assemblies` repository at a pinned commit (KSA
+  2026.11.25.5949) with the `KSA_GAME_ASSEMBLIES_PAT` secret and points `KSA_DLL_DIR` at it. It then builds the
+  solution with the package lock file enforced, and runs `tools/validate.py --source --stage`, the core checks,
+  `tools/inspect_host.cs` and `tools/check-release-archive.py`. It does not compile the shaders or run the aero
+  mesh host: the first needs the Vulkan SDK, and neither has been run on Linux. `tools/check_all.sh` on a
+  developer's machine is what covers them.
+- The release holds `sky-fawkes-<version>.zip` and its `.sha256`. A run repeated for a tag that already has a
+  release leaves that release as it is. After publishing, older releases are deleted with their tags: the ten
+  newest stay on the `main` channel and the five newest on the beta channel, which all branches share.
 
 ## 9. In the game
 

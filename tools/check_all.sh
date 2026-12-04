@@ -41,6 +41,7 @@ step "shaders" "$PYTHON" tools/check_shaders.py
 step "source validation" "$PYTHON" tools/validate.py --source
 step "stage validation" "$PYTHON" tools/validate.py --stage
 step "release archive" "$PYTHON" tools/check-release-archive.py --if-present
+step "release policy (versions, publishing and retention, offline)" "$PYTHON" tools/check-release-policy.py
 step "host contract" dotnet run --file tools/inspect_host.cs -- \
   "$KSA_DLL_DIR/KSA.dll" artifacts/stage/sky-fawkes/SkyFawkes.dll --project SkyFawkes.csproj
 step "aero mesh host (the game's mesher, no game process)" "$PYTHON" tools/aero_host.py

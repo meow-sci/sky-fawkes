@@ -74,6 +74,20 @@ measured from recordings, is in `docs/reference/`.
   game is proprietary and not ours to distribute. `tools/validate.py --source` fails when a compiled binary is
   tracked or about to be; builds leave their copies under the ignored `artifacts/`, `bin/` and `obj/` only.
 
+## Releases
+
+- `.github/workflows/release.yml` builds and publishes the mod: a push to `main` makes the release
+  `MAJOR.RUN.0`, a push to any other branch makes the prerelease `MAJOR.RUN.0-beta`, and a pull request only
+  builds. `MAJOR` is the number in `release-major.txt`, `RUN` is the workflow's run number, and the version is
+  stamped into `SkyFawkes.csproj` and `mod.toml` in the CI checkout only; the two committed versions are what a
+  local build gets.
+- The workflow runs only when a file that goes into the shipped mod changes. When what goes into the mod changes
+  (a new source folder, a new kind of asset, a build file), update both `paths` lists in the workflow to match.
+- The rules for versions, publishing and which old releases are deleted are the scripts
+  `tools/release-metadata.sh`, `tools/stamp-release-version.py`, `tools/publish-release.sh` and
+  `tools/release-retention.py`; `tools/check-release-policy.py` tests them without contacting GitHub. Change a
+  rule and its test together.
+
 ## Finishing work
 
 - Run `tools/check_all.sh` before calling work done. It needs the .NET 10 SDK, Python 3, the Vulkan SDK and the KSA
