@@ -2,14 +2,14 @@ using System.Globalization;
 using System.Text;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
-using FallingStar.Settings;
+using SkyFawkes.Settings;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 internal sealed partial class ReentryRuntime
 {
-    private const string WindowTitle = "falling-star | Settings";
+    private const string WindowTitle = "Sky Fawkes | Settings";
 
     private static readonly float4 ErrorColor = new(1f, 0.3f, 0.3f, 1f);
 
@@ -116,7 +116,7 @@ internal sealed partial class ReentryRuntime
 
     // ------------------------------------------------------------------ StarMap's Mods menu (entries added in Mod.cs)
 
-    /// <summary>How many entries the mod has in StarMap's Mods menu (reported by <c>fallingstar.state</c>).</summary>
+    /// <summary>How many entries the mod has in StarMap's Mods menu (reported by <c>skyfawkes.state</c>).</summary>
     internal int ModsMenuEntries { get; set; }
 
     /// <summary>"Toggle effect" in the Mods menu. That menu draws plain items, with no check mark and no disabled
@@ -186,7 +186,7 @@ internal sealed partial class ReentryRuntime
 
         ImGui.Separator();
         if (ImGui.Button("  Reset to defaults  ")) ResetSettings();
-        ImGui.SetItemTooltip("Restores every falling-star setting to its default; saved automatically.");
+        ImGui.SetItemTooltip("Restores every Sky Fawkes setting to its default; saved automatically.");
     }
 
     private void DrawEffectSettings()
@@ -208,16 +208,16 @@ internal sealed partial class ReentryRuntime
             if (ImGui.Checkbox("##Enabled", ref enabled)) { SetEnabled(enabled); }
 
             Row("Intensity", "Brightness of the shock layer and trail. 1 is the calibrated look.");
-            changed |= ImGui.SliderFloat("##Intensity", ref intensity, 0f, FallingStarSettings.MaxIntensity, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            changed |= ImGui.SliderFloat("##Intensity", ref intensity, 0f, SkyFawkesSettings.MaxIntensity, "%.2f", ImGuiSliderFlags.AlwaysClamp);
 
             Row("Trail length", "Length of the glowing wake behind the vehicle. 1 is the calibrated look.");
-            changed |= ImGui.SliderFloat("##TrailLength", ref trail, 0f, FallingStarSettings.MaxTrailLength, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            changed |= ImGui.SliderFloat("##TrailLength", ref trail, 0f, SkyFawkesSettings.MaxTrailLength, "%.2f", ImGuiSliderFlags.AlwaysClamp);
 
             Row("Hull glow", "Incandescence of the heated hull. 0 turns it off.");
-            changed |= ImGui.SliderFloat("##HullGlow", ref hullGlow, 0f, FallingStarSettings.MaxHullGlow, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            changed |= ImGui.SliderFloat("##HullGlow", ref hullGlow, 0f, SkyFawkesSettings.MaxHullGlow, "%.2f", ImGuiSliderFlags.AlwaysClamp);
 
             Row("Debris streaks", "Bits breaking off the hot windward surfaces and streaking away. 0 turns them off.");
-            changed |= ImGui.SliderFloat("##Debris", ref debris, 0f, FallingStarSettings.MaxDebris, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            changed |= ImGui.SliderFloat("##Debris", ref debris, 0f, SkyFawkesSettings.MaxDebris, "%.2f", ImGuiSliderFlags.AlwaysClamp);
 
             Row("Quality", "Sheath layers, wake tubes, debris streaks and the resolution of the flow-exposure bake. Changing it rebakes vehicle shapes.");
             changed |= ImGui.Combo("##Quality", ref quality, "Low\0Medium\0High\0\0");
@@ -261,12 +261,12 @@ internal sealed partial class ReentryRuntime
             ImGui.EndDisabled();
 
             Row("Speed", "Air speed, km/s (LEO return about 7.8, lunar return about 11, Galileo at Jupiter about 47).");
-            changed |= ImGui.SliderFloat("##PreviewSpeed", ref speed, FallingStarSettings.MinPreviewSpeedKms,
-                FallingStarSettings.MaxPreviewSpeedKms, "%.1f km/s", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+            changed |= ImGui.SliderFloat("##PreviewSpeed", ref speed, SkyFawkesSettings.MinPreviewSpeedKms,
+                SkyFawkesSettings.MaxPreviewSpeedKms, "%.1f km/s", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
 
             Row("Air density", "Free-stream density, kg/m^3 (Earth: about 1e-6 at 100 km, 1e-4 at 65 km, 1.2 at sea level).");
-            changed |= ImGui.SliderFloat("##PreviewDensity", ref density, FallingStarSettings.MinPreviewDensity,
-                FallingStarSettings.MaxPreviewDensity, "%.2e kg/m^3", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+            changed |= ImGui.SliderFloat("##PreviewDensity", ref density, SkyFawkesSettings.MinPreviewDensity,
+                SkyFawkesSettings.MaxPreviewDensity, "%.2e kg/m^3", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
 
             Row("Direction", "Where the air comes from. The vehicle's +X axis is taken as its nose and +Z as its belly. Along velocity falls back to nose first below 5 m/s.");
             changed |= ImGui.Combo("##PreviewFlow", ref flow, "Along velocity\0Tail first\0Nose first\0Belly first\0\0");
@@ -291,7 +291,7 @@ internal sealed partial class ReentryRuntime
         bool open = ImGui.CollapsingHeader("Diagnostics");
         ImGui.SameLine();
         ImGui.TextDisabled("(?)");
-        ImGui.SetItemTooltip("The controlled vehicle's entry state as falling-star computes it, plus renderer counters.");
+        ImGui.SetItemTooltip("The controlled vehicle's entry state as Sky Fawkes computes it, plus renderer counters.");
         if (!open) return;
 
         bool timings = _settings.DebugTimings;
@@ -413,7 +413,7 @@ internal sealed partial class ReentryRuntime
         CultureInfo c = CultureInfo.InvariantCulture;
         ref readonly ControlledDiagnostics d = ref _diagnostics;
         var text = new StringBuilder(1024);
-        text.Append(c, $"falling-star {typeof(ReentryRuntime).Assembly.GetName().Version}; KSA {typeof(Vehicle).Assembly.GetName().Version}\n");
+        text.Append(c, $"Sky Fawkes {typeof(ReentryRuntime).Assembly.GetName().Version}; KSA {typeof(Vehicle).Assembly.GetName().Version}\n");
         text.Append(c, $"Settings: {SettingsFile.Serialize(_settings).ReplaceLineEndings(" ")}\n");
         if (d.Valid)
         {

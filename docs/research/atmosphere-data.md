@@ -1,4 +1,4 @@
-# Atmosphere and flight-state data for falling-star
+# Atmosphere and flight-state data for sky-fawkes
 
 This note covers game build **2026.11.25.5949**. Decompiled paths are relative to `repos/ksa-game-assemblies/current/decomp/`. Content paths are relative to `repos/ksa-game-assemblies/current/Content/`.
 
@@ -17,7 +17,7 @@ The scratch scripts that produced the derived numbers were `catalog.py` and `pla
   - its composition, as mole fractions of `Substance`s;
   - a **frozen** property table covering 30–3000 K;
   - an **equilibrium shock-heated gas table**, indexed by ln h and ln p. It gives temperature, molar mass, γ, isentropic γ and chemical enthalpy up to h = 5e9 J/kg, which is roughly 100 km/s.
-- **[V] The game never calls the equilibrium table** (`AtmosphericMixture.ComputeEquilibriumState`), but the method is public. It is the best plasma-physics data source available to falling-star.
+- **[V] The game never calls the equilibrium table** (`AtmosphericMixture.ComputeEquilibriumState`), but the method is public. It is the best plasma-physics data source available to sky-fawkes.
 - **[V] The air co-rotates rigidly with the body, and there is no wind model.** Air-relative velocity is `v_CCI − ω×r_CCI`, with ω along CCI +Z.
 - **[V] There are 12 atmospheric bodies,** but only in the Sol-type systems. 10 gas species appear.
 - **[V] There is no re-entry heating or glow model in the game.** Only skin-friction stagnation terms and a q-based `FxTemperature` exist.
@@ -575,7 +575,7 @@ Coefficients are XML values in km⁻¹. Visual height is derived.
 
 ---
 
-## Recommended data path for falling-star
+## Recommended data path for sky-fawkes
 
 ### A. Per-mixture cached summary (built once per mixture; key it by `mixture.Id` or by object)
 

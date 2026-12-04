@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Numerics;
-using FallingStar.Geometry;
+using SkyFawkes.Geometry;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// One background bake: <see cref="PlasmaMeshBuilder.Build(ReadOnlySpan{Vector3}, ReadOnlySpan{int}, ReadOnlySpan{int}, PlasmaMeshOptions?)"/>,

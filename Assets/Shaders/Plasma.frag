@@ -1,11 +1,11 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Falling Star - plasma sheath, fragment stage.
+// Sky Fawkes - plasma sheath, fragment stage.
 // Output is additive HDR radiance; the pipeline blends One/One on RGB.
 
-#include "Content/FallingStar/PlasmaParams.glsl"
-#include "Content/FallingStar/PlasmaCore.glsl"
+#include "Content/SkyFawkes/PlasmaParams.glsl"
+#include "Content/SkyFawkes/PlasmaCore.glsl"
 
 layout(location = 0) centroid in vec4 vFlowPos;
 layout(location = 1) centroid in vec4 vShade;

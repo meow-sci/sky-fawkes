@@ -4,14 +4,14 @@ using Brutal;
 using Brutal.Numerics;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
-using FallingStar.Gpu;
-using FallingStar.Physics;
+using SkyFawkes.Gpu;
+using SkyFawkes.Physics;
 using KSA;
 using KSA.Rendering;
 using RenderCore;
 using RenderCore.Mesh;
 
-namespace FallingStar.Rendering;
+namespace SkyFawkes.Rendering;
 
 internal sealed unsafe partial class PlasmaRenderer
 {

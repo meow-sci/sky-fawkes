@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>
 /// Free-stream state at the vehicle: density (kg/m^3), static pressure (Pa), temperature (K), speed of sound (m/s)

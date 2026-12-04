@@ -1,12 +1,12 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Falling Star - wake column, vertex stage.
+// Sky Fawkes - wake column, vertex stage.
 // No vertex buffers: the lattice is generated from the vertex index. Drawn
 // instanced, one instance per nested tube; shares Plasma.frag.
 
-#include "Content/FallingStar/PlasmaParams.glsl"
-#include "Content/FallingStar/PlasmaCore.glsl"
+#include "Content/SkyFawkes/PlasmaParams.glsl"
+#include "Content/SkyFawkes/PlasmaCore.glsl"
 
 layout(location = 0) out vec4 vFlowPos;
 layout(location = 1) out vec4 vShade;

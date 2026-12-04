@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>The user's look settings (DESIGN 5.3): intensity 0..3, trail length 0..3, hull glow 0..2, debris
 /// streaks 0..2 (1 when not given).</summary>

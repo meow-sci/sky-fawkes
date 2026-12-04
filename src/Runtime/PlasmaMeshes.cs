@@ -1,10 +1,10 @@
 using System.Numerics;
-using FallingStar.Geometry;
-using FallingStar.Rendering;
+using SkyFawkes.Geometry;
+using SkyFawkes.Rendering;
 using KSA;
 using KSA.Aero;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// Keeps every vehicle's plasma mesh current (DESIGN 5.1): polls the aero mesh by reference, copies and triangulates

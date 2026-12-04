@@ -1,4 +1,4 @@
-// Falling Star - debris streaks ("sparks").
+// Sky Fawkes - debris streaks ("sparks").
 //
 // Bits of ablator and insulation breaking off the hot windward surfaces and streaming away as short bright streaks
 // that die out within a fraction of a second. Stateless: nothing is simulated on the CPU. Every spark is one
@@ -30,8 +30,8 @@
 
 #extension GL_GOOGLE_include_directive : require
 
-#ifndef FALLING_STAR_PLASMA_SPARKS
-#define FALLING_STAR_PLASMA_SPARKS
+#ifndef SKY_FAWKES_PLASMA_SPARKS
+#define SKY_FAWKES_PLASMA_SPARKS
 
 #include "PlasmaCore.glsl"
 

@@ -1,4 +1,4 @@
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// The emitter points of the spark draw (DESIGN 2): up to <see cref="MaxCount"/> hull vertices, spread over the whole

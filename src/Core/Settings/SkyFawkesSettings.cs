@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace FallingStar.Settings;
+namespace SkyFawkes.Settings;
 
 /// <summary>Detail level of the plasma draws and of the flow-exposure bake.</summary>
 public enum PlasmaQuality
@@ -44,7 +44,7 @@ public readonly record struct QualityProfile(int SheathLayers, int WakeTubes, in
 /// User settings (DESIGN 5.3). Plain .NET: no game types. Every property has a default; <see cref="Validate"/>
 /// clamps ranges, repairs non-finite values and maps unknown enum values to their defaults.
 /// </summary>
-public sealed class FallingStarSettings
+public sealed class SkyFawkesSettings
 {
     public const float MaxIntensity = 3f;
     public const float MaxTrailLength = 3f;
@@ -120,10 +120,10 @@ public sealed class FallingStarSettings
     }
 
     /// <summary>Restores every value, including the session-only preview switch, to its default.</summary>
-    public void ResetToDefaults() => CopyFrom(new FallingStarSettings());
+    public void ResetToDefaults() => CopyFrom(new SkyFawkesSettings());
 
     /// <summary>Copies every value, including the session-only preview switch.</summary>
-    public void CopyFrom(FallingStarSettings other)
+    public void CopyFrom(SkyFawkesSettings other)
     {
         ArgumentNullException.ThrowIfNull(other);
         Enabled = other.Enabled;
@@ -140,15 +140,15 @@ public sealed class FallingStarSettings
         PreviewFlow = other.PreviewFlow;
     }
 
-    public FallingStarSettings Clone()
+    public SkyFawkesSettings Clone()
     {
-        var copy = new FallingStarSettings();
+        var copy = new SkyFawkesSettings();
         copy.CopyFrom(this);
         return copy;
     }
 
     /// <summary>True when every value that is written to disk is equal (bitwise for floats). Allocation free.</summary>
-    public bool PersistedEquals(FallingStarSettings other)
+    public bool PersistedEquals(SkyFawkesSettings other)
     {
         ArgumentNullException.ThrowIfNull(other);
         return Enabled == other.Enabled

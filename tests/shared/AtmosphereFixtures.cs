@@ -1,6 +1,6 @@
-using FallingStar.Physics;
+using SkyFawkes.Physics;
 
-namespace FallingStar.TestSupport;
+namespace SkyFawkes.TestSupport;
 
 /// <summary>
 /// Atmosphere compositions and named flight cases shared by the checks and the preview tools.

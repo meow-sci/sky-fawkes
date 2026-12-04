@@ -70,7 +70,7 @@ Other sources:
 | 9 | Barrier color and depth back to attachment. **Volumetric exhausts** (`_volumetricExhaustRenderer.Render`) | 5392-5401 |
 | 10 | `_transparenciesMsaaResolve.ApplyTransparenciesMsaaIfEnabled(...)` (see §1.5) | 5402 |
 | 11 | `PartModelGlass` color, raytraced translucent (IVA) | 5403-5407 |
-| 12 | **`SuperMeshRenderSystem.RenderTranslucencyPass(RenderedViewport, cmd, useCustomRenderPass: true)`**: purr2d2's hook and the recommended falling-star hook | 5408-5411 |
+| 12 | **`SuperMeshRenderSystem.RenderTranslucencyPass(RenderedViewport, cmd, useCustomRenderPass: true)`**: purr2d2's hook and the recommended sky-fawkes hook | 5408-5411 |
 | 13 | **Translucent particles** `ParticleSystem.WriteCommandsColorTranslucent` | 5412 |
 | 14 | `ResolveAttachments(cmd, inResolveDepth: false)` (MSAA color is resolved to `ColorImage`) | 5413 |
 | 15 | Underwater composition | 5414-5418 |
@@ -115,7 +115,7 @@ Other sources:
 - The sun colour is (1,1,1) (`StellarBodyTemplate.cs:19`; set at `Program.cs:3310`).
 - Direct PBR lighting is `(kD*albedo/PI + spec) * NdotL * sunColor`, with `PbrExposure = 1` (`Content/Core/Shaders/Common/Lighting.glsl:116-118`; `Program.cs:1471`). INFERENCE: sunlit diffuse hulls sit at about 0.1-0.3 linear.
 - Emissive maps reach about 1.6 (`Lighting.glsl:13`).
-- **Stock hull heat glow** is `pow(LUT(temp), 2) * 2.25`, so it is at most 2.25 (`Content/Core/Shaders/Mesh/MeshIndirect.frag:298-305`). falling-star's sheath should sit on top of this; it should not replace it.
+- **Stock hull heat glow** is `pow(LUT(temp), 2) * 2.25`, so it is at most 2.25 (`Content/Core/Shaders/Mesh/MeshIndirect.frag:298-305`). sky-fawkes's sheath should sit on top of this; it should not replace it.
 - **Explosions**: `Content/Core/ExplosionAssets.xml:19-21` carries this author note: "Emission 6 reads orange at a distance in daylight; 9 clips to white and 4 turns brown." This is the best stock calibration point for a hot orange additive emitter, and it matches the 3-10 core range.
 
 **Volumetric exhaust** (`KSA/VolumetricExhaustRenderer.cs`), VERIFIED:
@@ -128,7 +128,7 @@ Other sources:
   5. `Upscaling/Compose.comp`.
 - Emission is `shockCoherence * emissiveDensity * emissiveBrightness * gradient`, integrated along the ray (`VolumetricExhaust.frag:137-146, 405-406, 583`).
 - Asset `Emission` brightness is 50-1000 (`Content/Core/ExhaustAssets.xml:17, 335, 718, 1101`). INFERENCE: plume cores land at about 10-100+ linear.
-- Main view only. This is a far heavier technique than falling-star needs. **Do not copy it for version 1**.
+- Main view only. This is a far heavier technique than sky-fawkes needs. **Do not copy it for version 1**.
 
 **`TransparenciesMsaaResolve`** (`KSA.Rendering.Atmosphere.Rendering/TransparenciesMsaaResolve.cs`), VERIFIED:
 - **The problem it solves**: clouds, ocean and exhaust are computed once per pixel by compute shaders. With MSAA on, compute cannot write the MSAA colour directly.
@@ -136,7 +136,7 @@ Other sources:
 - **The resolve**: `ApplyTransparenciesMsaaIfEnabled` (`Program.cs:5402`) writes `sample = sample*T + color` into every MSAA sample, taking the depth-closest 3×3 neighbour (`TransparenciesMsaaResolve.comp:24-77`).
 - **Fallback**: without `shaderStorageImageMultisample` it draws two full-screen quads, one multiplicative and one additive (`:277, 292`).
 - **Without MSAA** it returns early (`:303`), and the effects `imageStore` straight into `ColorImage` instead (`Upscaling/Compose.comp:77-83`).
-- **Consequence for falling-star**:
+- **Consequence for sky-fawkes**:
   - By the time the translucency postfix runs, the MSAA colour attachment *already contains* atmosphere, clouds and exhaust, in both the MSAA and non-MSAA cases. Additive raster there is correct and simple.
   - Do **not** write into the transparency buffers. They are consumed before the hook, exist only with MSAA, and a pure emitter has T = 1 anyway.
 
@@ -152,7 +152,7 @@ Other sources:
 | `SuperMeshRenderSystem.RenderTranslucencyPass(IViewport, CommandBuffer, bool)` | postfix `AfterTranslucencyPass(IViewport viewport, CommandBuffer commandBuffer, bool useCustomRenderPass)` (`:582-587`) | **The draw.** Records into the frame's primary command buffer for that view. |
 | `Program.UpdateRenderingResources(int)` | prefix `BeforeRenderResources` (`:589-594`) | Submits point lights after `LightSystem.ClearLights` and before `WriteForwardLights` (§7). |
 | `Program.Dispose()` | prefix `BeforeProgramDispose` (`:596`) | GPU teardown before KSA destroys the device. |
-| `OceanRenderer.PerformScreenCopy(CommandBuffer, IViewport)` postfix + `SunbloomRenderer.Render(CommandBuffer, IViewport, int)` prefix | water path (`SaberRenderer.Water.cs:56-71`) | Captures ocean context and draws blades late over water. Specialised; falling-star does not need it at first. |
+| `OceanRenderer.PerformScreenCopy(CommandBuffer, IViewport)` postfix + `SunbloomRenderer.Render(CommandBuffer, IViewport, int)` prefix | water path (`SaberRenderer.Water.cs:56-71`) | Captures ocean context and draws blades late over water. Specialised; sky-fawkes does not need it at first. |
 
 Per-frame CPU preparation runs in a postfix on private `Program.OnFrameEditor(double)` (`src/Runtime/GameHooks.cs:33-34` → `SaberRuntime.Frame` → `_renderer.ConfigureVfx(...); _renderer.Prepare();`, `src/Runtime/SaberRuntime.cs:197-199`). That runs every frame on the main thread, outside command recording, before `OnPreRender`.
 
@@ -205,7 +205,7 @@ Per-frame CPU preparation runs in a postfix on private `Program.OnFrameEditor(do
 - **XML tag**: `contentTagTable.Bind("Shader", typeof(ShaderReference), ModLibrary.AllFiles)` (`KSA/GameContentTags.cs:28`). The class is `public class ShaderReference : FileReference, IComboable` (`KSA/ShaderReference.cs:21`). The only XML attributes are `Id` (`KSA/SerializedId.cs:13-18`), `Test`, and `[XmlAttribute("Path")] public string LocalPath` (`KSA/FileReference.cs:10-11`). There is **no** stage, define or entry-point attribute. The entry point is always `"main"` (`RenderCore/ShaderModuleUtils.cs:67,89`), and an unknown attribute is a content error (`KSA/ContentDeserializer.cs:86`).
 - **Mod wiring**: `mod.toml` `assets = [...]` (`[TomlField("assets")]`, `KSA/Mod.cs:56-57`) lists the asset XML files. Each must have an `<Assets>` root (`KSA/ContentLoader.cs:239-292`).
 - **Path resolution**: `Path` resolves relative to the **mod root** (the folder holding mod.toml), not relative to the XML file. The chain is `ModPath => Mod.GetPath(LocalPath)` (`FileReference.cs:16`), and `GetPath` is `Path.Combine(DirectoryPath, localPath)` (`Mod.cs:294-297`). Hence purr2d2's `Path="Assets/Shaders/SaberGlow.vert"` (`Assets/purr2d2.xml:57-60`). Mods are searched in `Content/<id>` and then `<Documents>/mods/<id>` (`ContentLoader.cs:197-211`).
-- **Ids are global**: one `KeyHash` namespace shared by all file kinds and all mods, where the first row wins (`ContentLoader.cs:513`). Prefix every Id, e.g. `FallingStar_PlasmaShell_Vert`.
+- **Ids are global**: one `KeyHash` namespace shared by all file kinds and all mods, where the first row wins (`ContentLoader.cs:513`). Prefix every Id, e.g. `SkyFawkes_PlasmaShell_Vert`.
 - **Stage** comes **only from the file extension**, via `ShaderModuleUtils.ShaderStageFromFileExtension` (`ShaderModuleUtils.cs:160-177`). The match is case-sensitive:
   - `.vert`, `.frag`, `.comp`, `.geom`, `.tesc`, `.tese`, and the ray-tracing extensions are accepted.
   - Anything else throws `ArgumentOutOfRangeException`.
@@ -226,7 +226,7 @@ Per-frame CPU preparation runs in a postfix on private `Program.OnFrameEditor(do
 - `#extension GL_GOOGLE_include_directive : require` is optional. 243 of the 251 stock entry files that include headers omit it. purr2d2 declares it anyway, which is harmless.
 - **The "Content" quirk**: after each include, `ShaderReference.OnIncludeResolved` (`ShaderReference.cs:128-152`) calls `ShaderReloader.GetModPath` (`ShaderReloader.cs:49-53`), which does `Substring(fullPath.IndexOf("Content"))`. If the path has no `Content` segment, this throws. The throw is caught and logged as an error, but **the compile still succeeds**; only dependency bookkeeping is affected. purr2d2 therefore keeps its headers under `Assets/Shaders/Content/Purr2D2/` and includes them as `"Content/Purr2D2/X.glsl"` from `Assets/Shaders/*.vert` (`docs/research-rendering.md:29-33`; checked by `tools/check_saber_shaders.py:71-109`). Copy this layout to avoid a spurious error line per include. (INFERENCE: on macOS an install path inside an app bundle, `.../Contents/...`, also matches `IndexOf("Content")` and silently gives a wrong key. That is still harmless.)
 - **Stock headers** (`Content/Core/Shaders/Common/Camera.glsl` etc.) can only be included through a path relative to the including file. That path is not portable for a mod in `Documents/mods/<id>`. There are two workable options:
-  1. Do not include stock headers. Re-declare the few needed blocks yourself (recommended for falling-star, which needs only push constants plus optionally one sampler).
+  1. Do not include stock headers. Re-declare the few needed blocks yourself (recommended for sky-fawkes, which needs only push constants plus optionally one sampler).
   2. Use purr2d2's water technique. Flatten your own includes in C#, then compile with `ShaderModuleUtils.FromString(device, utf8Source, stage, options, debugName: stockRef.ModPath + "\0")`, where `stockRef` is a stock `ShaderReference` such as `"UnderwaterPostProcessCompute"`. shaderc then resolves the remaining native includes beside that stock shader (`src/Rendering/SaberRenderer.Water.cs:153-164`; `src/Rendering/SaberWaterShaderSource.cs`). The resulting module is mod-owned and must be destroyed by the mod.
 - The top-level `Content/*.glsl` files (`AtmosphereData.glsl`, `AtmosphereFunctions.glsl`, `CloudFunctions.glsl`, `SegmentData.glsl`, ...) are unreferenced duplicates of headers under `Content/Core/Shaders/**`. Some of their own relative includes would not resolve from that location. **Do not include them.**
 
@@ -271,7 +271,7 @@ Per-frame CPU preparation runs in a postfix on private `Program.OnFrameEditor(do
   - `PartTreeRenderData.cs:2302` does `float4x4.Pack(in inMatrixVehicleAsmb2Ego)`, then `ModelMatrix = partInAsmb * vehicleAsmb2Ego` (`:2366`).
   - purr2d2 does `float4x4.Pack(in model) * camera.MVP.viewProjection` (`SaberRenderer.cs:438`).
 
-  Because Ego is camera-relative, float error stays at the camera-to-vehicle distance scale. For falling-star:
+  Because Ego is camera-relative, float error stays at the camera-to-vehicle distance scale. For sky-fawkes:
   - Store mesh vertices in **vehicle assembly space** (metres, float).
   - Push `asmb2Clip = float4x4.Pack(vehicle.GetMatrixAsmb2Ego(camera)) * camera.MVP.viewProjection`, plus the camera position in assembly space (from `Invert(asmb2Ego)`) for view-dependent terms.
 
@@ -304,7 +304,7 @@ Per-frame CPU preparation runs in a postfix on private `Program.OnFrameEditor(do
   - `mat4 galacticPlane`, `vec4 starObserver`
 - The block is `layout(set = SET_GLOBAL, binding = 0) uniform Global { Camera camera; GlobalLighting lighting; Celestial celestial; Vessel vessel; } global;` (`Global.glsl:188-194`). `Common/Camera.glsl` simply includes `Global.glsl`.
 - **Mods can bind it.** `GridPass` builds a layout `{GlobalShaderBindings.DescriptorSetLayout, own}` and binds `GlobalShaderBindings.DescriptorSet(viewport.ShaderSlot)` at set 0 (`KSA/GridPass.cs:123-126, 494`). Particles (`ParticleRenderer.cs:265`) and purr2d2's water path (`SaberRenderer.Water.cs:146-152, 299-302`) do the same.
-- **Caveat**: including stock `Global.glsl` from a mod has the include-path portability problem described in §3.2. falling-star needs only the view-projection (already in push constants) and maybe `nearPlane`, so **push constants alone are recommended**. Re-declare a minimal `Global` block if binding the set is ever necessary; its std140 layout must match exactly, so copying is fragile across builds.
+- **Caveat**: including stock `Global.glsl` from a mod has the include-path portability problem described in §3.2. sky-fawkes needs only the view-projection (already in push constants) and maybe `nearPlane`, so **push constants alone are recommended**. Re-declare a minimal `Global` block if binding the set is ever necessary; its std140 layout must match exactly, so copying is fragile across builds.
 
 ### 4.4 Viewports, VERIFIED
 
@@ -319,7 +319,7 @@ Per-frame CPU preparation runs in a postfix on private `Program.OnFrameEditor(do
   - **2 CharacterPortrait**, 128², flags `RenderVehicles|RenderPartModels` only, fixed camera, 42° FOV.
 - Secondary and portrait views own an offscreen target with **the same color/depth formats and their own sample count**, plus an LDR `MainTarget` (`KSA.Rendering/ViewportRenderSurface.cs:91-108`).
 - **Hook coverage**: `RenderTranslucencyPass` runs for Main (`Program.cs:5410`), every visible Secondary and CharacterPortrait (`:5071`), and the editor (`:5584`). **Part thumbnails never reach it** (`KSA.Rendering.Thumbnails/ThumbnailRenderer.cs:120-195`).
-- **Recommended falling-star view filter**: `viewport.Visible && (viewport.Type is Main or Secondary) && viewport.HasAny(ViewportOptionFlags.RenderVehicles) && !Program.EditorFlag`. This skips portraits (the camera is inside the capsule) and the editor.
+- **Recommended sky-fawkes view filter**: `viewport.Visible && (viewport.Type is Main or Secondary) && viewport.HasAny(ViewportOptionFlags.RenderVehicles) && !Program.EditorFlag`. This skips portraits (the camera is inside the capsule) and the editor.
 
 ---
 
@@ -357,7 +357,7 @@ There are three ways to do it.
   - It is filled only when the exhaust renderer has refraction instances: `PerformScreenCopy` → `CopyScreenColor.comp` copies the post-atmosphere color, then `ExhaustBlurMipGenerator.Generate` blurs mips 1-3 (`VolumetricExhaustRenderer.cs:1252-1256, 1330-1349`; `ExhaustBlurMipGenerator.cs:153-206`).
   - The image is left in `General` layout.
   - Its contents are stale on frames without exhaust refraction or ocean, and it does not exist for secondary views.
-- **For falling-star heat haze**, make your **own copy**:
+- **For sky-fawkes heat haze**, make your **own copy**:
   - Copy the resolved `viewport.OffscreenTarget.ColorImage` (usage `Sampled|Storage|ColorAttachment`, `RenderTarget.cs:113`) into a mod-owned half-resolution image, with a compute or blit pass.
   - Do it *inside the translucency postfix before opening the rendering scope*, then sample it in the plasma pass.
   - **Without MSAA**, `ColorImage` *is* the attachment, so it already holds opaque + atmosphere + clouds + exhaust.
@@ -455,7 +455,7 @@ using (var sp = r.Allocator.CreateStagingPool(r.Graphics, 1)) {
 
 ### 6.4 Instancing
 
-- Stock parts use indirect instanced draws with an SSBO of `PerInstanceData` (`PartModel.cs:383-394`). falling-star does not need this. There is one shell per vehicle, and only re-entering vehicles qualify, so expect 0-10 draws per view.
+- Stock parts use indirect instanced draws with an SSBO of `PerInstanceData` (`PartModel.cs:383-394`). sky-fawkes does not need this. There is one shell per vehicle, and only re-entering vehicles qualify, so expect 0-10 draws per view.
 - Push constants per draw are cheaper than maintaining a descriptor-backed instance buffer. Reconsider only if the mod should glow hundreds of debris pieces. Then use a `TransientVkBuffer` storage ring plus one descriptor set per frame slot, and index by `gl_InstanceIndex`.
 
 ---
@@ -474,7 +474,7 @@ using (var sp = r.Allocator.CreateStagingPool(r.Graphics, 1)) {
   - Up to 256 lights per viewport list.
   - The forward UBO keeps only the top 8 by `Intensity·Range²/|pos|²` in clustered views, and 1-16 in forward views (`ClusteredLightSystem.cs:913-966`; `UboLightingData.cs:10`).
   - Thumbnails have `LightMode = None`.
-- **Use for falling-star**: one non-shadowing warm point light per glowing vehicle, a few radii ahead of the nose. It lights the hull and nearby clouds or terrain cheaply. Do not set `CastsShadows`, which costs shadow-atlas slots and passes.
+- **Use for sky-fawkes**: one non-shadowing warm point light per glowing vehicle, a few radii ahead of the nose. It lights the hull and nearby clouds or terrain cheaply. Do not set `CastsShadows`, which costs shadow-atlas slots and passes.
 
 ### 7.2 Particles, VERIFIED
 
@@ -483,7 +483,7 @@ using (var sp = r.Allocator.CreateStagingPool(r.Graphics, 1)) {
 - **Template**: `Vehicle.SpawnThrusterSparks` (`Vehicle.cs:6852-6876`). Set `LocalOffset` (assembly space), `Context.Vehicle`, and `Origin = vehicle.BubbleOrigin`, then call `vehicle.AddEmitter(handle)`.
 - The asset schema is `<ParticleEmitter>` (`Content/Core/ParticleEmitterAssets.xml:70-102`; fields in `ParticleEmitterReference.cs:61-135`).
 - Particles are main view only, and turned off when `Graphics.Particles` is disabled.
-- **Use for falling-star**: ablation sparks and embers in the wake, as a later add-on. The 128-emitter pool is shared with engines and explosions, so budget 1-2 emitters per vehicle.
+- **Use for sky-fawkes**: ablation sparks and embers in the wake, as a later add-on. The 128-emitter pool is shared with engines and explosions, so budget 1-2 emitters per vehicle.
 
 ---
 
@@ -527,7 +527,7 @@ using (var sp = r.Allocator.CreateStagingPool(r.Graphics, 1)) {
 
 ---
 
-## Recommended recipe for falling-star
+## Recommended recipe for sky-fawkes
 
 The design is two draws per glowing vehicle per view, both additive into the scene HDR target after the stock translucency pass:
 
@@ -550,7 +550,7 @@ Wrap every hook in try/catch. On the first GPU-path exception, latch "disabled" 
 
 ### R2. Pipeline (one per `(Samples, ColorFormat, DepthFormat)` × {shell, wake})
 
-- Stages: `ShaderReference.Shader` from `ModLibrary.TryGet<ShaderReference>("FallingStar_Shell_Vert", out var r)`, and likewise for the frag, with `Name = Presets.Entrypoint.Main`. If any is null, disable the effect.
+- Stages: `ShaderReference.Shader` from `ModLibrary.TryGet<ShaderReference>("SkyFawkes_Shell_Vert", out var r)`, and likewise for the frag, with `Name = Presets.Entrypoint.Main`. If any is null, disable the effect.
 - `DynamicState = renderer.DynamicStateInfo` and `ViewportState = renderer.ViewportState`.
 - `InputAssemblyState = Presets.InputAssembly.TriangleList`.
 - `RasterizationState`: `Fill`, `CullMode = BackBit`, `FrontFace = CounterClockwise`.
@@ -646,33 +646,33 @@ struct PlasmaPush            // std430-compatible, 128 B
 ### R7. Asset and file layout
 
 ```
-falling-star/
-  mod.toml                      # assets = ["Assets/falling-star.xml"]
+sky-fawkes/
+  mod.toml                      # assets = ["Assets/sky-fawkes.xml"]
   Assets/
-    falling-star.xml            # <Assets> root
+    sky-fawkes.xml            # <Assets> root
     Shaders/
-      FallingStarShell.vert
-      FallingStarShell.frag
-      FallingStarWake.vert
-      FallingStarWake.frag
-      FallingStarStreak.vert
-      FallingStarStreak.frag
-      Content/FallingStar/      # headers live under a "Content" segment (§3.2)
+      SkyFawkesShell.vert
+      SkyFawkesShell.frag
+      SkyFawkesWake.vert
+      SkyFawkesWake.frag
+      SkyFawkesStreak.vert
+      SkyFawkesStreak.frag
+      Content/SkyFawkes/      # headers live under a "Content" segment (§3.2)
         PlasmaCommon.glsl       # push-constant block, noise, temperature ramp
 ```
 
 ```xml
 <Assets>
-  <Shader Id="FallingStar_Shell_Vert"  Path="Assets/Shaders/FallingStarShell.vert" />
-  <Shader Id="FallingStar_Shell_Frag"  Path="Assets/Shaders/FallingStarShell.frag" />
-  <Shader Id="FallingStar_Wake_Vert"   Path="Assets/Shaders/FallingStarWake.vert" />
-  <Shader Id="FallingStar_Wake_Frag"   Path="Assets/Shaders/FallingStarWake.frag" />
-  <Shader Id="FallingStar_Streak_Vert" Path="Assets/Shaders/FallingStarStreak.vert" />
-  <Shader Id="FallingStar_Streak_Frag" Path="Assets/Shaders/FallingStarStreak.frag" />
+  <Shader Id="SkyFawkes_Shell_Vert"  Path="Assets/Shaders/SkyFawkesShell.vert" />
+  <Shader Id="SkyFawkes_Shell_Frag"  Path="Assets/Shaders/SkyFawkesShell.frag" />
+  <Shader Id="SkyFawkes_Wake_Vert"   Path="Assets/Shaders/SkyFawkesWake.vert" />
+  <Shader Id="SkyFawkes_Wake_Frag"   Path="Assets/Shaders/SkyFawkesWake.frag" />
+  <Shader Id="SkyFawkes_Streak_Vert" Path="Assets/Shaders/SkyFawkesStreak.vert" />
+  <Shader Id="SkyFawkes_Streak_Frag" Path="Assets/Shaders/SkyFawkesStreak.frag" />
 </Assets>
 ```
 
-- Entry files include the header as `#include "Content/FallingStar/PlasmaCommon.glsl"`. Paths are relative to the mod root, and stage comes from the extension.
+- Entry files include the header as `#include "Content/SkyFawkes/PlasmaCommon.glsl"`. Paths are relative to the mod root, and stage comes from the extension.
 - Use `#version 450` and include **no stock headers**.
 - Add a build check modelled on purr2d2's `tools/check_saber_shaders.py`:
   - `glslangValidator -V --target-env vulkan1.2`

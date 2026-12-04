@@ -1,8 +1,8 @@
 using System.Numerics;
-using FallingStar.Gpu;
+using SkyFawkes.Gpu;
 using KSA;
 
-namespace FallingStar.Rendering;
+namespace SkyFawkes.Rendering;
 
 /// <summary>One glowing vehicle for one frame, queued with <see cref="PlasmaRenderer.Submit"/>.</summary>
 internal struct PlasmaDrawItem

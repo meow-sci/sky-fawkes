@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Gpu;
+namespace SkyFawkes.Gpu;
 
 /// <summary>Bit packing shared with the shader (<c>fsUnpackColor</c> and <c>fsTune*</c> in PlasmaCore.glsl).</summary>
 public static class PlasmaPacking

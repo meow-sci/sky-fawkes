@@ -1,4 +1,4 @@
-namespace FallingStar.Settings;
+namespace SkyFawkes.Settings;
 
 /// <summary>
 /// Saves settings after changes settle. <see cref="Observe"/> is meant to run every frame: it compares values
@@ -11,15 +11,15 @@ public sealed class SettingsAutosaver
     public const double RetrySeconds = 5.0;
 
     private readonly string _path;
-    private readonly FallingStarSettings _saved;
-    private readonly FallingStarSettings _observed;
+    private readonly SkyFawkesSettings _saved;
+    private readonly SkyFawkesSettings _observed;
     private bool _dirty;
     private double _changedAt;
     private double _retryAfter;
 
     /// <param name="path">Settings file.</param>
     /// <param name="baseline">The values currently on disk (or the defaults when there is no file).</param>
-    public SettingsAutosaver(string path, FallingStarSettings baseline)
+    public SettingsAutosaver(string path, SkyFawkesSettings baseline)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(baseline);
@@ -41,7 +41,7 @@ public sealed class SettingsAutosaver
     /// <param name="settings">The live settings object.</param>
     /// <param name="monotonicSeconds">A monotonic clock in seconds.</param>
     /// <returns>True when this call wrote the file.</returns>
-    public bool Observe(FallingStarSettings settings, double monotonicSeconds)
+    public bool Observe(SkyFawkesSettings settings, double monotonicSeconds)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (!settings.PersistedEquals(_observed))
@@ -64,14 +64,14 @@ public sealed class SettingsAutosaver
 
     /// <summary>Writes any unsaved change now (shutdown, restart).</summary>
     /// <returns>False when a write was needed and failed (see <see cref="LastError"/>).</returns>
-    public bool Flush(FallingStarSettings settings)
+    public bool Flush(SkyFawkesSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (!settings.PersistedEquals(_saved)) _dirty = true;
         return !_dirty || TrySave(settings, double.NegativeInfinity);
     }
 
-    private bool TrySave(FallingStarSettings settings, double monotonicSeconds)
+    private bool TrySave(SkyFawkesSettings settings, double monotonicSeconds)
     {
         try
         {

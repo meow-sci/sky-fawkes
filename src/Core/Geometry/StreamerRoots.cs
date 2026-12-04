@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// The roots of the streamer draw (DESIGN 2): points spread evenly over the hull's surface, by area and not by

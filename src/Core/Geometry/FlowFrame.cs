@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// CPU twin of the shader's <c>fsFlowFrame</c>: an orthonormal basis (e1, e2) across the flow, obtained by the

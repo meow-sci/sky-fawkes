@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
-using FallingStar.Physics;
-using FallingStar.TestSupport;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
+using SkyFawkes.Physics;
+using SkyFawkes.TestSupport;
 
-namespace FallingStar.PreviewScenarios;
+namespace SkyFawkes.PreviewScenarios;
 
 /// <summary>
 /// Evaluates the real entry model (staircase shock gas, wall at its steady hot-wall temperature) and look mapping
@@ -259,13 +259,13 @@ internal static class Program
         {
             for (DirectoryInfo? dir = new(start); dir is not null; dir = dir.Parent)
             {
-                if (File.Exists(Path.Combine(dir.FullName, "FallingStar.slnx")))
+                if (File.Exists(Path.Combine(dir.FullName, "SkyFawkes.slnx")))
                 {
                     return dir.FullName;
                 }
             }
         }
 
-        throw new InvalidOperationException("Repository root (FallingStar.slnx) not found; pass an output path.");
+        throw new InvalidOperationException("Repository root (SkyFawkes.slnx) not found; pass an output path.");
     }
 }

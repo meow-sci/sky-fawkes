@@ -1,4 +1,4 @@
-// Falling Star - plasma sheath core.
+// Sky Fawkes - plasma sheath core.
 //
 // Portable GLSL: this file is consumed unchanged by the Vulkan stage wrappers
 // (#version 450) and by the WebGL2 look-dev harness (#version 300 es), so it
@@ -52,8 +52,8 @@
 // The fragment stage reads only the phase, the flow direction, uBody.x (a
 // body radius in both draws) and uPacked.
 
-#ifndef FALLING_STAR_PLASMA_CORE
-#define FALLING_STAR_PLASMA_CORE
+#ifndef SKY_FAWKES_PLASMA_CORE
+#define SKY_FAWKES_PLASMA_CORE
 
 // Height of the skin layer above the aero mesh: this many metres, and for a
 // small body no more than this share of its radius. The aero mesh follows the
@@ -285,7 +285,7 @@ struct FsVertexResult
 // FS_FRAME_A onto the flow direction, applied to FS_FRAME_B, so it turns
 // smoothly with the flow everywhere except at flow == -FS_FRAME_A (an oblique
 // direction no vehicle axis lines up with). The CPU uses the same construction
-// (FallingStar.Geometry.FlowFrame) to describe the wake cross-section.
+// (SkyFawkes.Geometry.FlowFrame) to describe the wake cross-section.
 void fsFlowFrame(vec3 flow, out vec3 e1, out vec3 e2)
 {
     float k = dot(flow, FS_FRAME_B) / max(1.0 + dot(flow, FS_FRAME_A), 1.0e-4);

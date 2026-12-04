@@ -1,6 +1,6 @@
 using RenderCore.Mesh;
 
-namespace FallingStar.Rendering;
+namespace SkyFawkes.Rendering;
 
 /// <summary>
 /// Opaque handle to an uploaded sheath mesh (a device-local <see cref="SimpleVkMesh"/> holding interleaved

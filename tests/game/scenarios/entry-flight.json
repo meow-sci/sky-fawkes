@@ -1,26 +1,26 @@
 {
   "name": "entry-flight",
-  "description": "Flies the controlled vehicle through a whole entry from 110 km, engines first with its attitude held, at 8x speed, stopping at five altitudes for a picture and a reading of falling-star's state. Unlike entry-conditions the flight is real: the vehicle slows down and its wall temperature has a history. Takes about a minute.",
+  "description": "Flies the controlled vehicle through a whole entry from 110 km, engines first with its attitude held, at 8x speed, stopping at five altitudes for a picture and a reading of sky-fawkes's state. Unlike entry-conditions the flight is real: the vehicle slows down and its wall temperature has a history. Takes about a minute.",
   "steps": [
     { "call": "vehicle.protect", "params": { "enabled": true, "clear": true } },
-    { "call": "fallingstar.settings", "params": { "reset": true } },
+    { "call": "skyfawkes.settings", "params": { "reset": true } },
     { "call": "time.set", "params": { "speed": 1 } },
     { "call": "camera.orbit", "params": { "frame": "Chase", "azimuth": 40, "elevation": 12, "distanceRadii": 5 } },
     { "call": "vehicle.place", "params": { "body": "Earth", "latitude": 0, "localSolarTime": 9, "altitude": 110000, "speed": 7700, "flightPathAngle": -2.5, "attitude": "retrograde", "hold": "attitude" } },
 
     { "call": "vehicle.waitUntil", "params": { "quantity": "altitude", "below": 90000, "speed": 8, "maxSeconds": 600 }, "timeoutMs": 180000, "save": "at90" },
     { "expect": { "path": "at90.reached", "equals": true } },
-    { "call": "fallingstar.state", "save": "fs90" },
+    { "call": "skyfawkes.state", "save": "fs90" },
     { "expect": { "path": "fs90.controlled.sparkRate", "max": 0.05 } },
     { "shot": "090km" },
 
     { "call": "vehicle.waitUntil", "params": { "quantity": "altitude", "below": 70000, "speed": 8, "maxSeconds": 600 }, "timeoutMs": 180000, "save": "at70" },
-    { "call": "fallingstar.state", "save": "fs70" },
+    { "call": "skyfawkes.state", "save": "fs70" },
     { "expect": { "path": "fs70.controlled.submitted", "equals": true } },
     { "shot": "070km" },
 
     { "call": "vehicle.waitUntil", "params": { "quantity": "altitude", "below": 50000, "speed": 8, "maxSeconds": 600 }, "timeoutMs": 180000, "save": "at50" },
-    { "call": "fallingstar.state", "save": "fs50" },
+    { "call": "skyfawkes.state", "save": "fs50" },
     { "expect": { "path": "fs50.controlled.submitted", "equals": true } },
     { "expect": { "path": "fs50.controlled.wallTemperature", "min": 1200 } },
     { "expect": { "path": "fs50.controlled.sparkRate", "min": 0.2 } },
@@ -28,14 +28,14 @@
     { "shot": "050km" },
 
     { "call": "vehicle.waitUntil", "params": { "quantity": "altitude", "below": 35000, "speed": 8, "maxSeconds": 600 }, "timeoutMs": 180000, "save": "at35" },
-    { "call": "fallingstar.state", "save": "fs35" },
+    { "call": "skyfawkes.state", "save": "fs35" },
     { "expect": { "path": "at35.vehicle.attitude.noseToVelocityAngle", "min": 179 } },
     { "shot": "035km" },
 
     { "call": "vehicle.waitUntil", "params": { "quantity": "mach", "below": 2, "speed": 8, "maxSeconds": 600 }, "timeoutMs": 180000, "save": "slow" },
     { "expect": { "path": "slow.reached", "equals": true } },
     { "sleep": 2 },
-    { "call": "fallingstar.state", "save": "fsSlow" },
+    { "call": "skyfawkes.state", "save": "fsSlow" },
     { "expect": { "path": "fsSlow.controlled.brightness", "max": 0.001 } },
     { "expect": { "path": "fsSlow.controlled.sparkRate", "max": 0 } },
     { "shot": "mach2" },
@@ -44,7 +44,7 @@
     { "log": "debris rate along the way: ${fs90.controlled.sparkRate} at 90 km, ${fs70.controlled.sparkRate} at 70 km, ${fs50.controlled.sparkRate} at 50 km, ${fs35.controlled.sparkRate} at 35 km" },
     { "call": "vehicle.protect", "save": "protection" },
     { "call": "vehicle.release", "params": { "all": true } },
-    { "call": "fallingstar.state", "save": "end" },
+    { "call": "skyfawkes.state", "save": "end" },
     { "expect": { "path": "end.renderer.failed", "equals": false } }
   ]
 }

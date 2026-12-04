@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Validate the falling-star repository (--source, the default) and the staged mod folder (--stage).
+"""Validate the sky-fawkes repository (--source, the default) and the staged mod folder (--stage).
 
 --source checks mod.toml, the csproj version and assembly name, the asset XML path references, that src/Core
 stays free of game and loader references, and that no compiled binary (the game's DLLs above all, which are not
 ours to distribute) is tracked or about to be.
---stage [DIR] checks the folder written by `dotnet build FallingStar.slnx -c Release`
-(default artifacts/stage/falling-star): the exact package allowlist, one managed DLL, and Assets/ mirroring the
+--stage [DIR] checks the folder written by `dotnet build SkyFawkes.slnx -c Release`
+(default artifacts/stage/sky-fawkes): the exact package allowlist, one managed DLL, and Assets/ mirroring the
 source byte for byte.
 
 Usage: python3 tools/validate.py [--source] [--stage [DIR]] [--root <repo root>]
@@ -26,13 +26,13 @@ from pathlib import Path, PurePosixPath
 from check_shaders import Reporter, strip_csharp
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
-MOD_ID = "falling-star"
-ENTRY_ASSEMBLY = "FallingStar"
-PROJECT = "FallingStar.csproj"
-STAGE_DIR = "artifacts/stage/falling-star"
+MOD_ID = "sky-fawkes"
+ENTRY_ASSEMBLY = "SkyFawkes"
+PROJECT = "SkyFawkes.csproj"
+STAGE_DIR = "artifacts/stage/sky-fawkes"
 BUILD_OUTPUT = "bin/Release/net10.0"
-ROOT_STAGE_FILES = {"FallingStar.dll", "FallingStar.deps.json", "mod.toml", "LICENSE"}
-# The asset types BuildModDistribution in FallingStar.csproj copies into the stage.
+ROOT_STAGE_FILES = {"SkyFawkes.dll", "SkyFawkes.deps.json", "mod.toml", "LICENSE"}
+# The asset types BuildModDistribution in SkyFawkes.csproj copies into the stage.
 STAGED_ASSET_EXTENSIONS = {".xml", ".vert", ".frag", ".glsl", ".png"}
 BINARY_SUFFIXES = (".pdb", ".dll", ".so", ".dylib", ".exe")
 # Checked at the stage root, where XML documentation files and copied host assemblies would land.
@@ -263,7 +263,7 @@ def source_assets(root: Path) -> dict[str, Path]:
 def validate_stage(root: Path, stage: Path, report: Reporter) -> None:
     if not stage.is_dir():
         report.fail(f"stage directory {stage} exists",
-                    "build first: dotnet build FallingStar.slnx -c Release (Release builds stage the mod folder)")
+                    "build first: dotnet build SkyFawkes.slnx -c Release (Release builds stage the mod folder)")
         return
     report.check(stage.name == MOD_ID, f"stage folder is named {MOD_ID!r} (the folder name is the mod id)",
                  f"found {stage.name!r}")
@@ -352,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if not (root / PROJECT).is_file():
-        print(f"FAIL: {root} is not the falling-star repository (no {PROJECT})")
+        print(f"FAIL: {root} is not the sky-fawkes repository (no {PROJECT})")
         return 1
     report = Reporter("validate")
     if args.source or args.stage is None:

@@ -1,8 +1,8 @@
-name = "falling-star"
+name = "sky-fawkes"
 description = "Atmospheric re-entry plasma, shock glow and ionization trails for KSA vessels."
 version = "0.1.0"
 author = "meow sci"
-assets = ["Assets/falling-star.xml"]
+assets = ["Assets/sky-fawkes.xml"]
 
 [StarMap]
-EntryAssembly = "FallingStar"
+EntryAssembly = "SkyFawkes"

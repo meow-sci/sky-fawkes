@@ -1,4 +1,4 @@
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// Console logging with the mod prefix. Per-frame code reports through <see cref="ReportOnce(string, Exception)"/>
@@ -6,7 +6,7 @@ namespace FallingStar.Runtime;
 /// </summary>
 internal static class RuntimeLog
 {
-    private const string Prefix = "[falling-star] ";
+    private const string Prefix = "[sky-fawkes] ";
     private static readonly HashSet<string> Sites = new(StringComparer.Ordinal);
     private static readonly object Gate = new();
 

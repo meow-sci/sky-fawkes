@@ -179,7 +179,7 @@ C# changes need `restart --build`, because an assembly is loaded once. Shader ch
 
 ```
 harness/ksa-agent deploy --build --force       # copies only the files that changed into the running instance
-harness/ksa-agent call shader.reload mod=falling-star
+harness/ksa-agent call shader.reload mod=sky-fawkes
 harness/ksa-agent shot
 ```
 
@@ -420,7 +420,7 @@ A mod can add its own bridge commands with an attribute it declares itself, so i
 harness and ships unchanged to players; see [BRIDGE.md](BRIDGE.md#commands-from-other-mods). This is the most
 useful thing a mod can do for its own testing: a picture shows that something is wrong, and a command that reports
 what the mod computed this frame, and why it drew or did not draw, shows what. This repository's are
-`fallingstar.state` and `fallingstar.settings`.
+`skyfawkes.state` and `skyfawkes.settings`.
 
 ## Platforms
 

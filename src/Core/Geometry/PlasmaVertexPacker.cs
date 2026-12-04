@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>Packs <see cref="PlasmaMeshData"/> (and optionally <see cref="FlowExposure"/>) into GPU vertices.</summary>
 public static class PlasmaVertexPacker

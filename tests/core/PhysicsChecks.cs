@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Numerics;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
-using FallingStar.Physics;
-using FallingStar.TestSupport;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
+using SkyFawkes.Physics;
+using SkyFawkes.TestSupport;
 
-namespace FallingStar.CoreChecks;
+namespace SkyFawkes.CoreChecks;
 
 /// <summary>
 /// Checks for src/Core/Physics against docs/DESIGN.md section 4 and docs/research/entry-physics.md (sections 1.1,

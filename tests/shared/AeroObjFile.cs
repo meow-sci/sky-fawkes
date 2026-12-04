@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 
-namespace FallingStar.TestSupport;
+namespace SkyFawkes.TestSupport;
 
 /// <summary>
 /// Reads an aero mesh in the format the game exports: the terminal command <c>dumpaero</c> writes the edited or

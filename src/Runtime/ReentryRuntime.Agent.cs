@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using FallingStar.Settings;
+using SkyFawkes.Settings;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>The runtime's answers to <see cref="AgentCommands"/>. Main thread, like everything else here.</summary>
 internal sealed partial class ReentryRuntime
@@ -165,7 +165,7 @@ internal sealed partial class ReentryRuntime
         if (!string.IsNullOrWhiteSpace(parameters) && JsonNode.Parse(parameters) is JsonObject changes)
         {
             // Read everything first, so a bad value changes nothing.
-            FallingStarSettings next = _settings.Clone();
+            SkyFawkesSettings next = _settings.Clone();
             if (changes["reset"] is { } reset && reset.GetValue<bool>()) next.ResetToDefaults();
             foreach ((string key, JsonNode? value) in changes)
             {
@@ -185,7 +185,7 @@ internal sealed partial class ReentryRuntime
                     case "previewSpeedKms": next.PreviewSpeedKms = value.GetValue<float>(); break;
                     case "previewDensity": next.PreviewDensity = value.GetValue<float>(); break;
                     case "previewFlow": next.PreviewFlow = ParseEnum<PreviewFlow>(key, value); break;
-                    default: throw new ArgumentException($"falling-star has no setting '{key}'.");
+                    default: throw new ArgumentException($"sky-fawkes has no setting '{key}'.");
                 }
             }
 

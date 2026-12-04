@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile, validate and reflect the falling-star shaders, and compare their ABI with the C# side.
+"""Compile, validate and reflect the sky-fawkes shaders, and compare their ABI with the C# side.
 
 KSA compiles mod shaders at boot with shaderc (RenderCore/ShaderModuleUtils.cs): target environment Vulkan 1.4,
 SPIR-V 1.6, `RAY_QUERIES_SUPPORTED` defined when the device supports ray queries, stage taken from the file
@@ -7,7 +7,7 @@ extension. Includes go through ShaderC.Callbacks.Resolve (Brutal.ShaderCApi/Shad
 Path.Combine(directory of the including file, include name) and nothing else: there is no search path. glslc
 without -I resolves quoted includes the same way, so no -I is passed here. ShaderReference then records each
 resolved include by the part of its full path that starts at "Content" (ShaderReloader.GetModPath), which is
-why shared GLSL lives under Assets/Shaders/Content/FallingStar/.
+why shared GLSL lives under Assets/Shaders/Content/SkyFawkes/.
 
 Checks (one PASS/FAIL line each): the shader manifest, the include rule, glslc + spirv-val for both macro
 variants, the push-constant block of every stage against src/Core/Gpu/PlasmaPush.cs, the sheath, spark and streamer
@@ -33,13 +33,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
-SHADER_MANIFEST = "Assets/falling-star.xml"
+SHADER_MANIFEST = "Assets/sky-fawkes.xml"
 SHADER_DIR = "Assets/Shaders"
-INCLUDE_DIR = "Assets/Shaders/Content/FallingStar"
-INCLUDE_PREFIX = "Content/FallingStar/"
-CORE_GLSL = "Assets/Shaders/Content/FallingStar/PlasmaCore.glsl"
-SPARKS_GLSL = "Assets/Shaders/Content/FallingStar/PlasmaSparks.glsl"
-STREAMERS_GLSL = "Assets/Shaders/Content/FallingStar/PlasmaStreamers.glsl"
+INCLUDE_DIR = "Assets/Shaders/Content/SkyFawkes"
+INCLUDE_PREFIX = "Content/SkyFawkes/"
+CORE_GLSL = "Assets/Shaders/Content/SkyFawkes/PlasmaCore.glsl"
+SPARKS_GLSL = "Assets/Shaders/Content/SkyFawkes/PlasmaSparks.glsl"
+STREAMERS_GLSL = "Assets/Shaders/Content/SkyFawkes/PlasmaStreamers.glsl"
 PUSH_CS = "src/Core/Gpu/PlasmaPush.cs"
 VERTEX_CS = "src/Core/Geometry/PlasmaVertex.cs"
 PUSH_BUILDER_CS = "src/Core/Gpu/PlasmaPushBuilder.cs"

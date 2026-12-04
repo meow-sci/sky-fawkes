@@ -1,9 +1,9 @@
 using System.Numerics;
 using Brutal.Numerics;
-using FallingStar.Physics;
+using SkyFawkes.Physics;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 internal enum FlightStatus
 {

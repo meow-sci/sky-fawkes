@@ -1,9 +1,9 @@
-using FallingStar.Runtime;
+using SkyFawkes.Runtime;
 using HarmonyLib;
 using StarMap.API;
 using StarMap.API.Services;
 
-namespace FallingStar;
+namespace SkyFawkes;
 
 /// <summary>
 /// StarMap entry point. Hooks the "all mods loaded" moment itself (a postfix on <c>ModLibrary.LoadAll</c>), then
@@ -14,14 +14,14 @@ namespace FallingStar;
 [StarMapMod]
 public sealed class Mod
 {
-    private const string ModId = "falling-star";
-    private const string HarmonyId = "meow-sci.falling-star";
-    private const string LoadHarmonyId = "meow-sci.falling-star.load";
+    private const string ModId = "sky-fawkes";
+    private const string HarmonyId = "meow-sci.sky-fawkes";
+    private const string LoadHarmonyId = "meow-sci.sky-fawkes.load";
 
     // The Mods menu is shared by every mod and keyed by label, so the labels carry the mod's name. It draws plain
     // items with no check mark, so the first one is worded as what a click does, not as a state.
-    private const string EnabledMenuLabel = "falling-star: Toggle effect";
-    private const string SettingsMenuLabel = "falling-star: Settings";
+    private const string EnabledMenuLabel = "Sky Fawkes: Toggle effect";
+    private const string SettingsMenuLabel = "Sky Fawkes: Settings";
 
     private readonly IModMenuService _menu;
     private readonly List<IDisposable> _menuItems = new(2);
@@ -44,7 +44,7 @@ public sealed class Mod
         }
         catch (Exception error)
         {
-            RuntimeLog.Report("Could not hook mod loading; falling-star is inactive", error);
+            RuntimeLog.Report("Could not hook mod loading; sky-fawkes is inactive", error);
             _loadHarmony?.UnpatchAll(LoadHarmonyId);
         }
     }
@@ -82,7 +82,7 @@ public sealed class Mod
         }
         catch (Exception error)
         {
-            RuntimeLog.Report("Could not add falling-star to the Mods menu", error);
+            RuntimeLog.Report("Could not add sky-fawkes to the Mods menu", error);
         }
 
         if (_runtime is { } runtime) runtime.ModsMenuEntries = _menuItems.Count;

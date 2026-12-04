@@ -5,15 +5,15 @@ using Brutal.Numerics;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using Core;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
 using KSA;
 using KSA.Rendering;
 using KSA.Rendering.Lighting;
 using RenderCore;
 using RenderCore.Mesh;
 
-namespace FallingStar.Rendering;
+namespace SkyFawkes.Rendering;
 
 /// <summary>
 /// Owns every Vulkan object the mod creates (pipeline layout, per-target pipelines, sheath meshes) and records the
@@ -32,13 +32,13 @@ namespace FallingStar.Rendering;
 /// </remarks>
 internal sealed unsafe partial class PlasmaRenderer
 {
-    private const string SheathVertexShaderId = "FallingStar_Plasma_Vert";
-    private const string WakeVertexShaderId = "FallingStar_PlasmaWake_Vert";
-    private const string FragmentShaderId = "FallingStar_Plasma_Frag";
-    private const string SparkVertexShaderId = "FallingStar_PlasmaSparks_Vert";
-    private const string SparkFragmentShaderId = "FallingStar_PlasmaSparks_Frag";
-    private const string StreamerVertexShaderId = "FallingStar_PlasmaStreamers_Vert";
-    private const string StreamerFragmentShaderId = "FallingStar_PlasmaStreamers_Frag";
+    private const string SheathVertexShaderId = "SkyFawkes_Plasma_Vert";
+    private const string WakeVertexShaderId = "SkyFawkes_PlasmaWake_Vert";
+    private const string FragmentShaderId = "SkyFawkes_Plasma_Frag";
+    private const string SparkVertexShaderId = "SkyFawkes_PlasmaSparks_Vert";
+    private const string SparkFragmentShaderId = "SkyFawkes_PlasmaSparks_Frag";
+    private const string StreamerVertexShaderId = "SkyFawkes_PlasmaStreamers_Vert";
+    private const string StreamerFragmentShaderId = "SkyFawkes_PlasmaStreamers_Frag";
     private const VkShaderStageFlags PushStages = VkShaderStageFlags.VertexBit | VkShaderStageFlags.FragmentBit;
 
     // Two unshadowed point lights per glowing vehicle. KSA's punctual lights give an irradiance of
@@ -420,7 +420,7 @@ internal sealed unsafe partial class PlasmaRenderer
         if (asset is null && (!ModLibrary.TryGet(id, out asset) || asset is null))
         {
             throw new InvalidOperationException(
-                $"shader asset '{id}' is not registered (check Assets/falling-star.xml and mod.toml assets)");
+                $"shader asset '{id}' is not registered (check Assets/sky-fawkes.xml and mod.toml assets)");
         }
 
         if (asset.Shader is not { } module)
@@ -853,7 +853,7 @@ internal sealed unsafe partial class PlasmaRenderer
         string message = $"{operation} failed: {detail}";
         if (message != LastError)
         {
-            Console.WriteLine($"[falling-star] {message}");
+            Console.WriteLine($"[sky-fawkes] {message}");
         }
 
         LastError = message;

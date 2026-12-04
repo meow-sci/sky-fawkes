@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// Shape of a mesh relative to a flow direction, measured about <see cref="PlasmaMeshData.Center"/> (metres).

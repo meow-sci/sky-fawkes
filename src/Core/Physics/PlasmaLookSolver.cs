@@ -1,8 +1,8 @@
 using System.Numerics;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
 
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>
 /// The look mapping of DESIGN 4.4: entry state, body footprint and look settings to the appearance and geometry

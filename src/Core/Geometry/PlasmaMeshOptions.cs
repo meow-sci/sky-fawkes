@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>Settings for <see cref="PlasmaMeshBuilder"/>.</summary>
 public sealed record PlasmaMeshOptions

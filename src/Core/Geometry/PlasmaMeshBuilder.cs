@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// Turns a raw hull triangle list (indexed or an unindexed soup) into a welded, outward-oriented mesh with smooth

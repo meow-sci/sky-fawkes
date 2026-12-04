@@ -242,7 +242,7 @@ restart. `shader.reload` recompiles shader assets from their files while the gam
 `prefix` or `ids`:
 
 ```json
-{"method": "shader.reload", "params": {"mod": "falling-star"}}
+{"method": "shader.reload", "params": {"mod": "sky-fawkes"}}
 ```
 
 Each shader comes back with `ok`, `changed` and, when it did not compile, the compiler's message with file and
@@ -255,7 +255,7 @@ the asset's module and destroys the old one. The game's passes pick the new modu
 pipeline. **A mod that builds its own pipelines has to cooperate**: read the module from the shader asset every
 frame, and when it differs from the one the pipelines were built with, retire the pipelines and build new ones.
 That is a few lines and is correct behaviour in any case, since the game can replace the module on its own.
-falling-star's `PlasmaRenderer.EnsurePipelines` is the example.
+sky-fawkes's `PlasmaRenderer.EnsurePipelines` is the example.
 
 *Run in the game:* with the simulation paused and the vehicle held, a reload of three shaders took 0.13 s; an
 edited fragment shader changed the picture; a deliberate syntax error came back as
@@ -333,7 +333,7 @@ passed through as JSON, other values are serialised. They run on the main thread
 bridge installed the methods are simply never called, so they can ship in the mod.
 
 This is how a mod under test exposes what cannot be seen from outside: what it computed this frame, why it drew or
-did not draw, its settings. falling-star's are in `src/Runtime/AgentCommands.cs`.
+did not draw, its settings. sky-fawkes's are in `src/Runtime/AgentCommands.cs`.
 
 ## Patches into the game
 

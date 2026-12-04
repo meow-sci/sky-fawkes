@@ -1,7 +1,10 @@
-# falling-star design
+# Sky Fawkes design
 
-Atmospheric-entry plasma for Kitten Space Agency (KSA) vessels: a glowing shock layer, streaks spilling off the
-hull, a long ragged wake and a hot hull, all driven by the atmosphere the vessel is actually flying through.
+Sky Fawkes draws atmospheric-entry plasma for Kitten Space Agency (KSA) vessels: a glowing shock layer, streaks
+spilling off the hull, a long ragged wake and a hot hull, all driven by the atmosphere the vessel is actually
+flying through. Its mod id is `sky-fawkes`, which is the name in the manifest, in file and folder names and in
+the rest of this document; its assembly and namespace are `SkyFawkes`, and its commands on the test bridge start
+with `skyfawkes.`.
 
 This document is the specification the code follows. Background research, with sources, is in `docs/research/`:
 
@@ -248,27 +251,27 @@ stage the phase and `uPacked`.
 
 | File | Role |
 | --- | --- |
-| `Assets/Shaders/Content/FallingStar/PlasmaCore.glsl` | All shading logic, portable GLSL (also compiled as GLSL ES 3.00 by the look-dev harness) |
-| `Assets/Shaders/Content/FallingStar/PlasmaParams.glsl` | The push-constant block |
-| `Assets/Shaders/Plasma.vert` | Sheath vertex stage (`FallingStar_Plasma_Vert`) |
-| `Assets/Shaders/PlasmaWake.vert` | Wake vertex stage (`FallingStar_PlasmaWake_Vert`) |
-| `Assets/Shaders/Plasma.frag` | Fragment stage of the sheath and the wake (`FallingStar_Plasma_Frag`) |
-| `Assets/Shaders/Content/FallingStar/PlasmaSparks.glsl` | Spark logic, in the same portable GLSL; includes `PlasmaCore.glsl` for its helpers. The look-dev harness does not draw sparks yet |
-| `Assets/Shaders/PlasmaSparks.vert` | Spark vertex stage (`FallingStar_PlasmaSparks_Vert`) |
-| `Assets/Shaders/PlasmaSparks.frag` | Spark fragment stage (`FallingStar_PlasmaSparks_Frag`) |
-| `Assets/Shaders/Content/FallingStar/PlasmaStreamers.glsl` | Streamer logic, likewise; the look-dev harness does not draw streamers either |
-| `Assets/Shaders/PlasmaStreamers.vert` | Streamer vertex stage (`FallingStar_PlasmaStreamers_Vert`) |
-| `Assets/Shaders/PlasmaStreamers.frag` | Streamer fragment stage (`FallingStar_PlasmaStreamers_Frag`) |
-| `Assets/falling-star.xml` | Declares the seven shader assets |
+| `Assets/Shaders/Content/SkyFawkes/PlasmaCore.glsl` | All shading logic, portable GLSL (also compiled as GLSL ES 3.00 by the look-dev harness) |
+| `Assets/Shaders/Content/SkyFawkes/PlasmaParams.glsl` | The push-constant block |
+| `Assets/Shaders/Plasma.vert` | Sheath vertex stage (`SkyFawkes_Plasma_Vert`) |
+| `Assets/Shaders/PlasmaWake.vert` | Wake vertex stage (`SkyFawkes_PlasmaWake_Vert`) |
+| `Assets/Shaders/Plasma.frag` | Fragment stage of the sheath and the wake (`SkyFawkes_Plasma_Frag`) |
+| `Assets/Shaders/Content/SkyFawkes/PlasmaSparks.glsl` | Spark logic, in the same portable GLSL; includes `PlasmaCore.glsl` for its helpers. The look-dev harness does not draw sparks yet |
+| `Assets/Shaders/PlasmaSparks.vert` | Spark vertex stage (`SkyFawkes_PlasmaSparks_Vert`) |
+| `Assets/Shaders/PlasmaSparks.frag` | Spark fragment stage (`SkyFawkes_PlasmaSparks_Frag`) |
+| `Assets/Shaders/Content/SkyFawkes/PlasmaStreamers.glsl` | Streamer logic, likewise; the look-dev harness does not draw streamers either |
+| `Assets/Shaders/PlasmaStreamers.vert` | Streamer vertex stage (`SkyFawkes_PlasmaStreamers_Vert`) |
+| `Assets/Shaders/PlasmaStreamers.frag` | Streamer fragment stage (`SkyFawkes_PlasmaStreamers_Frag`) |
+| `Assets/sky-fawkes.xml` | Declares the seven shader assets |
 
 KSA compiles them at boot (Vulkan 1.4, SPIR-V 1.6, optionally with `RAY_QUERIES_SUPPORTED` defined) and resolves
-an include relative to the including file. Entry stages write `#include "Content/FallingStar/<file>"`; a shared
+an include relative to the including file. Entry stages write `#include "Content/SkyFawkes/<file>"`; a shared
 file includes a sibling by its bare name. Every file with an include needs
 `#extension GL_GOOGLE_include_directive : require`.
 
 ### 2.2 Push constants (128 bytes, both stages, no descriptor sets)
 
-`FallingStar.Gpu.PlasmaPush` in `src/Core/Gpu/` mirrors the GLSL block exactly.
+`SkyFawkes.Gpu.PlasmaPush` in `src/Core/Gpu/` mirrors the GLSL block exactly.
 
 | Offset | GLSL member | Content |
 | --- | --- | --- |
@@ -295,7 +298,7 @@ file includes a sibling by its bare name. Every file with an include needs
 
 ### 2.3 Vertex format (sheath, sparks and streamers)
 
-`FallingStar.Geometry.PlasmaVertex`, 32 bytes, one binding (per vertex for the sheath, per instance for the
+`SkyFawkes.Geometry.PlasmaVertex`, 32 bytes, one binding (per vertex for the sheath, per instance for the
 sparks and the streamers):
 
 | Location | Offset | Format | Content |
@@ -509,7 +512,7 @@ tripled its wake.
   sharp rims the mesh had right: on plain eight-sided tanks 6 to 20 m across, full strength moves the surface
   4 to 10 cm on average and pulls the end rims 0.3 m inside, where the visible hull hides the skin layer and
   the tightest shells. Panels 3.5 m wide are themselves 0.3 m off a round hull, which is where the two errors
-  meet. `fallingstar.state` reports `meshPanel` and `meshRounding`. Rounded, `flexo-1i` bakes in about 120 ms.
+  meet. `skyfawkes.state` reports `meshPanel` and `meshRounding`. Rounded, `flexo-1i` bakes in about 120 ms.
 - The finished bake is uploaded on the main thread in the frame hook (`PlasmaRenderer.CreateMesh`) and the old
   GPU mesh is retired through the game's `RetiredResourceQueue`.
 - Each frame `FlowFootprintCalculator.Compute(mesh, flow, exposure)` gives the cross radius, front extent,
@@ -544,7 +547,7 @@ Per `research/atmosphere-data.md`, "Recommended data path":
 - Time bases: the wall temperature advances with the simulation step (`Universe.GetLastSimStep().DeltaTime`,
   counted once per new step, so it is zero while paused and scales with time warp); the streak phase advances
   with player time and stops while `Universe.IsPaused()`. A test can step it while paused: the agent command
-  `fallingstar.animate {seconds}` (`src/Runtime/AgentCommands.cs`) queues real seconds that the next frame applies
+  `skyfawkes.animate {seconds}` (`src/Runtime/AgentCommands.cs`) queues real seconds that the next frame applies
   to every vehicle's phase, so pictures a known time apart can be taken with nothing else changing.
 
 ### 5.3 Settings (`src/Core/Settings`, JSON at `<mod folder>/settings.json`)
@@ -566,10 +569,10 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 ### 5.4 UI
 
 - Two entries in StarMap's Mods menu (`IModMenuService.AddModMenuItem`, added once the runtime exists):
-  "falling-star: Toggle effect", which turns the effect on or off, and "falling-star: Settings", which shows or
+  "Sky Fawkes: Toggle effect", which turns the effect on or off, and "Sky Fawkes: Settings", which shows or
   hides the settings window. That menu is one flat list for all mods, keyed by label, and draws plain items with
   no check mark and no disabled state: so the labels carry the mod's name, the first says what a click does and
-  not a state, and it ignores a click until the runtime is ready. `fallingstar.state` reports the number of
+  not a state, and it ignores a click until the runtime is ready. `skyfawkes.state` reports the number of
   entries (`modsMenuEntries`) and whether the window is open (`settingsWindow`).
 - A settings window in `[StarMapAfterGui]` following the `imgui-design` skill: look controls, preview controls,
   and a diagnostics section for the controlled vehicle (atmosphere, speed, Mach, density, heating in W/cm², shock
@@ -578,7 +581,7 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 
 ### 5.5 Loader contract
 
-`[StarMapMod] FallingStar.Mod` with `[StarMapBeforeMain]`, `[StarMapAfterGui]` and `[StarMapUnload]` only, and one
+`[StarMapMod] SkyFawkes.Mod` with `[StarMapBeforeMain]`, `[StarMapAfterGui]` and `[StarMapUnload]` only, and one
 public constructor that takes StarMap's `IModMenuService` (constructor injection, so StarMap 0.5 or later); Unload
 disposes the menu entries' handles. The "all mods loaded" moment is taken from the mod's own postfix on
 `ModLibrary.LoadAll(IContentLoadProgress)`, installed in BeforeMain, because StarMap releases up to 0.5.2 cannot
@@ -644,7 +647,7 @@ src/
   Runtime/                       hooks, per-vehicle state, sampling, mesh lifecycle, UI
     AeroMeshExtractor.cs         the only reader of the game's aero mesh; also compiled into the aero host tool
   Rendering/                     PlasmaRenderer
-Assets/                          falling-star.xml, shaders
+Assets/                          sky-fawkes.xml, shaders
 tests/core/                      console check project (PASS lines, non-zero exit on failure)
 tests/shared/                    procedural shapes, atmosphere fixtures and the reader for the game's aero mesh export
 tools/
@@ -662,11 +665,11 @@ tools/
 
 | Check | Command |
 | --- | --- |
-| Core logic | `dotnet run --project tests/core/FallingStar.CoreChecks.csproj -c Release` |
-| Build against the game DLLs | `dotnet build FallingStar.slnx -c Release` (0 warnings) |
+| Core logic | `dotnet run --project tests/core/SkyFawkes.CoreChecks.csproj -c Release` |
+| Build against the game DLLs | `dotnet build SkyFawkes.slnx -c Release` (0 warnings) |
 | Shaders | `python3 tools/check_shaders.py` |
 | Stage and archive | `python3 tools/validate.py --stage`, `python3 tools/check-release-archive.py` |
-| Hook signatures | `dotnet run --file tools/inspect_host.cs -- <KSA.dll> <FallingStar.dll>` |
+| Hook signatures | `dotnet run --file tools/inspect_host.cs -- <KSA.dll> <SkyFawkes.dll>` |
 | Aero mesh path | `python3 tools/aero_host.py` |
 | Look | `dotnet run --project tools/PreviewData -c Release`, `dotnet run --project tools/PreviewScenarios -c Release`, `python3 tools/preview/render.py --sheet` |
 
@@ -763,7 +766,7 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
 - **Day and night.** The conditions above are on the day side (local solar time 9 to 10); the 60 km condition has
   also been drawn on the night side.
 - **Motion** (`entry-motion.json`, and the same by hand): held at 60 km and 7 km/s on the night side, paused, with
-  `fallingstar.animate` stepping the phase by 1/30 s between pictures. Change of the lit picture from one frame
+  `skyfawkes.animate` stepping the phase by 1/30 s between pictures. Change of the lit picture from one frame
   to the next, by the measure of `docs/reference/reentry-footage.md` section G on a crop around the vehicle and
   its wake (stars and hull included, which lowers the figure): 0.03 before the motion was reworked, 0.08 to 0.10
   after; 0.05 at 86 km and 7.4 km/s; 0.004 at 98 km, where the glow is meant to be calm. Total brightness varied
@@ -778,7 +781,7 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   55, 75 and 90 degrees from tail first, seen from the side and from three quarters): before the column's start
   followed the hull's slant, a gap opened between the hull and a wake that began on a flat rim at its downstream
   tip (seen by the user in the first build, and again here in an entry left to tumble). With the slant the gap
-  closed. `fallingstar.state` gives the measured slant (`controlled.wake`): slope 0.14 at 0 degrees, 1.03 at 20,
+  closed. `skyfawkes.state` gives the measured slant (`controlled.wake`): slope 0.14 at 0 degrees, 1.03 at 20,
   0.81 at 35, 0.40 at 55, 0.07 at 75, -0.16 at 90; the launcher is thicker at its engines, so these are below the
   cotangent of the angle.
 - **An independent pass over that state** (a separate agent given the task and not the author's conclusions; the
@@ -794,7 +797,7 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   - the launcher turned 0, 20, 45 and 90 degrees from tail first; 40 degrees in pitch and in yaw together; nose
     first at 30 degrees; 20 degrees on the night side; 45 degrees at 85 km and 7.4 km/s. The wake leaves the hull
     along the whole of its sheltered side at each, with no rim and no straight-edged sheet; tail first looks as
-    before. `fallingstar.state` reports 256 roots at a spacing of 1.22 m and streamers 15 to 21 m long;
+    before. `skyfawkes.state` reports 256 roots at a spacing of 1.22 m and streamers 15 to 21 m long;
   - `flexo-1i` turned 0, 45 and 90 degrees in pitch and 90 in yaw. Every module trails its own wake from its own
     surfaces and they merge into the column; the plasma mesh has 19 027 vertices and 38 046 triangles (1266
     vertices before the edge limit), 256 roots at a spacing of 4.0 m, streamers 80 to 88 m long;
@@ -981,7 +984,7 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   - Not looked at: the `high` profile, daylight, other bodies, quality Low and High, a craft slowing down.
 - **StarMap's Mods menu** (5.4; `low` profile, StarMap 0.5.4). With the mod built against StarMap.API 0.5.4 and
   its entry class taking the menu service in its constructor, the game started, StarMap created the entry and
-  the mod came up ready; `fallingstar.state` reported `modsMenuEntries` 2, so the service took both entries, and
+  the mod came up ready; `skyfawkes.state` reported `modsMenuEntries` 2, so the service took both entries, and
   the logs of the run held no error and no exception. `smoke` (which now expects the two entries),
   `entry-conditions`, `trail-length` and `launched-design` ran with every expectation met. A picture of the
   window with its interface shows no menu bar at all, because the game hides it until the pointer is at the top
@@ -1036,7 +1039,7 @@ Seen in those pictures and not yet acted on:
   for. With the camera inside the wake a dark wedge with a straight edge crosses the picture (it may be the
   planet's edge). At 0.8 radii from `flexo-1i` the shock cap is a flat pink plate with a stepped outline. Seen
   from straight downstream the wake is about half as bright as from the side. The station by day at 90 km wears
-  a flat salmon curtain. A vehicle parked in orbit stays in `fallingstar.state` with `secondsSinceNeeded` 0.
+  a flat salmon curtain. A vehicle parked in orbit stays in `skyfawkes.state` with `secondsSinceNeeded` 0.
   Not looked at by that pass: a kitten on EVA, the fade on the two large craft, and a craft slowing down on its
   own.
 - From the third independent pass. At the fade the sparks outlast the glow: full rate at a brightness of 0.1. On the station the upper boom and the upstream
@@ -1068,12 +1071,12 @@ Seen in those pictures and not yet acted on:
   shadows, so they also light surfaces the hull would shade (cabin interiors included). Pictures with and
   without the light exist for one condition (9.1) and have not been examined.
 - Assumed vehicle axes for the preview's direction choice: +X nose, +Z belly.
-- Whether the mod's folder is found through `ModLibrary.Find("falling-star")` (it falls back to the assembly's
+- Whether the mod's folder is found through `ModLibrary.Find("sky-fawkes")` (it falls back to the assembly's
   directory), and that `Program.Dispose` runs before the loader's unload hook.
 - The look was calibrated in `tools/preview`, which reproduces the game's exposure, tone curve and bloom from the
   decompiled shaders; the two have not been compared side by side for one condition.
 - The Mods menu itself has not been opened in the game (9.1 has what was run): that "Mods" shows both entries
-  and no `falling-star` menu stands beside it, that a click on each does what it says, and how the game behaves
+  and the mod has no menu of its own beside it, that a click on each does what it says, and how the game behaves
   while the menu is open (the mod's own menu used to tell the viewport that the menu bar was in use; StarMap's
   does not). The game shows its menu bar only with the pointer at the top of the window, and the harness sends
   no input, so this wants a hand on the mouse. Loaders older than StarMap 0.5 have no menu service and cannot

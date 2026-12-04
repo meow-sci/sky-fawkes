@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
-using FallingStar.Geometry;
-using FallingStar.TestSupport;
+using SkyFawkes.Geometry;
+using SkyFawkes.TestSupport;
 
-namespace FallingStar.PreviewData;
+namespace SkyFawkes.PreviewData;
 
 /// <summary>
 /// Runs the mod's mesh preparation (build + exposure bake) on the look-dev shapes and writes the result as JSON
@@ -275,7 +275,7 @@ internal static class Program
         {
             for (DirectoryInfo? dir = new(start); dir is not null; dir = dir.Parent)
             {
-                if (File.Exists(Path.Combine(dir.FullName, "FallingStar.slnx")))
+                if (File.Exists(Path.Combine(dir.FullName, "SkyFawkes.slnx")))
                 {
                     return dir.FullName;
                 }

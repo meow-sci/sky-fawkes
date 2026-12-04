@@ -1,9 +1,0 @@
-<Assets>
-  <Shader Id="FallingStar_Plasma_Vert" Path="Assets/Shaders/Plasma.vert" />
-  <Shader Id="FallingStar_PlasmaWake_Vert" Path="Assets/Shaders/PlasmaWake.vert" />
-  <Shader Id="FallingStar_Plasma_Frag" Path="Assets/Shaders/Plasma.frag" />
-  <Shader Id="FallingStar_PlasmaSparks_Vert" Path="Assets/Shaders/PlasmaSparks.vert" />
-  <Shader Id="FallingStar_PlasmaSparks_Frag" Path="Assets/Shaders/PlasmaSparks.frag" />
-  <Shader Id="FallingStar_PlasmaStreamers_Vert" Path="Assets/Shaders/PlasmaStreamers.vert" />
-  <Shader Id="FallingStar_PlasmaStreamers_Frag" Path="Assets/Shaders/PlasmaStreamers.frag" />
-</Assets>

@@ -1,6 +1,6 @@
-# falling-star: mod structure research
+# sky-fawkes: mod structure research
 
-Date: 2026-12-03. Scope: how meow-sci's purr2d2 mod is put together (MIT, same author), checked against the current StarMap loader and the KSA 2026.11.25.5949 game snapshot, so falling-star (re-entry plasma VFX) can be set up the same way.
+Date: 2026-12-03. Scope: how meow-sci's purr2d2 mod is put together (MIT, same author), checked against the current StarMap loader and the KSA 2026.11.25.5949 game snapshot, so sky-fawkes (re-entry plasma VFX) can be set up the same way.
 
 Labels used below:
 
@@ -20,7 +20,7 @@ Sources and revisions:
 Nothing under `repos/`, `kb/` or `.claude/` was changed. All builds ran on copies in a scratch directory outside the workspace (`<scratch>/`):
 
 - `build/purr2d2`: purr2d2 copy.
-- `proto/falling-star`: a throw-away falling-star prototype built from the recommendations in section 10.
+- `proto/sky-fawkes`: a throw-away sky-fawkes prototype built from the recommendations in section 10.
 - `ws/`: the prototype placed in a workspace-shaped layout, to test the `KSAFolder` fallback.
 
 ---
@@ -172,7 +172,7 @@ EntryAssembly = "Purr2D2"
 
 ### 1.5 Host assemblies a rendering mod needs
 
-- **VERIFIED.** The falling-star skeleton prototype compiles with only `KSA; Brutal.Vulkan; Brutal.ImGui; Brutal.Numerics`. It covers the `Program` menu hook, `SuperMeshRenderSystem` translucency hook, `ModLibrary.Get<ShaderReference>().Shader`, an ImGui window and a `float2`. Its built DLL references only `KSA 2026.11.25.5949`, `Brutal.Vulkan`, `Brutal.ImGui`, `Brutal.Numerics`, `StarMap.API 0.3.6.0` and `0Harmony 2.4.2.0` (read from PE metadata).
+- **VERIFIED.** The sky-fawkes skeleton prototype compiles with only `KSA; Brutal.Vulkan; Brutal.ImGui; Brutal.Numerics`. It covers the `Program` menu hook, `SuperMeshRenderSystem` translucency hook, `ModLibrary.Get<ShaderReference>().Shader`, an ImGui window and a `float2`. Its built DLL references only `KSA 2026.11.25.5949`, `Brutal.Vulkan`, `Brutal.ImGui`, `Brutal.Numerics`, `StarMap.API 0.3.6.0` and `0Harmony 2.4.2.0` (read from PE metadata).
 - **VERIFIED.** It also compiles with the broader 17-DLL rendering set in the section 10 csproj.
 - **INFERRED.** Use the broader set. These references are compile-only and cost nothing at runtime. A real Vulkan pipeline will need namespaces from them:
   - `Brutal.VulkanApi.Abstractions`, such as the `VkRenderingInfo` used by purr2d2.
@@ -196,7 +196,7 @@ EntryAssembly = "Purr2D2"
 - `RuntimeMod.cs:133`: the entry type is the first type carrying an attribute whose type *name* is `StarMapModAttribute`.
   - `:139` creates it with `ActivatorUtilities.CreateInstance(services, ModType)`. A constructor may take StarMap services (0.5.0+ DI), but a parameterless one is what purr2d2 uses.
   - `:153`: methods are matched to attributes, and each attribute's `IsValidSignature` must accept the method.
-- Mod id = **folder name** (KSA `ModLibrary.AddMods` uses `modDir.Name`, KSA/ModLibrary.cs:449-480). Keep folder name, manifest id and `mod.toml name` identical: `falling-star`.
+- Mod id = **folder name** (KSA `ModLibrary.AddMods` uses `modDir.Name`, KSA/ModLibrary.cs:449-480). Keep folder name, manifest id and `mod.toml name` identical: `sky-fawkes`.
 
 Lifecycle attributes (`StarMap.API/BaseAttributes.cs`, `OnFrameAttributes.cs`, `OnGuiAttributes.cs`; all instance `void` methods):
 
@@ -226,7 +226,7 @@ More loader facts:
   - installs its own `ModLibrary.LoadAll` postfix from `BeforeMain`;
   - has `tools/inspect_host.cs` *require the absence* of `ImmediateLoad`/`AllModsLoaded` on the entry type ("5801 removed Mod.PrepareSystems and added LoadAll's progress argument; install direct native hooks from BeforeMain").
 
-**INFERRED:** falling-star should do the same. It cannot know which StarMap release a user runs; a direct postfix works with every loader.
+**INFERRED:** sky-fawkes should do the same. It cannot know which StarMap release a user runs; a direct postfix works with every loader.
 
 ### 2.2 Timing within a KSA frame (VERIFIED, `KSA/Program.cs:2610-2710`)
 
@@ -277,7 +277,7 @@ Consequences (INFERRED from the verified order):
 - Postfixes `ModLibrary.LoadAll(IContentLoadProgress)` with `AfterLoadAll(bool __runOriginal)`, which calls `complete()` once.
 - If patching fails, it unpatches and rethrows.
 
-falling-star needs only the `LoadAll` postfix. `ModLibrary.Find("falling-star")?.DirectoryPath` provides the folder; it compiles against 5949 in the prototype.
+sky-fawkes needs only the `LoadAll` postfix. `ModLibrary.Find("sky-fawkes")?.DirectoryPath` provides the folder; it compiles against 5949 in the prototype.
 
 Harmony conventions (VERIFIED):
 
@@ -296,7 +296,7 @@ Harmony conventions (VERIFIED):
 - The source is linked (`<Compile Include="Shared/RuntimeBootstrap.cs" Link=…/>`) into each meow-sci mod (purr2d2, gatOS, unscience) and is never shipped as a DLL.
 - `tools/check_runtime_bootstrap.py` covers it with 19 cases.
 
-INFERRED: optional for falling-star, which does no networking. Include it only to keep the meow-sci family consistent; the prototype compiles with it.
+INFERRED: optional for sky-fawkes, which does no networking. Include it only to keep the meow-sci family consistent; the prototype compiles with it.
 
 ### 2.5 API versions and NuGet (VERIFIED)
 
@@ -305,11 +305,11 @@ INFERRED: optional for falling-star, which does no networking. Include it only t
   - Lib.Harmony up to 2.4.3 stable (3.0.0-rc.10 prerelease).
 - purr2d2 pins StarMap.API 0.3.6 and Lib.Harmony 2.4.2 (shipped DLL references `StarMap.API 0.3.6.0` and `0Harmony 2.4.2.0`).
 - At runtime the loader's copies are used, per the ALC order in 2.1.
-- INFERRED: keep 0.3.6/2.4.2. Use 0.5.x only if falling-star needs StarMap DI services (IModMenuService, IEventBus, …); users would then need StarMap ≥ 0.5.0.
+- INFERRED: keep 0.3.6/2.4.2. Use 0.5.x only if sky-fawkes needs StarMap DI services (IModMenuService, IEventBus, …); users would then need StarMap ≥ 0.5.0.
 
 ### 2.6 How users install and enable a mod (VERIFIED, KSA decomp)
 
-- **Folder:** `ModLibrary.LocalModsFolderPath = DocumentsFolderPath/mods` (KSA/ModLibrary.cs:185), where `DocumentsFolderPath` is `Personal/My Games/Kitten Space Agency`. So `Documents/My Games/Kitten Space Agency/mods/falling-star/{FallingStar.dll, FallingStar.deps.json, mod.toml, LICENSE, Assets/…}`.
+- **Folder:** `ModLibrary.LocalModsFolderPath = DocumentsFolderPath/mods` (KSA/ModLibrary.cs:185), where `DocumentsFolderPath` is `Personal/My Games/Kitten Space Agency`. So `Documents/My Games/Kitten Space Agency/mods/sky-fawkes/{SkyFawkes.dll, SkyFawkes.deps.json, mod.toml, LICENSE, Assets/…}`.
 - **Manifest:**
   - Path: `LocalManifestPath = DocumentsFolderPath/manifest.toml` (:187).
   - `PrepareManifest()` copies `Content/manifest.toml` there if it is missing (:381).
@@ -317,7 +317,7 @@ INFERRED: optional for falling-star, which does no networking. Include it only t
   - Enable it in the in-game mod settings, or edit the manifest:
     ```toml
     [[mods]]
-    id = "falling-star"
+    id = "sky-fawkes"
     enabled = true
     ```
 - **Launch:** run the game through StarMap (StarMap's `GameSurveyer` loads mods, then calls KSA's entry point). StarMap's `ModLibrary.PrepareAll` prefix shows a confirm-restart popup when new mods are enabled.
@@ -406,12 +406,12 @@ In `RenderGame` the order is:
 
 INFERRED: a postfix on `RenderTranslucencyPass` draws after the atmosphere, clouds and exhaust have been composited, and before bloom. Additive plasma drawn there gets the game's bloom for free. This is the same seam purr2d2 uses for saber glow.
 
-### 3.3 Minimal hook set for falling-star (INFERRED)
+### 3.3 Minimal hook set for sky-fawkes (INFERRED)
 
 | Hook | Kind | Why |
 | --- | --- | --- |
 | `ModLibrary.LoadAll(IContentLoadProgress)` | postfix, installed in BeforeMain | Loader-version-independent "all mods loaded" |
-| `Program.DrawProgramMenusHook()` | postfix | `falling-star` menu (Enabled, Settings) |
+| `Program.DrawProgramMenusHook()` | postfix | `sky-fawkes` menu (Enabled, Settings) |
 | `Program.OnFrameEditor(double)` | postfix | Per-frame heating and plasma state; runs every frame before render, even with the UI hidden |
 | `SuperMeshRenderSystem.ClearBuckets(IViewport)` | postfix | Per-viewport reset |
 | `SuperMeshRenderSystem.RenderTranslucencyPass(IViewport, CommandBuffer, bool)` | postfix | Draw plasma sheath and trail |
@@ -478,7 +478,7 @@ INFERRED: a postfix on `RenderTranslucencyPass` draws after the atmosphere, clou
 
 **INFERRED:**
 
-- Plain `Console.WriteLine` reaches stdout (the StarMap or terminal window) but not the in-game console. Keep purr2d2's `[falling-star]` prefixed Console style for parity.
+- Plain `Console.WriteLine` reaches stdout (the StarMap or terminal window) but not the in-game console. Keep purr2d2's `[sky-fawkes]` prefixed Console style for parity.
 - Surface faults in the settings window and through "Copy diagnostics".
 - Gate per-frame timing behind a `DebugTimingsEnabled` setting.
 
@@ -551,12 +551,12 @@ NuGet restore (VERIFIED):
 - A fresh `dotnet restore --locked-mode` with an empty packages folder and a nuget.org-only config installed StarMap.API 0.3.6 and Lib.Harmony 2.4.2, with content hashes matching the lock file.
 - The local cache also holds starmap.api 0.1.5-0.3.6 and lib.harmony 2.3.3, 2.4.1 and 2.4.2.
 
-### 6.3 Recommended falling-star checks (commands VERIFIED on the scratch prototype unless marked)
+### 6.3 Recommended sky-fawkes checks (commands VERIFIED on the scratch prototype unless marked)
 
 **(a) Unit-check console project.** Keep pure logic in `src/Core/` with no KSA types: heating model, settings and math. Then a committed check project can link it directly.
 
 ```sh
-dotnet run --project tests/core/FallingStar.CoreChecks.csproj -c Release --no-launch-profile
+dotnet run --project tests/core/SkyFawkes.CoreChecks.csproj -c Release --no-launch-profile
 # prototype: 3 PASS (defaults, clamp and non-finite fallback, atomic save round-trip)
 ```
 
@@ -596,30 +596,30 @@ Results on the prototype:
 INFERRED: wrap these in `tools/check_shaders.py`. It should:
 
 - compare the reflected push-constant block with the C# `[StructLayout]` struct (purr2d2 regex-extracts it);
-- enforce purr2d2's include rule: `#extension GL_GOOGLE_include_directive : require` and `#include "Content/FallingStar/…"`, with shared GLSL under `Assets/Shaders/Content/FallingStar/`.
+- enforce purr2d2's include rule: `#extension GL_GOOGLE_include_directive : require` and `#include "Content/SkyFawkes/…"`, with shared GLSL under `Assets/Shaders/Content/SkyFawkes/`.
 
 **(c) XML, asset and package layout check.**
 
-- VERIFIED from purr2d2; the falling-star equivalent is INFERRED. Port `tools/validate.py --stage` and `tools/check-release-archive.py` with:
-  - `ROOT_STAGE_FILES = {FallingStar.dll, FallingStar.deps.json, mod.toml, LICENSE}` plus `Assets/**`, exactly one DLL;
-  - `mod.toml` `name == "falling-star"`, `EntryAssembly == "FallingStar"`, every `assets` entry exists;
-  - every `<Shader Path=…>` in `Assets/falling-star.xml` exists and its extension is `.vert` or `.frag`;
+- VERIFIED from purr2d2; the sky-fawkes equivalent is INFERRED. Port `tools/validate.py --stage` and `tools/check-release-archive.py` with:
+  - `ROOT_STAGE_FILES = {SkyFawkes.dll, SkyFawkes.deps.json, mod.toml, LICENSE}` plus `Assets/**`, exactly one DLL;
+  - `mod.toml` `name == "sky-fawkes"`, `EntryAssembly == "SkyFawkes"`, every `assets` entry exists;
+  - every `<Shader Path=…>` in `Assets/sky-fawkes.xml` exists and its extension is `.vert` or `.frag`;
   - csproj `Version` equals the `mod.toml` version.
-- VERIFIED: a Python one-off on the prototype confirmed the zip equals the stage under `falling-star/` and the sha256 sidecar is correct.
+- VERIFIED: a Python one-off on the prototype confirmed the zip equals the stage under `sky-fawkes/` and the sha256 sidecar is correct.
 - Optional (INFERRED; the mechanism is VERIFIED in purr2d2): a real-ContentLoader host check modelled on `FragmentContentHostChecks.cs`, with the COFF-patched `KSA.dll` and the `ShaderReference.OnDataLoad` skip-prefix.
 
 **(d) Compile against the game DLLs, plus a host-contract check.**
 
 ```sh
 export KSA_DLL_DIR=/path/to/ksa-game-assemblies/current/dll
-dotnet build FallingStar.slnx -c Release -p:RestoreLockedMode=true      # prototype: 0 warnings, 0 errors
-dotnet run --file tools/inspect_host.cs -- "$KSA_DLL_DIR/KSA.dll" bin/Release/net10.0/FallingStar.dll
+dotnet build SkyFawkes.slnx -c Release -p:RestoreLockedMode=true      # prototype: 0 warnings, 0 errors
+dotnet run --file tools/inspect_host.cs -- "$KSA_DLL_DIR/KSA.dll" bin/Release/net10.0/SkyFawkes.dll
 ```
 
 - VERIFIED: a 6-line `System.Reflection.Metadata` file-based app listed the prototype DLL's assembly references.
-- INFERRED: port `inspect_host.cs` reduced to falling-star's own targets. Assert:
+- INFERRED: port `inspect_host.cs` reduced to sky-fawkes's own targets. Assert:
   - each target's exact signature and visibility (the table in 3.3);
-  - one public `[StarMapMod] FallingStar.Mod` with `BeforeMain`, `AfterGui(double)` and `Unload`, and no `ImmediateLoad`/`AllModsLoaded`;
+  - one public `[StarMapMod] SkyFawkes.Mod` with `BeforeMain`, `AfterGui(double)` and `Unload`, and no `ImmediateLoad`/`AllModsLoaded`;
   - references to `KSA 2026.11.25.5949`, `StarMap.API 0.3.6.0` and `0Harmony 2.4.2.0` only, plus framework assemblies.
 
   Hooks are added through Harmony at runtime, so the compiler does not check these signatures. Plain compilation is not enough.
@@ -661,36 +661,36 @@ Caveat, quoted from purr2d2 `docs/COMPATIBILITY.md`: "Do not infer native runtim
 
 nuget.org alone restores both packages (`StarMap.API`, `Lib.Harmony`); the build needs no other package source and no credentials.
 
-## 9. INFERRED design notes for falling-star
+## 9. INFERRED design notes for sky-fawkes
 
-- Keep falling-star a single project and DLL. There are no `ExportedAssemblies` and no mod dependencies.
+- Keep sky-fawkes a single project and DLL. There are no `ExportedAssemblies` and no mod dependencies.
 - Do not ship `Shared/RuntimeBootstrap.cs` unless family consistency is wanted.
 - Keep the mod enabled by default. Unlike purr2d2, plasma VFX has no gameplay risk, so a session opt-in seems unnecessary. Still provide a menu toggle and an intensity of 0 to switch it off.
-- Shader assets: declare `<Shader Id="FallingStar_…" Path="Assets/Shaders/….vert|frag" />` in `Assets/falling-star.xml`. Fetch them after `LoadAll` with `ModLibrary.Get<ShaderReference>(id)?.Shader`, a `VkShaderModule?`.
+- Shader assets: declare `<Shader Id="SkyFawkes_…" Path="Assets/Shaders/….vert|frag" />` in `Assets/sky-fawkes.xml`. Fetch them after `LoadAll` with `ModLibrary.Get<ShaderReference>(id)?.Shader`, a `VkShaderModule?`.
 - Build pipelines lazily, one per (samples, color format, depth format) of `viewport.OffscreenTarget`, as purr2d2 does.
 - Destroy them in the `Program.Dispose` prefix.
 - Disable the GPU path after the first Vulkan failure (`_gpuFailed`).
 
 ---
 
-## 10. Recommended scaffold for falling-star
+## 10. Recommended scaffold for sky-fawkes
 
-Everything below was built in `<scratch>/proto/falling-star`. A copy in a workspace-shaped layout (`ws/falling-star` with `ws/repos/ksa-game-assemblies`) built **without** `KSA_DLL_DIR`, which shows the `../repos/...` fallback works.
+Everything below was built in `<scratch>/proto/sky-fawkes`. A copy in a workspace-shaped layout (`ws/sky-fawkes` with `ws/repos/ksa-game-assemblies`) built **without** `KSA_DLL_DIR`, which shows the `../repos/...` fallback works.
 
 | Check | Result |
 | --- | --- |
-| `dotnet build FallingStar.slnx -c Release -p:RestoreLockedMode=true` | 0 warnings, 0 errors |
-| Stage | `FallingStar.dll`, `FallingStar.deps.json`, `mod.toml`, `LICENSE`, `Assets/{falling-star.xml, Shaders/Plasma.vert, Shaders/Plasma.frag, Shaders/Content/FallingStar/PlasmaCommon.glsl}` |
-| Zip | single `falling-star/` root, equal to the stage; sha256 sidecar correct |
+| `dotnet build SkyFawkes.slnx -c Release -p:RestoreLockedMode=true` | 0 warnings, 0 errors |
+| Stage | `SkyFawkes.dll`, `SkyFawkes.deps.json`, `mod.toml`, `LICENSE`, `Assets/{sky-fawkes.xml, Shaders/Plasma.vert, Shaders/Plasma.frag, Shaders/Content/SkyFawkes/PlasmaCommon.glsl}` |
+| Zip | single `sky-fawkes/` root, equal to the stage; sha256 sidecar correct |
 | Core checks | 3 PASS |
 | Shaders | glslc, spirv-val and reflection OK |
 
 ### 10.1 File tree
 
 ```text
-falling-star/
-  FallingStar.slnx
-  FallingStar.csproj
+sky-fawkes/
+  SkyFawkes.slnx
+  SkyFawkes.csproj
   Directory.Build.props
   Local.Build.props.example
   global.json
@@ -704,19 +704,19 @@ falling-star/
   Shared/RuntimeBootstrap.cs    optional (meow-sci family policy)
   src/
     Mod.cs                      StarMap entry
-    Core/FallingStarSettings.cs  plain .NET, unit-checkable
-    Core/FallingStarSettingsAutosaver.cs
+    Core/SkyFawkesSettings.cs  plain .NET, unit-checkable
+    Core/SkyFawkesSettingsAutosaver.cs
     Core/HeatingModel.cs        plain .NET re-entry heating math (unit-checkable)
     Runtime/LoadHooks.cs        ModLibrary.LoadAll postfix
     Runtime/GameHooks.cs        menu, frame, render, lifecycle hooks
     Runtime/ReentryRuntime.cs   state, UI, fault handling
     Rendering/PlasmaRenderer.cs Vulkan pipelines and draws
   Assets/
-    falling-star.xml
+    sky-fawkes.xml
     Shaders/Plasma.vert
     Shaders/Plasma.frag
-    Shaders/Content/FallingStar/PlasmaCommon.glsl
-  tests/core/FallingStar.CoreChecks.csproj
+    Shaders/Content/SkyFawkes/PlasmaCommon.glsl
+  tests/core/SkyFawkes.CoreChecks.csproj
   tests/core/Program.cs
   tools/validate.py             port of purr2d2 validate.py (stage allowlist, mod.toml, XML paths)
   tools/check_shaders.py        glslc + spirv-val + push-constant ABI
@@ -746,7 +746,7 @@ falling-star/
 </Project>
 ```
 
-The `../repos/…` line is the one addition to purr2d2's file. It matches this workspace, where `falling-star/` sits beside `repos/`.
+The `../repos/…` line is the one addition to purr2d2's file. It matches this workspace, where `sky-fawkes/` sits beside `repos/`.
 
 `Local.Build.props.example`:
 
@@ -766,14 +766,14 @@ The `../repos/…` line is the one addition to purr2d2's file. It matches this w
 }
 ```
 
-### 10.4 `FallingStar.csproj`
+### 10.4 `SkyFawkes.csproj`
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <AssemblyName>FallingStar</AssemblyName>
-    <RootNamespace>FallingStar</RootNamespace>
+    <AssemblyName>SkyFawkes</AssemblyName>
+    <RootNamespace>SkyFawkes</RootNamespace>
     <Version>0.1.0</Version>
     <Description>Atmospheric re-entry plasma visual effects for KSA.</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -783,8 +783,8 @@ The `../repos/…` line is the one addition to purr2d2's file. It matches this w
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <CreateModZip Condition="'$(CreateModZip)' == ''">true</CreateModZip>
-    <ModStageDir>$(MSBuildProjectDirectory)/artifacts/stage/falling-star</ModStageDir>
-    <ModArchive>$(MSBuildProjectDirectory)/artifacts/dist/falling-star-$(Version).zip</ModArchive>
+    <ModStageDir>$(MSBuildProjectDirectory)/artifacts/stage/sky-fawkes</ModStageDir>
+    <ModArchive>$(MSBuildProjectDirectory)/artifacts/dist/sky-fawkes-$(Version).zip</ModArchive>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
@@ -809,7 +809,7 @@ The `../repos/…` line is the one addition to purr2d2's file. It matches this w
       <_StageAsset Include="$(MSBuildProjectDirectory)/Assets/**/*.xml;$(MSBuildProjectDirectory)/Assets/**/*.png;$(MSBuildProjectDirectory)/Assets/**/*.vert;$(MSBuildProjectDirectory)/Assets/**/*.frag;$(MSBuildProjectDirectory)/Assets/**/*.glsl" />
     </ItemGroup>
     <Error Condition="!Exists('%(_StageFile.Identity)')" Text="Required stage file missing: %(_StageFile.Identity)" />
-    <Error Condition="!Exists('$(MSBuildProjectDirectory)/Assets/falling-star.xml')" Text="Required asset manifest Assets/falling-star.xml missing." />
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)/Assets/sky-fawkes.xml')" Text="Required asset manifest Assets/sky-fawkes.xml missing." />
     <PropertyGroup>
       <_ManifestVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/mod.toml')), '(?m)^version\s*=\s*&quot;([^&quot;]+)&quot;\s*$').Groups[1].Value)</_ManifestVersion>
     </PropertyGroup>
@@ -827,9 +827,9 @@ The `../repos/…` line is the one addition to purr2d2's file. It matches this w
       <_ModArchiveRoot>$(IntermediateOutputPath)mod-package</_ModArchiveRoot>
     </PropertyGroup>
     <RemoveDir Directories="$(_ModArchiveRoot)" />
-    <MakeDir Directories="$(_ModArchiveRoot)/falling-star;$(MSBuildProjectDirectory)/artifacts/dist" />
-    <Copy SourceFiles="@(_StageFile)" DestinationFolder="$(_ModArchiveRoot)/falling-star" />
-    <Copy SourceFiles="@(_StageAsset)" DestinationFiles="@(_StageAsset->'$(_ModArchiveRoot)/falling-star/Assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <MakeDir Directories="$(_ModArchiveRoot)/sky-fawkes;$(MSBuildProjectDirectory)/artifacts/dist" />
+    <Copy SourceFiles="@(_StageFile)" DestinationFolder="$(_ModArchiveRoot)/sky-fawkes" />
+    <Copy SourceFiles="@(_StageAsset)" DestinationFiles="@(_StageAsset->'$(_ModArchiveRoot)/sky-fawkes/Assets/%(RecursiveDir)%(Filename)%(Extension)')" />
     <ZipDirectory SourceDirectory="$(_ModArchiveRoot)" DestinationFile="$(ModArchive)" Overwrite="true" />
     <GetFileHash Files="$(ModArchive)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="_ModArchiveHash" />
@@ -846,29 +846,29 @@ The `../repos/…` line is the one addition to purr2d2's file. It matches this w
 
 If `Shared/RuntimeBootstrap.cs` is dropped, also remove its `<Compile>` line and the `RuntimeBootstrap.Report` call in `Mod.cs`.
 
-### 10.5 `FallingStar.slnx`
+### 10.5 `SkyFawkes.slnx`
 
 ```xml
 <Solution>
   <Folder Name="/tests/" />
   <Folder Name="/tests/core/">
-    <Project Path="tests/core/FallingStar.CoreChecks.csproj" />
+    <Project Path="tests/core/SkyFawkes.CoreChecks.csproj" />
   </Folder>
-  <Project Path="FallingStar.csproj" />
+  <Project Path="SkyFawkes.csproj" />
 </Solution>
 ```
 
 ### 10.6 `mod.toml`
 
 ```toml
-name = "falling-star"
+name = "sky-fawkes"
 description = "Atmospheric re-entry plasma, shock glow and ionization trails for KSA vessels."
 version = "0.1.0"
 author = "meow sci"
-assets = ["Assets/falling-star.xml"]
+assets = ["Assets/sky-fawkes.xml"]
 
 [StarMap]
-EntryAssembly = "FallingStar"
+EntryAssembly = "SkyFawkes"
 ```
 
 ### 10.7 `.gitignore`
@@ -884,13 +884,13 @@ EntryAssembly = "FallingStar"
 /.tmp/
 ```
 
-### 10.8 `Assets/falling-star.xml` and shader include layout
+### 10.8 `Assets/sky-fawkes.xml` and shader include layout
 
 ```xml
 <?xml version='1.0' encoding='utf-8'?>
 <Assets>
-  <Shader Id="FallingStar_Plasma_Vert" Path="Assets/Shaders/Plasma.vert" />
-  <Shader Id="FallingStar_Plasma_Frag" Path="Assets/Shaders/Plasma.frag" />
+  <Shader Id="SkyFawkes_Plasma_Vert" Path="Assets/Shaders/Plasma.vert" />
+  <Shader Id="SkyFawkes_Plasma_Frag" Path="Assets/Shaders/Plasma.frag" />
 </Assets>
 ```
 
@@ -899,7 +899,7 @@ Each shader starts with:
 ```glsl
 #version 450
 #extension GL_GOOGLE_include_directive : require
-#include "Content/FallingStar/PlasmaCommon.glsl"   // file at Assets/Shaders/Content/FallingStar/
+#include "Content/SkyFawkes/PlasmaCommon.glsl"   // file at Assets/Shaders/Content/SkyFawkes/
 ```
 
 ### 10.9 Entry class skeleton (compiles against 5949)
@@ -907,12 +907,12 @@ Each shader starts with:
 `src/Mod.cs`:
 
 ```csharp
-using FallingStar.Runtime;
+using SkyFawkes.Runtime;
 using HarmonyLib;
 using MeowSci.ModRuntime;
 using StarMap.API;
 
-namespace FallingStar;
+namespace SkyFawkes;
 
 [StarMapMod]
 public sealed class Mod
@@ -926,21 +926,21 @@ public sealed class Mod
     public void BeforeMain()
     {
         if (_loadHarmony != null) return;
-        _loadHarmony = new Harmony("meow-sci.falling-star.load");
+        _loadHarmony = new Harmony("meow-sci.sky-fawkes.load");
         LoadHooks.Install(_loadHarmony, AllModsLoaded);
     }
 
     // Deliberately no [StarMapAllModsLoaded]: StarMap <= 0.5.2 cannot forward it on KSA 5801+.
     public void AllModsLoaded()
     {
-        RuntimeBootstrap.Report("falling-star");
+        RuntimeBootstrap.Report("sky-fawkes");
         try
         {
-            _directory = KSA.ModLibrary.Find("falling-star")?.DirectoryPath ?? _directory;
-            _harmony = new Harmony("meow-sci.falling-star");
+            _directory = KSA.ModLibrary.Find("sky-fawkes")?.DirectoryPath ?? _directory;
+            _harmony = new Harmony("meow-sci.sky-fawkes");
             _runtime = new ReentryRuntime(_directory);
             _runtime.Initialize(_harmony);
-            Console.WriteLine("[falling-star] Ready.");
+            Console.WriteLine("[sky-fawkes] Ready.");
         }
         catch (Exception ex)
         {
@@ -975,7 +975,7 @@ public sealed class Mod
 using HarmonyLib;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 internal static class LoadHooks
 {
@@ -1007,7 +1007,7 @@ using Brutal.VulkanApi;
 using HarmonyLib;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 internal static class GameHooks
 {
@@ -1058,9 +1058,9 @@ internal static class GameHooks
 }
 ```
 
-The prototype's `ReentryRuntime` (menu via `ImGuiHelper.BeginMenu("falling-star")`, window via `ImGui.Begin("Falling Star | Settings", ref visible)`, `Report` as `Console.WriteLine($"[falling-star] {context}: {ex}")`) and `PlasmaRenderer` (`ModLibrary.Get<ShaderReference>("FallingStar_Plasma_Vert")?.Shader`, `_gpuFailed` latch) compile against 5949. Their full shape is in section 4 and in `<scratch>/proto/falling-star/src/`.
+The prototype's `ReentryRuntime` (menu via `ImGuiHelper.BeginMenu("sky-fawkes")`, window via `ImGui.Begin("Sky Fawkes | Settings", ref visible)`, `Report` as `Console.WriteLine($"[sky-fawkes] {context}: {ex}")`) and `PlasmaRenderer` (`ModLibrary.Get<ShaderReference>("SkyFawkes_Plasma_Vert")?.Shader`, `_gpuFailed` latch) compile against 5949. Their full shape is in section 4 and in `<scratch>/proto/sky-fawkes/src/`.
 
-### 10.10 `tests/core/FallingStar.CoreChecks.csproj`
+### 10.10 `tests/core/SkyFawkes.CoreChecks.csproj`
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -1071,7 +1071,7 @@ The prototype's `ReentryRuntime` (menu via `ImGuiHelper.BeginMenu("falling-star"
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../src/Core/FallingStarSettings.cs" Link="Core/FallingStarSettings.cs" />
+    <Compile Include="../../src/Core/SkyFawkesSettings.cs" Link="Core/SkyFawkesSettings.cs" />
   </ItemGroup>
 </Project>
 ```
@@ -1085,11 +1085,11 @@ The prototype's `ReentryRuntime` (menu via `ImGuiHelper.BeginMenu("falling-star"
 export KSA_DLL_DIR=/path/to/ksa-game-assemblies/current/dll
 
 # first restore creates packages.lock.json; CI and later builds use locked mode
-dotnet build FallingStar.slnx -c Release -p:RestoreLockedMode=true
-#   -> artifacts/stage/falling-star/  and  artifacts/dist/falling-star-<ver>.zip(.sha256)
+dotnet build SkyFawkes.slnx -c Release -p:RestoreLockedMode=true
+#   -> artifacts/stage/sky-fawkes/  and  artifacts/dist/sky-fawkes-<ver>.zip(.sha256)
 
 # (a) unit checks
-dotnet run --project tests/core/FallingStar.CoreChecks.csproj -c Release --no-launch-profile
+dotnet run --project tests/core/SkyFawkes.CoreChecks.csproj -c Release --no-launch-profile
 
 # (b) shader checks (see 6.3 for the full loop and ABI reflection)
 B=${VULKAN_SDK:-$HOME/VulkanSDK/1.4.363.0/macOS}/bin
@@ -1097,13 +1097,13 @@ B=${VULKAN_SDK:-$HOME/VulkanSDK/1.4.363.0/macOS}/bin
   && "$B/spirv-val" --target-env vulkan1.4 artifacts/spv/Plasma.frag.spv
 
 # (c) layout and package checks (ported from purr2d2)
-python3 tools/validate.py --stage artifacts/stage/falling-star
+python3 tools/validate.py --stage artifacts/stage/sky-fawkes
 python3 tools/check-release-archive.py
 
 # (d) host contract against the real game DLL (ported from purr2d2)
-dotnet run --file tools/inspect_host.cs -- "$KSA_DLL_DIR/KSA.dll" bin/Release/net10.0/FallingStar.dll
+dotnet run --file tools/inspect_host.cs -- "$KSA_DLL_DIR/KSA.dll" bin/Release/net10.0/SkyFawkes.dll
 
 # install for a manual in-game test
-cp -R artifacts/stage/falling-star "$HOME/Documents/My Games/Kitten Space Agency/mods/"
-#   then enable "falling-star" in manifest.toml (new entries start disabled) and launch through StarMap
+cp -R artifacts/stage/sky-fawkes "$HOME/Documents/My Games/Kitten Space Agency/mods/"
+#   then enable "sky-fawkes" in manifest.toml (new entries start disabled) and launch through StarMap
 ```

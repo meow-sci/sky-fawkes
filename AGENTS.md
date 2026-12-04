@@ -16,10 +16,10 @@ measured from recordings, is in `docs/reference/`.
 
 ## Shaders
 
-- Entry stages are `Assets/Shaders/*.vert|frag`, declared in `Assets/falling-star.xml`; shared GLSL lives in
-  `Assets/Shaders/Content/FallingStar/`.
+- Entry stages are `Assets/Shaders/*.vert|frag`, declared in `Assets/sky-fawkes.xml`; shared GLSL lives in
+  `Assets/Shaders/Content/SkyFawkes/`.
 - KSA resolves an include relative to the including file and has no include path, so entry stages write
-  `#include "Content/FallingStar/<file>.glsl"`, and a shared file includes a sibling by its bare name.
+  `#include "Content/SkyFawkes/<file>.glsl"`, and a shared file includes a sibling by its bare name.
 - Every file containing an `#include` declares `#extension GL_GOOGLE_include_directive : require` before it.
 - The push-constant block and `PlasmaPush`, the vertex inputs and `PlasmaVertex`, and the constants shared with C#
   change together; `tools/check_shaders.py` compares them.
@@ -31,13 +31,13 @@ measured from recordings, is in `docs/reference/`.
 
 - The loop: `harness/ksa-agent restart --build`, then `harness/ksa-agent run tests/game/scenarios/<name>.json` or
   single `call` and `shot` commands, then `harness/ksa-agent stop`. A change to a shader alone needs no restart:
-  `harness/ksa-agent deploy --build --force`, then `harness/ksa-agent call shader.reload mod=falling-star`.
+  `harness/ksa-agent deploy --build --force`, then `harness/ksa-agent call shader.reload mod=sky-fawkes`.
 - Use the default `low` profile for routine checks and `--profile high` only for validation pictures. Stop the
   game before a long stretch of editing; never leave it running idle.
 - Wait inside the game (`bridge.wait`, `time.advance`, `vehicle.waitUntil`, a scenario's `sleep`), never with a
   sleep in the shell: the game drops to a few frames a second while no command is running.
 - How fast something moves is judged from pictures a known time apart: pause (`time.set speed=0`), then
-  `fallingstar.animate seconds=0.0333` before each `shot`. `tests/game/scenarios/entry-motion.json` does this;
+  `skyfawkes.animate seconds=0.0333` before each `shot`. `tests/game/scenarios/entry-motion.json` does this;
   `docs/reference/reentry-footage.md` holds the same kind of strip from recordings of real entries, the measure to
   compare them with (its section G), and what a look change should be checked against.
 - Motion at the full frame rate: `harness/ksa-agent video start`, run the scenario, `harness/ksa-agent video stop`,
@@ -45,10 +45,10 @@ measured from recordings, is in `docs/reference/`.
   picture. OBS records only the game's window, in a profile and scene collection of the harness's own, and is put
   back afterwards; `harness/ksa-agent video setup` says what is missing. The game's frame caps decide how many new
   pictures a video holds: `call bridge.pacing fps=60 idleFps=60` for the recording ("Video" in HARNESS.md).
-- `fallingstar.state` and `fallingstar.settings` (`src/Runtime/AgentCommands.cs`) are the mod's own commands on the
+- `skyfawkes.state` and `skyfawkes.settings` (`src/Runtime/AgentCommands.cs`) are the mod's own commands on the
   bridge. A picture shows that something is wrong and the state shows what, so when a change adds something a
-  picture cannot show, add it to `fallingstar.state`.
-- `harness/` knows nothing about this mod and stays that way. What is specific to falling-star lives in
+  picture cannot show, add it to `skyfawkes.state`.
+- `harness/` knows nothing about this mod and stays that way. What is specific to sky-fawkes lives in
   `ksa-agent.json`, `tests/game/` and `src/Runtime/AgentCommands.cs`.
 - Test vehicles are designs under `tests/game/vehicles` (a folder with `vehicle.xml`, or a bare `.xml` file); a
   deploy installs them and `vehicle.spawn` launches one. `tests/game/scenarios/launched-design.json` is the

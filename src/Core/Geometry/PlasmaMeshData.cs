@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// A welded hull mesh prepared for plasma shell rendering: unique positions, smooth outward unit normals,

@@ -2,11 +2,11 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using FallingStar.Geometry;
-using FallingStar.TestSupport;
+using SkyFawkes.Geometry;
+using SkyFawkes.TestSupport;
 using Mesh = (System.Numerics.Vector3[] Positions, int[] Indices);
 
-namespace FallingStar.CoreChecks;
+namespace SkyFawkes.CoreChecks;
 
 /// <summary>Checks for src/Core/Geometry: mesh preparation, sheet slabs, refinement, exposure bake,
 /// flow frame, footprint, vertex packing and the spark emitters.</summary>

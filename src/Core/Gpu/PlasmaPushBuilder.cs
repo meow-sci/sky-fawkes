@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Gpu;
+namespace SkyFawkes.Gpu;
 
 /// <summary>Builds the push-constant block for each of the four draws of a vehicle in one view.</summary>
 public static class PlasmaPushBuilder

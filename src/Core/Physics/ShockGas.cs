@@ -1,4 +1,4 @@
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>Equilibrium gas state behind the shock: temperature (K) and density (kg/m^3).</summary>
 public readonly record struct ShockGasState(double Temperature, double Density);

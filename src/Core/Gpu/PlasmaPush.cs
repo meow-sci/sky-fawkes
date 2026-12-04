@@ -1,11 +1,11 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-namespace FallingStar.Gpu;
+namespace SkyFawkes.Gpu;
 
 /// <summary>
 /// Per-draw parameters, uploaded as one push-constant block. Mirrors the <c>PlasmaPush</c> block in
-/// <c>Assets/Shaders/Content/FallingStar/PlasmaParams.glsl</c>; <c>tools/check_shaders.py</c> compares the two.
+/// <c>Assets/Shaders/Content/SkyFawkes/PlasmaParams.glsl</c>; <c>tools/check_shaders.py</c> compares the two.
 /// </summary>
 /// <remarks>
 /// <see cref="ModelToClip"/> is a row-vector matrix (<c>clip = position * ModelToClip</c>). Uploaded as is, GLSL

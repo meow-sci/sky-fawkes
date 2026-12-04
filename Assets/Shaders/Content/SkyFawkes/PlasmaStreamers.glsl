@@ -1,4 +1,4 @@
-// Falling Star - streamers: the gas leaving the hull.
+// Sky Fawkes - streamers: the gas leaving the hull.
 //
 // Wherever a surface faces downstream with nothing standing behind it, the hot gas that has come round the body
 // leaves it and trails away. Each streamer is one soft ribbon rooted at a point of the hull's own surface, running
@@ -28,8 +28,8 @@
 
 #extension GL_GOOGLE_include_directive : require
 
-#ifndef FALLING_STAR_PLASMA_STREAMERS
-#define FALLING_STAR_PLASMA_STREAMERS
+#ifndef SKY_FAWKES_PLASMA_STREAMERS
+#define SKY_FAWKES_PLASMA_STREAMERS
 
 #include "PlasmaCore.glsl"
 

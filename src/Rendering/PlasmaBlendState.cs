@@ -1,6 +1,6 @@
 using Brutal.VulkanApi;
 
-namespace FallingStar.Rendering;
+namespace SkyFawkes.Rendering;
 
 /// <summary>Colour blend state shared by the sheath and wake pipelines.</summary>
 internal static class PlasmaBlendState

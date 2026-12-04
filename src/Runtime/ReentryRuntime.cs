@@ -1,15 +1,15 @@
 using System.Diagnostics;
 using System.Numerics;
 using Brutal.VulkanApi;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
-using FallingStar.Physics;
-using FallingStar.Rendering;
-using FallingStar.Settings;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
+using SkyFawkes.Physics;
+using SkyFawkes.Rendering;
+using SkyFawkes.Settings;
 using HarmonyLib;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// The game-facing runtime (DESIGN sections 3 and 5): per-frame sampling, entry evaluation, effect state, plasma mesh
@@ -54,7 +54,7 @@ internal sealed partial class ReentryRuntime : IDisposable
     ];
 
     private readonly string _settingsPath;
-    private readonly FallingStarSettings _settings;
+    private readonly SkyFawkesSettings _settings;
     private readonly SettingsAutosaver _autosaver;
     private readonly PlasmaRenderer _renderer = new();
     private readonly AtmosphereCache _atmospheres = new();
@@ -80,7 +80,7 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal ReentryRuntime(string directory)
     {
         _settingsPath = Path.Combine(directory, SettingsFile.FileName);
-        FallingStarSettings settings;
+        SkyFawkesSettings settings;
         try
         {
             settings = SettingsFile.Load(_settingsPath, out string? notice);
@@ -88,7 +88,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         }
         catch (Exception error)
         {
-            settings = new FallingStarSettings();
+            settings = new SkyFawkesSettings();
             RuntimeLog.Report("Loading settings failed; using defaults", error);
         }
 
@@ -317,7 +317,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow, _settings.Debris);
         PlasmaLook result = PlasmaLookSolver.Solve(in state, entry.Model, in footprint, in stream, effect.WallTemperature, in look, ref frame);
         // The animation follows real time and stops with the simulation. A test can step it while paused
-        // (fallingstar.animate), which gives frames a known time apart with nothing else changing.
+        // (skyfawkes.animate), which gives frames a known time apart with nothing else changing.
         effect.AdvancePhase(result.ScrollRate, (paused ? 0.0 : dt) + _animationStep);
 
         bool submitted = false;

@@ -3,7 +3,7 @@ using Brutal.VulkanApi;
 using HarmonyLib;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// Harmony prefixes and postfixes on the game (no transpilers). Every target is resolved before anything is
@@ -56,7 +56,7 @@ internal static class GameHooks
         if (method is null || method.DeclaringType != type || method.IsStatic != isStatic)
         {
             string signature = $"{(isStatic ? "static " : "")}{type.FullName}.{name}({string.Join(", ", parameters.Select(p => p.Name))})";
-            throw new MissingMethodException($"falling-star needs {signature}, which this game build does not provide.");
+            throw new MissingMethodException($"sky-fawkes needs {signature}, which this game build does not provide.");
         }
 
         return method;

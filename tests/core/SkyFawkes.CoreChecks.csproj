@@ -2,8 +2,8 @@
   <!-- Headless checks for the game-free core (src/Core); run with dotnet run in Release. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <AssemblyName>FallingStar.CoreChecks</AssemblyName>
-    <RootNamespace>FallingStar.CoreChecks</RootNamespace>
+    <AssemblyName>SkyFawkes.CoreChecks</AssemblyName>
+    <RootNamespace>SkyFawkes.CoreChecks</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <IsPackable>false</IsPackable>
   </PropertyGroup>

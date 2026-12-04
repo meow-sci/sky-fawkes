@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>One gas of a mixture: chemical formula (as the game's substance id, e.g. "N2") and mole fraction.</summary>
 public readonly record struct GasComponent(string Formula, double MoleFraction);

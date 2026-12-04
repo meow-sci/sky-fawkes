@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <AssemblyName>FallingStar</AssemblyName>
-    <RootNamespace>FallingStar</RootNamespace>
+    <AssemblyName>SkyFawkes</AssemblyName>
+    <RootNamespace>SkyFawkes</RootNamespace>
     <Version>0.1.0</Version>
     <Description>Atmospheric re-entry plasma visual effects for KSA.</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -12,8 +12,8 @@
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <CreateModZip Condition="'$(CreateModZip)' == ''">true</CreateModZip>
-    <ModStageDir>$(MSBuildProjectDirectory)/artifacts/stage/falling-star</ModStageDir>
-    <ModArchive>$(MSBuildProjectDirectory)/artifacts/dist/falling-star-$(Version).zip</ModArchive>
+    <ModStageDir>$(MSBuildProjectDirectory)/artifacts/stage/sky-fawkes</ModStageDir>
+    <ModArchive>$(MSBuildProjectDirectory)/artifacts/dist/sky-fawkes-$(Version).zip</ModArchive>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
@@ -37,7 +37,7 @@
       <_StageAsset Include="$(MSBuildProjectDirectory)/Assets/**/*.xml;$(MSBuildProjectDirectory)/Assets/**/*.png;$(MSBuildProjectDirectory)/Assets/**/*.vert;$(MSBuildProjectDirectory)/Assets/**/*.frag;$(MSBuildProjectDirectory)/Assets/**/*.glsl" />
     </ItemGroup>
     <Error Condition="!Exists('%(_StageFile.Identity)')" Text="Required stage file missing: %(_StageFile.Identity)" />
-    <Error Condition="!Exists('$(MSBuildProjectDirectory)/Assets/falling-star.xml')" Text="Required asset manifest Assets/falling-star.xml missing." />
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)/Assets/sky-fawkes.xml')" Text="Required asset manifest Assets/sky-fawkes.xml missing." />
     <PropertyGroup>
       <_ManifestVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/mod.toml')), '(?m)^version\s*=\s*&quot;([^&quot;]+)&quot;\s*$').Groups[1].Value)</_ManifestVersion>
     </PropertyGroup>
@@ -55,9 +55,9 @@
       <_ModArchiveRoot>$(IntermediateOutputPath)mod-package</_ModArchiveRoot>
     </PropertyGroup>
     <RemoveDir Directories="$(_ModArchiveRoot)" />
-    <MakeDir Directories="$(_ModArchiveRoot)/falling-star;$(MSBuildProjectDirectory)/artifacts/dist" />
-    <Copy SourceFiles="@(_StageFile)" DestinationFolder="$(_ModArchiveRoot)/falling-star" />
-    <Copy SourceFiles="@(_StageAsset)" DestinationFiles="@(_StageAsset->'$(_ModArchiveRoot)/falling-star/Assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <MakeDir Directories="$(_ModArchiveRoot)/sky-fawkes;$(MSBuildProjectDirectory)/artifacts/dist" />
+    <Copy SourceFiles="@(_StageFile)" DestinationFolder="$(_ModArchiveRoot)/sky-fawkes" />
+    <Copy SourceFiles="@(_StageAsset)" DestinationFiles="@(_StageAsset->'$(_ModArchiveRoot)/sky-fawkes/Assets/%(RecursiveDir)%(Filename)%(Extension)')" />
     <ZipDirectory SourceDirectory="$(_ModArchiveRoot)" DestinationFile="$(ModArchive)" Overwrite="true" />
     <GetFileHash Files="$(ModArchive)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="_ModArchiveHash" />

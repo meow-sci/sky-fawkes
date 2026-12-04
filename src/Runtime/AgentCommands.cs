@@ -1,4 +1,4 @@
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// Marks a static method as a command for an automated test harness. The mod references no harness: a harness that
@@ -20,12 +20,12 @@ internal sealed class AgentCommandAttribute(string name) : Attribute
 internal static class AgentCommands
 {
     [AgentCommand(
-        "fallingstar.state",
+        "skyfawkes.state",
         Summary = "What the re-entry effect is doing: whether the mod is running, the entry it computed for the controlled vehicle (air, shock, wall temperature, whether it drew, the wake column's size and slant, debris streak rate and sparks submitted), every vehicle that has effect state (with its spark emitters), the renderer and the mesh bakes.")]
     internal static string State() => Runtime().AgentState();
 
     [AgentCommand(
-        "fallingstar.settings",
+        "skyfawkes.settings",
         Summary = "Reads the mod's settings, after applying any that are given. Changes are saved like changes made in the settings window, except 'previewEnabled', which lasts for the session.",
         Params =
         [
@@ -36,7 +36,7 @@ internal static class AgentCommands
             "debris:number - debris streaks breaking off the hot hull, 0 to 2",
             "quality:string - Low, Medium or High",
             "castLight:bool - one point light per glowing vehicle",
-            "debugTimings:bool - measure the frame hook (reported by fallingstar.state)",
+            "debugTimings:bool - measure the frame hook (reported by skyfawkes.state)",
             "previewEnabled:bool - force an entry on the controlled vehicle wherever it is",
             "previewSpeedKms:number - preview air speed, 0.5 to 50 km/s",
             "previewDensity:number - preview air density, 1e-7 to 1 kg/m3",
@@ -46,13 +46,13 @@ internal static class AgentCommands
     internal static string Settings(string parameters) => Runtime().AgentSettings(parameters);
 
     [AgentCommand(
-        "fallingstar.animate",
+        "skyfawkes.animate",
         Summary = "Advances the effect's animation by a number of seconds on the next frame, also while the simulation is paused. Paused, a picture after each step gives frames a known time apart with nothing else changing, which is how the speed of the motion is looked at.",
         Params = ["seconds:number - how far to advance, 0 to 60 (e.g. 0.0333 for one frame at 30 fps)"])]
     internal static string Animate(string parameters) => Runtime().AgentAnimate(parameters);
 
     private static ReentryRuntime Runtime() =>
         GameHooks.Runtime ?? throw new InvalidOperationException(
-            "falling-star is not running: its initialization failed or it has been unloaded. The game log has the reason: " +
+            "sky-fawkes is not running: its initialization failed or it has been unloaded. The game log has the reason: " +
             (RuntimeLog.LastError ?? "none recorded"));
 }

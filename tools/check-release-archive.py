@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check the release ZIP written by FallingStar.csproj's ZipModDistribution target against the stage.
+"""Check the release ZIP written by SkyFawkes.csproj's ZipModDistribution target against the stage.
 
-The archive must have exactly one root folder, falling-star/, whose files equal the stage byte for byte, and
+The archive must have exactly one root folder, sky-fawkes/, whose files equal the stage byte for byte, and
 its SHA-256 sidecar (written by the same target as "HASH  file name") must match. Paths default to the
 csproj's ModStageDir and ModArchive.
 
@@ -19,8 +19,8 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
-PROJECT = "FallingStar.csproj"
-ARCHIVE_ROOT = "falling-star"
+PROJECT = "SkyFawkes.csproj"
+ARCHIVE_ROOT = "sky-fawkes"
 
 
 class Reporter:
@@ -101,11 +101,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.if_present:
             print(f"SKIP: {archive.name} not found; the ZipModDistribution target did not run (CreateModZip=false?)")
             return 0
-        print(f"FAIL: {archive} not found\n      build with: dotnet build FallingStar.slnx -c Release "
+        print(f"FAIL: {archive} not found\n      build with: dotnet build SkyFawkes.slnx -c Release "
               "(ZipModDistribution runs after staging unless CreateModZip=false)")
         return 1
     if not stage.is_dir():
-        print(f"FAIL: stage directory {stage} not found\n      build with: dotnet build FallingStar.slnx -c Release")
+        print(f"FAIL: stage directory {stage} not found\n      build with: dotnet build SkyFawkes.slnx -c Release")
         return 1
     report.check(target is not None, f"{PROJECT} defines ZipModDistribution; archive {archive.name}",
                  "target not found; is this the archive the build writes?")

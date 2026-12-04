@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Gpu;
+namespace SkyFawkes.Gpu;
 
 /// <summary>
 /// Everything the four plasma draws of one vehicle (sheath, wake, streamers, sparks) need for one frame, apart from

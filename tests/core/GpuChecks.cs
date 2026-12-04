@@ -1,9 +1,9 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using FallingStar.Gpu;
+using SkyFawkes.Gpu;
 
-namespace FallingStar.CoreChecks;
+namespace SkyFawkes.CoreChecks;
 
 /// <summary>
 /// Checks for src/Core/Gpu: the push-constant layout (DESIGN 2.2), shared-exponent radiance packing, tuning bits

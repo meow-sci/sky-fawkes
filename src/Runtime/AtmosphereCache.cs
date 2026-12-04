@@ -1,7 +1,7 @@
-using FallingStar.Physics;
+using SkyFawkes.Physics;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>Mixture constants and the shock gas for one atmosphere.</summary>
 internal sealed class AtmosphereEntry
@@ -53,7 +53,7 @@ internal sealed class AtmosphereCache
     internal int Count => _byId.Count;
 
     /// <summary>The built-in Earth air used by the preview over bodies without an atmosphere.</summary>
-    internal AtmosphereEntry EarthAir => _earthAir ??= new AtmosphereEntry(null, AtmosphereModel.Create("falling-star:earth-air", EarthAirComponents), null);
+    internal AtmosphereEntry EarthAir => _earthAir ??= new AtmosphereEntry(null, AtmosphereModel.Create("sky-fawkes:earth-air", EarthAirComponents), null);
 
     /// <summary>The entry for <paramref name="mixture"/>, built on first use; null if it cannot be modelled.</summary>
     internal AtmosphereEntry? Get(AtmosphericMixture mixture)
