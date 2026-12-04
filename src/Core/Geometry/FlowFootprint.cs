@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 
 namespace SkyFawkes.Geometry;
@@ -91,6 +92,14 @@ public readonly record struct FlowFootprint(
 }
 
 /// <summary>Exact footprint of a mesh for a flow direction (plain loops over the vertices; cache the result).</summary>
+/// <remarks>
+/// The runtime calls this on the game's main thread whenever a glowing vehicle has turned half a degree to the
+/// flow, so a tumbling craft of many parts pays for it nearly every frame. It makes three passes over the vertices,
+/// and the later two need what the first already worked out for each vertex (where it lies in the flow's frame),
+/// so the first pass keeps those three numbers a vertex in an array borrowed from the pool and the others read
+/// them. Every sum still adds the same terms in the same order: the result is the one separate passes give, to
+/// the bit (tests/core checks it against the routine this replaced).
+/// </remarks>
 public static class FlowFootprintCalculator
 {
     private const float MinRadius = 1.0e-3f;
@@ -124,6 +133,24 @@ public static class FlowFootprintCalculator
                 $"Exposure holds {exposure.VertexCount} vertices but the mesh has {mesh.VertexCount}.", nameof(exposure));
         }
 
+        int count = mesh.Positions.Length;
+        float[] scratch = ArrayPool<float>.Shared.Rent(3 * count);
+        try
+        {
+            return Measure(mesh, flowDirection, exposure, scratch.AsSpan(0, count), scratch.AsSpan(count, count), scratch.AsSpan(2 * count, count));
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(scratch);
+        }
+    }
+
+    /// <param name="acrossX">Filled here: each vertex's place along e1 of the flow's frame, from the centre.</param>
+    /// <param name="acrossY">The same along e2.</param>
+    /// <param name="alongs">The same along the flow.</param>
+    private static FlowFootprint Measure(PlasmaMeshData mesh, Vector3 flowDirection, FlowExposure? exposure, Span<float> acrossX,
+        Span<float> acrossY, Span<float> alongs)
+    {
         Vector3 flow = MeshMath.NormalizeOrUnitZ(flowDirection);
         FlowFrame.Compute(flow, out Vector3 e1, out Vector3 e2);
         Vector3 upstream = -flow;
@@ -132,9 +159,13 @@ public static class FlowFootprintCalculator
         Vector3[] normals = mesh.Normals;
         float[] areas = mesh.VertexAreas;
 
-        // Exposure blend weights, as sfExposure: squared upstream components pick +axis or -axis bytes.
+        // Exposure blend weights, as sfExposure: squared upstream components pick +axis or -axis bytes. Toward
+        // upstream each axis reads the bytes of the sign upstream has along it, toward downstream the other ones.
         Vector3 square = upstream * upstream;
         bool pickX = upstream.X >= 0f, pickY = upstream.Y >= 0f, pickZ = upstream.Z >= 0f;
+        byte[]? positive = exposure?.Positive, negative = exposure?.Negative;
+        byte[]? upX = pickX ? positive : negative, upY = pickY ? positive : negative, upZ = pickZ ? positive : negative;
+        byte[]? downX = pickX ? negative : positive, downY = pickY ? negative : positive, downZ = pickZ ? negative : positive;
 
         float front = 0f, back = 0f, crossSq = 0f;
         double sxx = 0.0, syy = 0.0, sxy = 0.0;
@@ -148,6 +179,9 @@ public static class FlowFootprintCalculator
             float along = Vector3.Dot(relative, flow);
             float x = Vector3.Dot(relative, e1);
             float y = Vector3.Dot(relative, e2);
+            acrossX[i] = x;
+            acrossY[i] = y;
+            alongs[i] = along;
             front = MathF.Max(front, -along);
             back = MathF.Max(back, along);
             crossSq = MathF.Max(crossSq, (relative - flow * along).LengthSquared());
@@ -155,34 +189,32 @@ public static class FlowFootprintCalculator
             syy += (double)y * y;
             sxy += (double)x * y;
 
-            float c = MathF.Max(Vector3.Dot(normals[i], upstream), 0f);
-            if (c > 0f)
+            // A surface faces upstream or downstream, never both, and how much it faces upstream is how much it
+            // faces downstream with the sign turned: every product of the one is the other's negated, and so is
+            // every sum of them.
+            float away = Vector3.Dot(normals[i], flow);
+            if (away < 0f)
             {
+                float c = -away;
                 float open = 1f;
-                if (exposure is not null)
+                if (upX is not null)
                 {
                     int o = 3 * i;
-                    open = (square.X * (pickX ? exposure.Positive[o] : exposure.Negative[o]) +
-                            square.Y * (pickY ? exposure.Positive[o + 1] : exposure.Negative[o + 1]) +
-                            square.Z * (pickZ ? exposure.Positive[o + 2] : exposure.Negative[o + 2])) / 255f;
+                    open = (square.X * upX[o] + square.Y * upY![o + 1] + square.Z * upZ![o + 2]) / 255f;
                 }
 
                 double weight = (double)areas[i] * open;
                 facing += weight * c;
                 facingSq += weight * c * c;
             }
-
-            float away = Vector3.Dot(normals[i], flow);
-            if (away > 0f && float.IsFinite(along))
+            else if (away > 0f && float.IsFinite(along))
             {
                 // Openness toward downstream: the bytes of the opposite signs.
                 float open = 1f;
-                if (exposure is not null)
+                if (downX is not null)
                 {
                     int o = 3 * i;
-                    open = (square.X * (pickX ? exposure.Negative[o] : exposure.Positive[o]) +
-                            square.Y * (pickY ? exposure.Negative[o + 1] : exposure.Positive[o + 1]) +
-                            square.Z * (pickZ ? exposure.Negative[o + 2] : exposure.Positive[o + 2])) / 255f;
+                    open = (square.X * downX[o] + square.Y * downY![o + 1] + square.Z * downZ![o + 2]) / 255f;
                 }
 
                 double weight = (double)areas[i] * away * open;
@@ -208,11 +240,9 @@ public static class FlowFootprintCalculator
 
         float cos = MathF.Cos(angle), sin = MathF.Sin(angle);
         float major = 0f, minor = 0f;
-        for (int i = 0; i < positions.Length; i++)
+        for (int i = 0; i < acrossX.Length; i++)
         {
-            Vector3 relative = positions[i] - center;
-            float x = Vector3.Dot(relative, e1);
-            float y = Vector3.Dot(relative, e2);
+            float x = acrossX[i], y = acrossY[i];
             major = MathF.Max(major, MathF.Abs(x * cos + y * sin));
             minor = MathF.Max(minor, MathF.Abs(y * cos - x * sin));
         }
@@ -271,17 +301,15 @@ public static class FlowFootprintCalculator
         // The wake station: the rearmost of the vertices at the rim of the wake's cross-section.
         float wakeStation = float.NegativeInfinity;
         float length = front + back;
-        for (int i = 0; i < positions.Length; i++)
+        for (int i = 0; i < acrossX.Length; i++)
         {
-            Vector3 relative = positions[i] - center;
-            float x = Vector3.Dot(relative, e1);
-            float y = Vector3.Dot(relative, e2);
+            float x = acrossX[i], y = acrossY[i];
             float u = (x * cos + y * sin) / limitMajor, v = (y * cos - x * sin) / limitMinor;
             float radiusSq = u * u + v * v;
             if (radiusSq > WakeRimInner * WakeRimInner)
             {
                 float share = MathF.Min((MathF.Sqrt(radiusSq) - WakeRimInner) / (1f - WakeRimInner), 1f);
-                float along = Vector3.Dot(relative, flow) - (1f - share) * length;
+                float along = alongs[i] - (1f - share) * length;
                 if (along > wakeStation) wakeStation = along;
             }
         }

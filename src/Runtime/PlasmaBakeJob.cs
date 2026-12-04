@@ -6,9 +6,9 @@ namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// One background bake: <see cref="PlasmaMeshBuilder.Build(ReadOnlySpan{Vector3}, ReadOnlySpan{int}, ReadOnlySpan{int}, PlasmaMeshOptions?)"/>,
-/// <see cref="FlowExposureBaker.Bake"/>, <see cref="PlasmaVertexPacker.Pack"/>, <see cref="SparkEmitters.Append"/> and
-/// <see cref="StreamerRoots.Append"/> on
-/// plain arrays copied on the main thread. The worker touches no game object. Exceptions are captured into
+/// <see cref="FlowExposureBaker.Bake"/>, <see cref="PlasmaVertexPacker.Pack"/>, <see cref="SparkEmitters.Select"/> and
+/// <see cref="StreamerRoots.Append(PlasmaVertex[], ReadOnlySpan{int}, PlasmaMeshData, out int, out int, out float, out int)"/>
+/// on plain arrays copied on the main thread. The worker touches no game object. Exceptions are captured into
 /// <see cref="Error"/>, never rethrown.
 /// </summary>
 internal sealed class PlasmaBakeJob
@@ -106,10 +106,10 @@ internal sealed class PlasmaBakeJob
             FlowExposure exposure = FlowExposureBaker.Bake(mesh, _resolution, token);
             token.ThrowIfCancellationRequested();
             PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, exposure);
-            PlasmaVertex[] withEmitters = SparkEmitters.Append(packed, mesh, out int emitterStart, out int emitterCount);
-            Vertices = StreamerRoots.Append(withEmitters, mesh, out _, out int streamerCount, out float streamerSpacing, out int walled);
-            EmitterStart = emitterStart;
-            EmitterCount = emitterCount;
+            int[] emitters = SparkEmitters.Select(packed, mesh);
+            Vertices = StreamerRoots.Append(packed, emitters, mesh, out _, out int streamerCount, out float streamerSpacing, out int walled);
+            EmitterStart = packed.Length;
+            EmitterCount = emitters.Length;
             StreamerCount = streamerCount;
             StreamerSpacing = streamerSpacing;
             StreamerWalled = walled;

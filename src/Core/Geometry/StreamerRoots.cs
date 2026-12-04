@@ -60,6 +60,11 @@ public static class StreamerRoots
 
     private const float MostSampleSteps = 8f;
 
+    /// <summary>Triangles per run in <see cref="ShutWalls"/>: neighbours in the triangle list mostly lie side by side
+    /// on the hull (refinement writes a triangle's pieces one after another), so most runs lie wholly inside a root's
+    /// cube or wholly outside it. A list in no such order costs one run test per this many triangles more.</summary>
+    private const int RunLength = 32;
+
     private const uint ShuffleSalt = 0x3C6EF372u;
     private const uint PlaceSalt = 0x9E3779B9u;
 
@@ -95,6 +100,44 @@ public static class StreamerRoots
         var result = new PlasmaVertex[vertices.Length + roots.Length];
         vertices.CopyTo(result, 0);
         roots.CopyTo(result, vertices.Length);
+        return result;
+    }
+
+    /// <summary>
+    /// Appends copies of the spark emitters and then the roots to the mesh's own packed vertices, in one new array:
+    /// the array that <see cref="SparkEmitters.Append"/> and then
+    /// <see cref="Append(PlasmaVertex[], PlasmaMeshData, out int, out int, out float, out int)"/> give, without the
+    /// array in between (the roots are placed on the mesh's own vertices only, so the emitters after them change
+    /// nothing). With no emitters and no roots it returns <paramref name="vertices"/> itself.
+    /// </summary>
+    /// <param name="vertices">The packed vertices of <paramref name="mesh"/>, one per mesh vertex.</param>
+    /// <param name="emitters">The source vertex of each emitter, in draw order (<see cref="SparkEmitters.Select"/>).</param>
+    /// <param name="mesh">The mesh the vertices were packed from.</param>
+    /// <param name="start">Index of the first root: the vertex count plus the emitter count.</param>
+    /// <param name="count">Roots appended, 0 or <see cref="MinCount"/>..<see cref="MaxCount"/>.</param>
+    /// <param name="spacing">The mean distance between neighbouring roots, m; 0 with no roots.</param>
+    /// <param name="walled">How many of the roots <see cref="ShutWalls"/> shut toward at least one direction.</param>
+    /// <exception cref="ArgumentException">Fewer vertices than the mesh has.</exception>
+    public static PlasmaVertex[] Append(PlasmaVertex[] vertices, ReadOnlySpan<int> emitters, PlasmaMeshData mesh, out int start, out int count,
+        out float spacing, out int walled)
+    {
+        ArgumentNullException.ThrowIfNull(vertices);
+        PlasmaVertex[] roots = Place(vertices, mesh, out spacing, out walled);
+        start = vertices.Length + emitters.Length;
+        count = roots.Length;
+        if (emitters.IsEmpty && roots.Length == 0)
+        {
+            return vertices;
+        }
+
+        var result = new PlasmaVertex[start + roots.Length];
+        vertices.CopyTo(result, 0);
+        for (int k = 0; k < emitters.Length; k++)
+        {
+            result[vertices.Length + k] = vertices[emitters[k]];
+        }
+
+        roots.CopyTo(result, start);
         return result;
     }
 
@@ -199,9 +242,14 @@ public static class StreamerRoots
     /// broadside. The last half spacing of a wall still sheds: that is its trailing edge. A part smaller than a
     /// spacing has no wall that long and is not changed, and neither is a surface that lies along an axis (the
     /// side of a tank), which sheds nothing in a flow along that axis anyway.
+    /// <para>
+    /// A root passes over whole runs of <see cref="RunLength"/> triangles whose joint box misses its cube, and tests
+    /// the triangles of every other run in their own order, each once. So it samples exactly the triangles, and in
+    /// exactly the order, that a test of every triangle would, and its result is that scan's to the bit.
+    /// </para>
     /// </remarks>
     /// <returns>How many roots were shut, by any amount, toward at least one direction.</returns>
-    private static int ShutWalls(PlasmaVertex[] roots, ReadOnlySpan<PlasmaVertex> hull, int[] indices, float spacing)
+    internal static int ShutWalls(PlasmaVertex[] roots, ReadOnlySpan<PlasmaVertex> hull, int[] indices, float spacing)
     {
         int triangles = indices.Length / 3;
         if (!(spacing > 0f) || !float.IsFinite(spacing) || triangles == 0)
@@ -230,6 +278,29 @@ public static class StreamerRoots
             steps[t] = (byte)(wanted >= 1f && float.IsFinite(wanted) ? MathF.Min(wanted, MostSampleSteps) : 1f);
         }
 
+        // The triangles in runs of RunLength, in their own order, each run with the box of its triangles' boxes.
+        // A triangle whose box passes a root's cube test lies in its run's box, so that box passes too: a run whose box
+        // fails holds no triangle the root samples and is passed over whole. A run holding a box that is not finite
+        // (whose comparisons can all be false) gets the whole of space as its box, so it is never passed over.
+        int runs = (triangles + RunLength - 1) / RunLength;
+        var runLow = new Vector3[runs];
+        var runHigh = new Vector3[runs];
+        for (int r = 0; r < runs; r++)
+        {
+            int first = r * RunLength, end = Math.Min(first + RunLength, triangles);
+            Vector3 l = low[first], h = high[first];
+            bool finite = IsFinite(l) && IsFinite(h);
+            for (int t = first + 1; t < end; t++)
+            {
+                l = Vector3.Min(l, low[t]);
+                h = Vector3.Max(h, high[t]);
+                finite &= IsFinite(low[t]) && IsFinite(high[t]);
+            }
+
+            runLow[r] = finite ? l : new Vector3(float.NegativeInfinity);
+            runHigh[r] = finite ? h : new Vector3(float.PositiveInfinity);
+        }
+
         int walled = 0;
         var reach = new Reach(besideSq, most);
         for (int k = 0; k < roots.Length; k++)
@@ -248,24 +319,34 @@ public static class StreamerRoots
             Vector3 place = root.Position;
             Vector3 nearLow = place - new Vector3(most), nearHigh = place + new Vector3(most);
             reach.Clear();
-            for (int t = 0; t < triangles; t++)
+            for (int r = 0; r < runs; r++)
             {
-                Vector3 l = low[t], h = high[t];
-                if (l.X > nearHigh.X || h.X < nearLow.X || l.Y > nearHigh.Y || h.Y < nearLow.Y || l.Z > nearHigh.Z || h.Z < nearLow.Z)
+                Vector3 runL = runLow[r], runH = runHigh[r];
+                if (runL.X > nearHigh.X || runH.X < nearLow.X || runL.Y > nearHigh.Y || runH.Y < nearLow.Y || runL.Z > nearHigh.Z
+                    || runH.Z < nearLow.Z)
                 {
                     continue;
                 }
 
-                Vector3 a = hull[indices[3 * t]].Position - place;
-                Vector3 ab = hull[indices[3 * t + 1]].Position - place - a;
-                Vector3 ac = hull[indices[3 * t + 2]].Position - place - a;
-                int n = steps[t];
-                float step = 1f / n;
-                for (int i = 0; i <= n; i++)
+                for (int t = r * RunLength, end = Math.Min(t + RunLength, triangles); t < end; t++)
                 {
-                    for (int j = 0; i + j <= n; j++)
+                    Vector3 l = low[t], h = high[t];
+                    if (l.X > nearHigh.X || h.X < nearLow.X || l.Y > nearHigh.Y || h.Y < nearLow.Y || l.Z > nearHigh.Z || h.Z < nearLow.Z)
                     {
-                        reach.Add(a + ab * (i * step) + ac * (j * step));
+                        continue;
+                    }
+
+                    Vector3 a = hull[indices[3 * t]].Position - place;
+                    Vector3 ab = hull[indices[3 * t + 1]].Position - place - a;
+                    Vector3 ac = hull[indices[3 * t + 2]].Position - place - a;
+                    int n = steps[t];
+                    float step = 1f / n;
+                    for (int i = 0; i <= n; i++)
+                    {
+                        for (int j = 0; i + j <= n; j++)
+                        {
+                            reach.Add(a + ab * (i * step) + ac * (j * step));
+                        }
                     }
                 }
             }
@@ -322,6 +403,8 @@ public static class StreamerRoots
     /// <summary>How much of a wall a surface is (0..1) for a flow it faces downstream of by <paramref name="facing"/>.</summary>
     private static float Wall(float facing) =>
         float.IsFinite(facing) ? SmoothStep(WallFrom, WallFull, facing) * (1f - SmoothStep(BaseFrom, BaseFull, facing)) : 0f;
+
+    private static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
     private static byte Shut(byte open, float wall, float reach, float from, float full) =>
         wall > 0f ? (byte)Math.Clamp(open * (1f - wall * SmoothStep(from, full, reach)) + 0.5f, 0f, 255f) : open;

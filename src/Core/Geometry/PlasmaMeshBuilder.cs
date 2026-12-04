@@ -302,7 +302,7 @@ public static class PlasmaMeshBuilder
     /// Rounds the creases of the mesh in place; the triangles stay as they are. <paramref name="strength"/> (0..1)
     /// blends between the mesh as it came and the smoothed one.
     /// </summary>
-    private static void Round(Vector3[] positions, int[] indices, float strength, int passes)
+    internal static void Round(Vector3[] positions, int[] indices, float strength, int passes)
     {
         int count = positions.Length;
         if (count == 0 || passes <= 0)
@@ -310,46 +310,55 @@ public static class PlasmaMeshBuilder
             return;
         }
 
-        // Neighbours across an edge, each once: sorted directed edges, duplicates skipped.
-        var edges = new long[indices.Length * 2];
-        int e = 0;
+        // Neighbours across an edge, each once and in ascending order, vertex after vertex: each vertex's list is
+        // filled with the far end of every edge from it, then sorted and its repeats dropped. These are the lists a
+        // sort of all the directed edges gives, in the same order, so the sums below add the same terms in turn; only
+        // each short list is sorted on its own, which costs far less than sorting all the edges together.
+        var start = new int[count + 1];
+        for (int i = 0; i < indices.Length; i++)
+        {
+            // A corner of a triangle has two of its edges.
+            start[indices[i] + 1] += 2;
+        }
+
+        for (int v = 1; v <= count; v++)
+        {
+            start[v] += start[v - 1];
+        }
+
+        var neighbours = new int[start[count]];
         for (int t = 0; t < indices.Length; t += 3)
         {
             for (int k = 0; k < 3; k++)
             {
-                long a = indices[t + k], b = indices[t + (k == 2 ? 0 : k + 1)];
-                edges[e++] = (a << 32) | b;
-                edges[e++] = (b << 32) | a;
+                int a = indices[t + k], b = indices[t + (k == 2 ? 0 : k + 1)];
+                neighbours[start[a]++] = b;
+                neighbours[start[b]++] = a;
             }
         }
 
-        Array.Sort(edges);
-        var start = new int[count + 1];
-        var neighbours = new int[edges.Length];
+        // Filling moved each vertex's start to the end of its list. Each list is sorted and written, without its
+        // repeats, from where the one before ended; that is never past where it lies.
         int n = 0;
-        long last = -1;
-        int vertex = 0;
-        for (int i = 0; i < edges.Length; i++)
+        for (int v = 0, first = 0; v < count; v++)
         {
-            if (edges[i] == last)
+            int end = start[v];
+            SortAscending(neighbours.AsSpan(first, end - first));
+            start[v] = n;
+            int previous = -1;
+            for (int i = first; i < end; i++)
             {
-                continue;
+                if (neighbours[i] != previous)
+                {
+                    previous = neighbours[i];
+                    neighbours[n++] = previous;
+                }
             }
 
-            last = edges[i];
-            int from = (int)(last >> 32);
-            while (vertex < from)
-            {
-                start[++vertex] = n;
-            }
-
-            neighbours[n++] = (int)(last & 0xffffffffL);
+            first = end;
         }
 
-        while (vertex < count)
-        {
-            start[++vertex] = n;
-        }
+        start[count] = n;
 
         var current = (Vector3[])positions.Clone();
         var next = new Vector3[count];
@@ -387,30 +396,67 @@ public static class PlasmaMeshBuilder
         }
     }
 
+    /// <summary>Sorts a vertex's list of neighbours: by insertion when it is short, as nearly every one is (twice
+    /// the triangles at the vertex, mostly about twelve).</summary>
+    private static void SortAscending(Span<int> items)
+    {
+        if (items.Length > 32)
+        {
+            items.Sort();
+            return;
+        }
+
+        for (int i = 1; i < items.Length; i++)
+        {
+            int item = items[i];
+            int j = i - 1;
+            while (j >= 0 && items[j] > item)
+            {
+                items[j + 1] = items[j];
+                j--;
+            }
+
+            items[j + 1] = item;
+        }
+    }
+
     /// <summary>
     /// Splits every edge longer than <paramref name="maxEdge"/> at its midpoint (one shared midpoint per edge),
     /// pass after pass. A triangle with 1, 2 or 3 split edges becomes 2, 3 or 4 triangles with the original
     /// winding. A pass that would exceed <paramref name="maxTriangles"/> is not started.
     /// </summary>
-    private static void Refine(ref Vector3[] positions, ref int[] indices, float maxEdge, int maxTriangles)
+    internal static void Refine(ref Vector3[] positions, ref int[] indices, float maxEdge, int maxTriangles)
     {
         float limitSq = maxEdge * maxEdge;
         var points = new List<Vector3>(positions);
         int[] current = indices;
         var midpoints = new Dictionary<long, int>();
+        // Which edges of each triangle are split, bit k for the edge from its corner k, noted as the edges are
+        // measured. An edge is split when it is too long in any triangle, and it is equally long in every triangle
+        // that has it (the same two points, either way round), so these are the edges the dictionary holds for it.
+        byte[] masks = [];
         while (true)
         {
             midpoints.Clear();
-            for (int t = 0; t < current.Length; t += 3)
+            if (masks.Length < current.Length / 3)
             {
+                masks = new byte[Math.Max(current.Length / 3, 2 * masks.Length)];
+            }
+
+            for (int t = 0, triangle = 0; t < current.Length; t += 3, triangle++)
+            {
+                int mask = 0;
                 for (int k = 0; k < 3; k++)
                 {
                     int a = current[t + k], b = current[t + (k == 2 ? 0 : k + 1)];
                     if (Vector3.DistanceSquared(points[a], points[b]) > limitSq)
                     {
                         midpoints.TryAdd(MeshMath.EdgeKey(a, b), -1);
+                        mask |= 1 << k;
                     }
                 }
+
+                masks[triangle] = (byte)mask;
             }
 
             if (midpoints.Count == 0)
@@ -419,9 +465,9 @@ public static class PlasmaMeshBuilder
             }
 
             long resulting = 0;
-            for (int t = 0; t < current.Length; t += 3)
+            for (int triangle = 0; triangle < current.Length / 3; triangle++)
             {
-                resulting += 1 + BitCount(SplitMask(midpoints, current, t));
+                resulting += 1 + BitCount(masks[triangle]);
             }
 
             if (resulting > maxTriangles)
@@ -431,9 +477,9 @@ public static class PlasmaMeshBuilder
 
             var next = new int[resulting * 3];
             int o = 0;
-            for (int t = 0; t < current.Length; t += 3)
+            for (int t = 0, triangle = 0; t < current.Length; t += 3, triangle++)
             {
-                int mask = SplitMask(midpoints, current, t);
+                int mask = masks[triangle];
                 int v0 = current[t], v1 = current[t + 1], v2 = current[t + 2];
                 switch (BitCount(mask))
                 {
@@ -490,15 +536,6 @@ public static class PlasmaMeshBuilder
 
         positions = points.ToArray();
         indices = current;
-    }
-
-    private static int SplitMask(Dictionary<long, int> midpoints, int[] triangles, int t)
-    {
-        int mask = 0;
-        if (midpoints.ContainsKey(MeshMath.EdgeKey(triangles[t], triangles[t + 1]))) mask |= 1;
-        if (midpoints.ContainsKey(MeshMath.EdgeKey(triangles[t + 1], triangles[t + 2]))) mask |= 2;
-        if (midpoints.ContainsKey(MeshMath.EdgeKey(triangles[t + 2], triangles[t]))) mask |= 4;
-        return mask;
     }
 
     private static int BitCount(int mask) => (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1);
