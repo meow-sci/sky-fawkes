@@ -12,7 +12,8 @@
 //   mat4  uModelToClip;  mesh frame -> clip space
 //   vec4  uCamPhase;     xyz camera position (mesh frame, m)   w animation phase
 //   vec4  uFlowTrail;    xyz downstream flow direction (unit)  w trail length
-//                        (m; the sheath has none and does not read it)
+//                        as drawn (m; the sheath has none and does not read
+//                        it), see fsTuneKept
 //   vec4  uBody;         sheath draw (fsPlasmaVertex):
 //                          x reference radius (m)   y distance from the origin to
 //                          the foremost point along the flow axis (m)
@@ -82,8 +83,13 @@ const int FS_WAKE_VERTEX_COUNT = FS_WAKE_SEGMENTS * FS_WAKE_RINGS * 6;
 // Rings crowd toward the body, where the column changes shape fastest: ring k
 // of n sits at the share (k / n) ^ this of its streamline.
 const float FS_WAKE_CROWD = 1.7;
-// Distance from separation to the wake neck, in major semi-axes.
+// Distance from separation to the wake neck, in major semi-axes, and the
+// width of the column there relative to the body's cross-section.
 const float FS_WAKE_NECK_AT = 1.5;
+const float FS_WAKE_NECK = 0.55;
+// Brightness coordinate along a streamline of the wake column: its share of the
+// streamline to this power, so it rises quickly behind the body.
+const float FS_WAKE_LEE = 0.7;
 // The column comes up from nothing over this many major semi-axes behind the
 // body, the innermost tube first and the outermost last. The gas leaving the
 // hull's own surfaces is drawn by the streamers (PlasmaStreamers.glsl), which
@@ -142,13 +148,30 @@ vec3 fsUnpackColor(uint v)
 }
 
 // Tuning bits:  0-3 shell count + 1               4-9 raggedness
-//             10-15 streak contrast             16-21 wake neck ratio
-//             22-29 random seed                 30-31 reserved
+//             10-15 streak contrast             16-23 share of the trail cut off
+//             24-31 random seed
 float fsTuneLayers()   { return max(float(uPacked.w & 15u), 2.0); }
 float fsTuneRagged()   { return float((uPacked.w >> 4) & 63u) * (1.0 / 63.0); }
 float fsTuneContrast() { return float((uPacked.w >> 10) & 63u) * (1.0 / 63.0); }
-float fsTuneNeck()     { return float((uPacked.w >> 16) & 63u) * 0.025; }
-float fsTuneSeed()     { return float((uPacked.w >> 22) & 255u); }
+float fsTuneSeed()     { return float(uPacked.w >> 24); }
+// The share of the trail that is drawn, 1/255 .. 1. A trail-length setting
+// below 1 ends the wake column and the streamers sooner and squeezes nothing:
+// uFlowTrail.w is the length drawn, and brightness, colour and shape are laid
+// out over the whole length, uFlowTrail.w over this share, of which the draw
+// covers the first part. At a setting of 1 or more this is exactly 1.
+float fsTuneKept()     { return 1.0 - float(min((uPacked.w >> 16) & 255u, 254u)) * (1.0 / 255.0); }
+// How much of its brightness a trail keeps toward the place where it is cut:
+// `at` is a coordinate that would reach 1 at the tip of the whole trail and
+// reaches `end` where this one ends. The whole trail dims as 1 - at; a cut one
+// does the same, less what would be left at the cut, taken off toward it, so
+// it ends in nothing there and is hardly changed near the body. With nothing
+// cut off (end = 1) this is 1 - at.
+float fsTrailDim(float at, float end)
+{
+    float toCut = min(at / end, 1.0);
+    toCut *= toCut;
+    return max(1.0 - at - (1.0 - end) * toCut * toCut, 0.0);
+}
 
 // Wake draw only. A body flying at an angle has its sheltered side on a slant,
 // and the wake leaves it all along that slant: on a plane through the flow
@@ -355,9 +378,9 @@ FsVertexResult fsPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
 // envelope). Draw FS_WAKE_VERTEX_COUNT vertices as a triangle list.
 // Column width in major radii at a distance x (major radii) behind the wake
 // station: the flow closes to a neck, then spreads slowly.
-float fsWakeWidth(float x, float neck)
+float fsWakeWidth(float x)
 {
-    return mix(0.95, neck, smoothstep(0.0, FS_WAKE_NECK_AT, x)) + 0.045 * max(x - FS_WAKE_NECK_AT, 0.0);
+    return mix(0.95, FS_WAKE_NECK, smoothstep(0.0, FS_WAKE_NECK_AT, x)) + 0.045 * max(x - FS_WAKE_NECK_AT, 0.0);
 }
 
 // The share of its streamline at which ring `row` (0..FS_WAKE_RINGS) sits.
@@ -389,7 +412,8 @@ struct FsWakePoint
     float along;    // and along it
     float x;        // distance behind where the streamline leaves the body, major semi-axes
     vec2 around;    // unit direction of the streamline around the column
-    float span;     // share of its streamline, 0 at the body .. 1 at the tip
+    float span;     // share of its whole streamline, 0 at the body .. 1 at the
+                    // tip; a trail cut short ends before 1 (fsTuneKept)
 };
 
 FsWakePoint fsWakePoint(int line, float row, float layerIndex, float reach)
@@ -403,7 +427,7 @@ FsWakePoint fsWakePoint(int line, float row, float layerIndex, float reach)
     float shells = max(fsTuneLayers() - 1.0, 1.0);
     float s = clamp((layerIndex + 0.5) / shells, 0.0, 1.0);
     float time = fsSlowClock();
-    float neck = fsTuneNeck();
+    float kept = fsTuneKept();
 
     vec3 e1;
     vec3 e2;
@@ -415,21 +439,24 @@ FsWakePoint fsWakePoint(int line, float row, float layerIndex, float reach)
 
     float seed = fsTuneSeed() + layerIndex * 3.0 + 40.0;
     vec2 around = vec2(cos(angle), sin(angle));
-    float span = fsWakeSpan(row);
-    // The point's share of a streamline of full length: its real distance
-    // behind the body over the tube's length.
-    float share = reach * span;
-    float run = uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)) * share;
+    // The rings cover the streamline as it is drawn.
+    float drawn = reach * fsWakeSpan(row);
+    float run = uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)) * drawn;
+    // The point's share of its whole streamline, and of a streamline of full
+    // length: its real distance behind the body over the length of the whole
+    // tube. A trail cut short stops before either reaches 1.
+    float span = fsWakeSpan(row) * kept;
+    float share = drawn * kept;
     float tube = mix(0.6, 1.35, s);
     // Every streamline starts where the body ends for it.
-    float root = fsWakeWidth(0.0, neck) * tube;
+    float root = fsWakeWidth(0.0) * tube;
     vec2 outline = around * vec2(major, minor);
     float along = fsWakeStation(outline * root, outline * min(root, 0.95), major) + run;
 
     // Width: a little inside the body's outline where the flow separates, a
     // neck about a diameter downstream where it closes in, then a slow spread.
     float x = run / major;
-    float width = fsWakeWidth(x, neck) * tube;
+    float width = fsWakeWidth(x) * tube;
     // The column's shape is a matter of where a point is, not of which
     // streamline brought it there: the bulges and the whip below are read at
     // the point's real distance behind the body, counted in rings of a
@@ -478,7 +505,6 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     float minor = max(uBody.y, 1.0e-3);
     float shells = max(fsTuneLayers() - 1.0, 1.0);
     float s = clamp((layerIndex + 0.5) / shells, 0.0, 1.0);
-    float neck = fsTuneNeck();
 
     vec3 e1;
     vec3 e2;
@@ -525,7 +551,7 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
 
     // Brightness coordinate along the streamline: rises quickly behind the
     // body and tails off slowly (see the trail term of the fragment stage).
-    float lee = pow(span, 0.7);
+    float lee = pow(span, FS_WAKE_LEE);
 
     r.clip = uModelToClip * vec4(world, 1.0);
     r.flowPos = vec4(vec2(dot(across, e1), dot(across, e2)) / major, (along + length(across)) / major, lee);
@@ -538,7 +564,7 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     vec2 camPlace = vec2(dot(camAcross, axisMajor), dot(camAcross, axisMinor));
     float camRun = camAlong - fsWakeStation(camPlace, camPlace, major);
     float camX = camRun / major;
-    float camWidth = max(fsWakeWidth(max(camX, 0.0), neck) * tube, 1.0e-3);
+    float camWidth = max(fsWakeWidth(max(camX, 0.0)) * tube, 1.0e-3);
     float camRadius = length(camPlace / vec2(major, minor)) / camWidth;
     float inside = (1.0 - smoothstep(0.8, 1.7, camRadius)) * smoothstep(-1.0, 0.5, camX)
         * (1.0 - smoothstep(0.85, 1.15, camRun / tubeLength));
@@ -680,8 +706,9 @@ vec4 fsPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam)
     // Inner layers keep a crisp shock front; outer layers are the soft halo.
     float edge = pow(ndv, mix(0.25, 0.9, s));
     float shell = (0.25 + 1.7 * rim * rim) * edge;
-    // Wake: centre-brightened column that dims toward each streak tip.
-    float fade = 1.0 - lee;
+    // Wake: centre-brightened column that dims toward each streak tip, or
+    // toward the place where the trail-length setting cuts it short.
+    float fade = fsTrailDim(lee, pow(fsTuneKept(), FS_WAKE_LEE));
     // Seen from the side the column dissolves at its silhouette; seen along the
     // flow the line of sight runs through more glowing gas, so it brightens.
     float axial = dot(v, uFlowTrail.xyz);

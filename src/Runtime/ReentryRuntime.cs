@@ -361,6 +361,8 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.WakeSlopeMajor = frame.WakeSlopeMajor;
             _diagnostics.WakeSlopeMinor = frame.WakeSlopeMinor;
             _diagnostics.WakeRise = frame.WakeRise;
+            _diagnostics.WakeLength = frame.WakeLength;
+            _diagnostics.TrailCut = frame.TrailCut;
             _diagnostics.NoseRadius = noseRadius;
             _diagnostics.Submitted = submitted;
             _diagnostics.WakeOnly = gpuMesh is null;
@@ -467,7 +469,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             + f.ShockRadiance.X + f.ShockRadiance.Y + f.ShockRadiance.Z
             + f.WakeRadiance.X + f.WakeRadiance.Y + f.WakeRadiance.Z
             + f.HullRadiance.X + f.HullRadiance.Y + f.HullRadiance.Z
-            + f.Raggedness + f.StreakContrast + f.NeckRatio + f.SparkRate + f.StreamerLength;
+            + f.Raggedness + f.StreakContrast + f.TrailCut + f.SparkRate + f.StreamerLength;
         // A sum of finite floats can overflow only for absurd magnitudes, which are rejected as well.
         return float.IsFinite(sum) && item.BoundRadius > 0f;
     }

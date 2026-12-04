@@ -45,6 +45,8 @@ internal sealed partial class ReentryRuntime
         public double WakeSlopeMajor;
         public double WakeSlopeMinor;
         public double WakeRise;
+        public double WakeLength;
+        public double TrailCut;
         public double NoseRadius;
         public bool Submitted;
         public bool WakeOnly;

@@ -111,7 +111,10 @@ public static class LookTuning
 
     public const float SootStrength = 0.35f;
 
-    /// <summary>Wake length = R_major * (WakeLengthBase + WakeLengthPerBrightness * B) * fast boost * trail setting.</summary>
+    /// <summary>
+    /// Wake length = R_major * (WakeLengthBase + WakeLengthPerBrightness * B) * fast boost * trail setting. A
+    /// setting above 1 stretches the wake; one below 1 cuts it short (<see cref="Gpu.PlasmaFrameParams.TrailCut"/>).
+    /// </summary>
     public const float WakeLengthBase = 6f;
 
     public const float WakeLengthPerBrightness = 34f;
@@ -122,9 +125,6 @@ public static class LookTuning
     public const float WakeFastOnset = 9000f;
 
     public const float WakeFastRange = 5000f;
-
-    /// <summary>Width of the wake neck relative to the body's cross-section.</summary>
-    public const float NeckRatio = 0.55f;
 
     /// <summary>
     /// Length of the longest streamers = sqrt(R_major * R_minor) * (StreamerLengthBase + StreamerLengthPerBrightness

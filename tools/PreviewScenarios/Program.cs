@@ -214,7 +214,7 @@ internal static class Program
         WriteVector(writer, "hull", frame.HullRadiance);
         writer.WriteNumber("ragged", Round(frame.Raggedness));
         writer.WriteNumber("contrast", Round(frame.StreakContrast));
-        writer.WriteNumber("neck", Round(frame.NeckRatio));
+        writer.WriteNumber("cut", Round(frame.TrailCut));
         writer.WriteNumber("seed", frame.Seed);
         writer.WriteNumber("scroll", Round(look.ScrollRate));
         writer.WriteEndObject();

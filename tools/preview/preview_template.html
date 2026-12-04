@@ -409,7 +409,7 @@ function packColor(rgb) {
 }
 function packTune(p) {
   const q = (v, n) => Math.min(Math.max(Math.round(v), 0), n);
-  return ((q(p.seed || 0, 255) << 22) | (q(p.neck / 0.025, 63) << 16) | (q(p.contrast * 63, 63) << 10)
+  return ((q(p.seed || 0, 255) << 24) | (q((p.cut || 0) * 255, 255) << 16) | (q(p.contrast * 63, 63) << 10)
     | (q(p.ragged * 63, 63) << 4) | q(p.layers, 15)) >>> 0;
 }
 

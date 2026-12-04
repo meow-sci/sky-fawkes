@@ -621,6 +621,21 @@ public static class PhysicsChecks
             }
         }
 
+        // The trail setting stretches above 1 and cuts below it.
+        (_, PlasmaFrameParams whole) = Solve(State(0.5, pink), footprint, stream, 300, new LookSettings(1f, 1f, 1f));
+        foreach ((float trail, float cut) in new[] { (0f, 1f), (0.25f, 0.75f), (0.5f, 0.5f), (1f, 0f), (2.5f, 0f) })
+        {
+            (_, PlasmaFrameParams frame) = Solve(State(0.5, pink), footprint, stream, 300, new LookSettings(1f, trail, 1f));
+            checks.Near(frame.TrailCut, cut, 1e-6, $"trail {trail} cuts {cut} of the trail off");
+            checks.Near(frame.StreamerLength, whole.StreamerLength * trail, 1e-4 * Math.Max(whole.StreamerLength, 1), $"streamer length at trail {trail}");
+            // What the shader lays the look out over: the length drawn over the share kept.
+            if (trail > 0f)
+            {
+                double laidOut = frame.WakeLength / (1.0 - frame.TrailCut);
+                checks.Near(laidOut, whole.WakeLength * Math.Max(trail, 1f), 1e-4 * whole.WakeLength, $"the look at trail {trail} is laid out over the length at {Math.Max(trail, 1f)}");
+            }
+        }
+
         // Contrast and raggedness.
         (_, PlasmaFrameParams dense) = Solve(State(0.5, pink, rarefaction: 0.0), footprint, stream with { Density = 1e-2 }, 300, LookSettings.Default);
         checks.Near(dense.StreakContrast, 0.9, 1e-5, "contrast 0.9 in dense flow");
@@ -635,11 +650,11 @@ public static class PhysicsChecks
             {
                 (_, PlasmaFrameParams frame) = Solve(State(0.5, pink, rarefaction: r), footprint, stream with { Density = Math.Pow(10, log) }, 300, LookSettings.Default);
                 limits &= frame.StreakContrast >= 0.45f * 0.3f - 1e-6f && frame.StreakContrast <= 0.9f + 1e-6f &&
-                          frame.Raggedness >= 0.25f - 1e-6f && frame.Raggedness <= 0.45f + 1e-6f && frame.NeckRatio == 0.55f;
+                          frame.Raggedness >= 0.25f - 1e-6f && frame.Raggedness <= 0.45f + 1e-6f && frame.TrailCut == 0f;
             }
         }
 
-        checks.Check(limits, "contrast within 0.135..0.9, raggedness within 0.25..0.45, neck 0.55");
+        checks.Check(limits, "contrast within 0.135..0.9, raggedness within 0.25..0.45, nothing cut off the trail at the default setting");
 
         // Hull: hot-wall behaviour and the hull-glow setting.
         (PlasmaLook hullOnly, PlasmaFrameParams hullFrame) = Solve(State(0.0, pink), footprint, stream, 2400, LookSettings.Default);
@@ -885,7 +900,7 @@ public static class PhysicsChecks
         float.IsFinite(f.ReferenceRadius) && float.IsFinite(f.FrontExtent) && float.IsFinite(f.Standoff) && float.IsFinite(f.StreamerLength) &&
         float.IsFinite(f.WakeMajor) && float.IsFinite(f.WakeMinor) && float.IsFinite(f.WakeAngle) && float.IsFinite(f.WakeStation) &&
         float.IsFinite(f.WakeLength) && Finite(f.ShockRadiance) && Finite(f.WakeRadiance) && Finite(f.HullRadiance) &&
-        float.IsFinite(f.Raggedness) && float.IsFinite(f.StreakContrast) && float.IsFinite(f.NeckRatio) &&
+        float.IsFinite(f.Raggedness) && float.IsFinite(f.StreakContrast) && f.TrailCut is >= 0f and <= 1f &&
         f.Standoff >= 0 && f.WakeLength >= 0 && f.StreamerLength >= 0 && f.SparkRate is >= 0f and <= 1f;
 
     /// <summary>A shock gas that returns the same (possibly nonsensical) value for everything.</summary>

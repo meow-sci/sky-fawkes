@@ -55,7 +55,7 @@ vertex shader does all the shaping:
 which is the trail they merge into. The column is a lattice generated in the vertex shader from the vertex index
 (no vertex buffers), 32 streamlines around by 48 rings along, drawn instanced once per nested tube. Its cross-section is the hull's outline seen along the
 flow, approximated by an ellipse; it starts where the hull ends for each streamline (below), necks in about a
-diameter behind it, then spreads slowly and frays into wisps of different lengths. This is the part that reads as
+diameter behind it (to 0.55 of the body's width, `FS_WAKE_NECK`), then spreads slowly and frays into wisps of different lengths. This is the part that reads as
 a falling star from a distance.
 
 The column has no rim and no hard sides:
@@ -85,6 +85,18 @@ The column has no rim and no hard sides:
   to the view. The glow therefore fades to nothing along every outline however sharp the fold, and a sheet seen
   edge-on, which used to show as a thin dashed line, draws nothing. Seven points of the lattice are worked out
   for each vertex instead of five.
+- The trail-length setting stretches the column above 1 and cuts it short below 1. Brightness along a streamline
+  is a matter of the share of the streamline covered (white-hot near the body, then an exponential decay to the
+  tip), and the fade-in behind the body is a matter of distance, so a column simply drawn at half its length
+  would have its bright part squeezed toward the body and into that fade-in: on a craft whose streamlines start
+  along a deep slant it lost most of its glow (9.1). So below 1 the length drawn is the setting's share of the
+  length at 1, and brightness, colour, bulges, sway and fraying are laid out over the length at 1, of which the
+  rings cover the first part: what remains is what the whole column shows there. A cut column must still end
+  in nothing, so the dimming toward the tip, `1 - lee`, becomes `1 - lee - (1 - end)·(lee/end)^4`, with `end` the
+  value of `lee` at the cut: zero at the cut, and up to half-way to it less than 0.06 below the whole column's
+  (`fsTrailDim`; it is `1 - lee` when nothing is cut). The streamers are cut the same way. The share cut off
+  travels in the tuning bits (2.2) in steps of 1/255, the length drawn in `uFlowTrail.w` exactly, so the end of
+  the trail moves smoothly with the setting.
 - Toward any outline the fragment stage lets the glow run out smoothly (a smoothstep of the cosine), not on a
   straight ramp that ends in a visible line.
 - Everything that shapes it is noise read at the lattice's points, and the lattice is several points to a noise
@@ -262,7 +274,7 @@ file includes a sibling by its bare name. Every file with an include needs
 | --- | --- | --- |
 | 0 | `mat4 uModelToClip` | Mesh frame to clip space (row-vector C# matrix uploaded as is) |
 | 64 | `vec4 uCamPhase` | xyz camera position in the mesh frame (m); w animation phase |
-| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w wake length (wake, sparks; the sparks do not use it), length of the longest streamers (streamers) or 0 (sheath), m |
+| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w wake length as drawn (wake, sparks; the sparks do not use it), length of the longest streamers as drawn (streamers) or 0 (sheath), m |
 | 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), 0. Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m). Sparks: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0 to 1). Streamers: major semi-axis of the wake column (m), half-width of a streamer at its root (m), height of the root above the surface (0.3 half-widths, m), gathering strength (0 to 1) |
 | 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits. In the streamer draw both radiances are already scaled by the streamers' thickness (2) and the hull's is 0. In the wake draw, which has no hull to light, the hull colour's place holds where the wake starts: bits 0-9 and 10-19 the slope along the major and the minor axis (511 is level, one step 4/511), bits 20-31 how far upstream of the wake station the plane crosses the flow axis, in major semi-axes (one step 8/4095) |
 
@@ -270,7 +282,9 @@ file includes a sibling by its bare name. Every file with an include needs
 - **Radiance** values are linear scene-referred RGB with the intensity folded in. `PlasmaPacking.PackRadiance`
   packs them (9-bit mantissas, shared 5-bit exponent).
 - **Tuning bits**: 0-3 shell count + 1 (sheath: its layer count; wake: tubes + 1; sparks and streamers: 2, unused), 4-9
-  raggedness, 10-15 streak contrast, 16-21 wake neck ratio (steps of 0.025), 22-29 seed. The sparks use the seed.
+  raggedness, 10-15 streak contrast, 16-23 the share of the trail that the trail-length setting cuts off (steps of
+  1/255; 0 at a setting of 1 or more), 24-31 seed. The sparks use the seed. A word of zeros but for the layer count
+  is a trail of full length.
 - The **phase** is the time integral of the scroll rate (4.4; body radii per second), wrapped at 32768 by the
   CPU (once in some minutes at full rate: every pattern jumps once, which the motion hides). It advances with
   real (player) time so the motion does not race under time warp.
@@ -421,11 +435,11 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 | Hull radiance | Blackbody colour of `T_w` times its luminance in scene units (`6·exp(25924·(1/2042 − 1/T_w))`, 1 unit ≈ 10⁵ cd/m²), compressed above 1 by `1 + 1.5·log10`, times the hull-glow setting. About 0.06 at 1500 K, 1 at 1800 K, 3.4 at 2400 K |
 | Standoff | `max(2.5·Δ + 3λ, 0.07·R_ref)`, capped at `0.6·R_ref` (the physical layer is too thin to read at game camera distances) |
 | Wake column | The bounding ellipse of the cross-section seen along the flow, shrunk by the wake scale (below) |
-| Wake length | `R_major · (6 + 34·B) · (1 + 0.8·saturate((V − 9000)/5000)) · trail setting`, with `R_major` the wake column's major semi-axis |
+| Wake length | `R_major · (6 + 34·B) · (1 + 0.8·saturate((V − 9000)/5000)) · trail setting`, with `R_major` the wake column's major semi-axis: the length drawn |
 | Streamer length | `sqrt(R_major · R_minor) · (1.6 + 3.6·B) · trail setting`: the longest streamers; a long hull flying broadside is not given streamers as long as it is wide |
 | Streak contrast | `mix(0.45, 0.9, saturate((log10 ρ + 5.5)/2)) · (1 − 0.7·rarefaction)` |
 | Raggedness | `mix(0.45, 0.25, rarefaction)` |
-| Neck ratio | 0.55 |
+| Trail cut | `1 − min(trail setting, 1)`: the share of the wake's and the streamers' length that is cut off. The look is laid out over the length at a setting of 1 (2) |
 | Spark rate | `smoothstep(700 K, 1800 K, T_w) · smoothstep(0, 3 kPa, ρV²/2) · (1 − smoothstep(0.1, 0.5, rarefaction)) · debris setting`, clamped to 0..1, times `smoothstep(0.004, 0.1, B)`: 0 while no plasma is drawn (sparks take the shock and wake colours) and coming in with it. Every edge is an estimate |
 | Scroll rate | `6 + 42·smoothstep(0.05, 0.25, B) + 48·B` radii per second: calm at onset (9 at B 0.06), turbulent once the glow is established (61 at B 0.27, 78 at B 0.63). It sets the pace of all motion (2) |
 | Visible | B > 0.004 or hull radiance above 0.01 |
@@ -541,7 +555,7 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 | --- | --- | --- |
 | Enabled | true | |
 | Intensity | 1.0 | 0 to 3 |
-| Trail length | 1.0 | 0 to 3 |
+| Trail length | 1.0 | 0 to 3; above 1 the wake and the streamers stretch, below 1 they end sooner and are otherwise as at 1 |
 | Hull glow | 1.0 | 0 to 2 |
 | Debris streaks | 1.0 | 0 to 2; scales the spark rate (0 turns the sparks off) |
 | Quality | Medium | Low (4 layers, 3 tubes, bake 64, 48 sparks, 128 streamers), Medium (6, 4, 96, 96, 256), High (8, 5, 128, 192, 384) |
@@ -884,7 +898,8 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   colour is right; the same pink-white on three of them is the emission of hot hydrogen and nitrogen saturating.
 - **The stored scenarios after all of the above** (`low` profile): `smoke`, `entry-conditions`, `entry-motion`,
   `entry-flight` and `launched-design` ran with every expectation met, and again, with `large-craft`, after the
-  change to the column's outline below.
+  change to the column's outline below, and once more, with `trail-length`, after the change to the trail-length
+  setting.
 - **The large craft from the repository's own files** (`large-craft.json`; `low` profile, night side, 60 km and
   7 km/s, each craft launched from its design and held tail first, at 45 degrees of pitch and broadside, seen from
   the side). Run in an instance deployed from `tests/game/vehicles` with no mod but this one. `flexo-1i`: 428
@@ -913,9 +928,8 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
     hull the picture is a third as bright as at 1, where `flexo-1i` loses a sixth. The column's brightness runs
     along each streamline's own length, so half the length brings the bright part twice as close to where the
     streamline starts, and on this craft at this attitude the streamlines start along a slant 108 m deep (three
-    major semi-axes): the bright part of many of them now lies inside the craft's own length. Not changed: it
-    wants the setting's values below 1 to cut the wake short rather than squeeze it, which needs one more value
-    in the push constants (in the list below).
+    major semi-axes): the bright part of many of them now lies inside the craft's own length. Fixed: "The
+    trail-length setting below 1", below.
   - At the fade the sparks keep their full rate down to a brightness of 0.1, by when the glow is faint: at 35 km
     and 2950 m/s they are the most prominent thing in the picture. Left as it is (a matter of taste; in the list
     below).
@@ -936,6 +950,28 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   shader alternating gave +0.75, +0.28 and +0.30 W in one run and +0.4, -1.0 and +1.5 W in another, so the
   measurement does not resolve it; from the earlier test of the lattice (2.4 times the vertex work for 0.2 to
   0.3 W) the two extra points should cost under 0.1 W.
+- **The trail-length setting below 1** (2; `low` profile, night side, 60 km and 7 km/s held, sparks off; the same
+  frozen frames with two shaders swapped by `shader.reload`: the one that cuts the trail and one that reads the
+  cut as none, which squeezes the trail as before). The station at 30 degrees of pitch and 20 of roll from
+  150/20/3, 90/10/3 and 90/10/8 (azimuth, elevation, radii), `flexo-1i` at 40 degrees and the launcher at 25
+  degrees of pitch and 30 of roll from 140/20/2.5 and 90/10/5, at settings of 1, 0.5 and 0.25, and both of the
+  latter at 2; the launcher at 0.1 and 0 as well.
+
+  - At 0.5 and 0.25 the squeezed trail is a thin, dim column and the cut one is the trail of setting 1 ended
+    sooner, bright next to the hull and fading out softly at the cut on all three craft. Mean level of the whole
+    picture, of 255, at 1, at 0.5 squeezed and cut, at 0.25 squeezed and cut: the station from 150/20/3 28.4,
+    16.6 and 20.9, 13.7 and 17.1; `flexo-1i` from 140/20/2.5 48.0, 29.9 and 42.4, 18.3 and 33.6; the launcher
+    from 140/20/2.5 39.5, 24.9 and 38.1, 15.8 and 28.7.
+  - At 1 and at 2 the two shaders give the same picture: on the launcher from one camera not a pixel differs,
+    and in the other views between 70 and 1561 of two million pixels differ, by 1 or 2 levels of 255 for all but
+    a few and by 8 at most. In the two views mapped (the station and `flexo-1i` from the side) those pixels lie
+    along the planet's limb, where the game's own picture differs from shot to shot, and not in the glow. So
+    the look at the default setting is what it was.
+  - At 0.1 the streamers are shorter than they are wide and show as short dashes across the flow, as they did
+    before the change (then as thin slanted lines). At 0 nothing trails and the hull's own glow is all there is.
+  - `tests/game/scenarios/trail-length.json` holds the launcher at this condition and reads the state at 1, 0.5,
+    0.25 and 2: wake 176, 88, 44 and 352 m long, streamers 19.8, 9.9, 4.9 and 39.5 m, cut 0, 0.5, 0.75 and 0.
+  - Not looked at: the `high` profile, daylight, other bodies, quality Low and High, a craft slowing down.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -989,10 +1025,7 @@ Seen in those pictures and not yet acted on:
   a flat salmon curtain. A vehicle parked in orbit stays in `fallingstar.state` with `secondsSinceNeeded` 0.
   Not looked at by that pass: a kitten on EVA, the fade on the two large craft, and a craft slowing down on its
   own.
-- From the third independent pass. `trailLength` 0.5 leaves a sprawling craft at a steep angle little wake (the
-  station at 30 degrees of pitch and 20 of roll: a third of the brightness next to the hull); the cure is for
-  values below 1 to cut the wake short instead of squeezing its brightness toward the hull. At the fade the
-  sparks outlast the glow: full rate at a brightness of 0.1. On the station the upper boom and the upstream
+- From the third independent pass. At the fade the sparks outlast the glow: full rate at a brightness of 0.1. On the station the upper boom and the upstream
   modules trail little glow and the column hangs below the boom, and on `flexo-1i` there is a dark stretch
   between the front module and the next: those surfaces are sheltered by other parts. The white root of the
   launcher's wake swells and shrinks fourfold in area between consecutive frames, which is the motion asked for.

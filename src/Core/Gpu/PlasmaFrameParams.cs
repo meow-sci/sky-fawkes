@@ -60,15 +60,23 @@ public struct PlasmaFrameParams
     /// <summary>How far upstream of <see cref="WakeStation"/> that plane crosses the flow axis (m, &gt;= 0).</summary>
     public float WakeRise;
 
-    /// <summary>Length of the longest wake wisps.</summary>
+    /// <summary>Length of the longest wake wisps, as drawn: after <see cref="TrailCut"/>.</summary>
     public float WakeLength;
+
+    /// <summary>
+    /// 0..1: the share of its length that the trail-length setting cuts off the wake and the streamers. A setting
+    /// below 1 ends the trail sooner and leaves what remains as it is at 1: the shader lays the brightness and the
+    /// shape out over the whole length, <c>length / (1 - TrailCut)</c>, and draws the first part of it. 0 at a
+    /// setting of 1 or more, which stretches the trail instead.
+    /// </summary>
+    public float TrailCut;
 
     /// <summary>Nested wake tubes; 0 disables the wake.</summary>
     public int WakeTubes;
 
     // Streamers (the gas leaving the hull's sheltered surfaces).
 
-    /// <summary>Length of the longest streamers.</summary>
+    /// <summary>Length of the longest streamers, as drawn: after <see cref="TrailCut"/>.</summary>
     public float StreamerLength;
 
     /// <summary>Streamer instances to draw at most, each reading one root of the mesh; 0 disables the streamers.</summary>
@@ -96,9 +104,6 @@ public struct PlasmaFrameParams
 
     /// <summary>0..1: strength of the streak pattern (already reduced for rarefied flow).</summary>
     public float StreakContrast;
-
-    /// <summary>Width of the wake neck relative to the body's cross-section.</summary>
-    public float NeckRatio;
 
     /// <summary>0..255: decorrelates the noise between vehicles.</summary>
     public int Seed;

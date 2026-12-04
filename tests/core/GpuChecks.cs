@@ -79,23 +79,24 @@ public static class GpuChecks
         checks.Check(PlasmaPacking.PackTune(5, 0f, 0f, 0f, 0) == 5u, "layers in bits 0-3");
         checks.Check(PlasmaPacking.PackTune(2, 1f, 0f, 0f, 0) == (2u | (63u << 4)), "raggedness in bits 4-9");
         checks.Check(PlasmaPacking.PackTune(2, 0f, 1f, 0f, 0) == (2u | (63u << 10)), "contrast in bits 10-15");
-        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 1.575f, 0) == (2u | (63u << 16)), "neck in bits 16-21");
-        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 0.55f, 0) == (2u | (22u << 16)), "neck in steps of 0.025");
-        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 0f, 255) == (2u | (255u << 22)), "seed in bits 22-29");
-        checks.Check((PlasmaPacking.PackTune(15, 1f, 1f, 1.575f, 255) >> 30) == 0u, "bits 30-31 unused");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 1f, 0) == (2u | (255u << 16)), "share of the trail cut off in bits 16-23");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 0.5f, 0) == (2u | (128u << 16)), "trail cut in steps of 1/255");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 0f, 255) == (2u | (255u << 24)), "seed in bits 24-31");
+        checks.Check(PlasmaPacking.PackTune(15, 1f, 1f, 1f, 255) == uint.MaxValue, "every bit of the word is in use");
         checks.Check((PlasmaPacking.PackTune(0, 0f, 0f, 0f, 0) & 15u) == 2u && (PlasmaPacking.PackTune(99, 0f, 0f, 0f, 0) & 15u) == 15u, "layers clamped to 2..15");
         checks.Check(PlasmaPacking.PackTune(4, float.NaN, -1f, float.PositiveInfinity, 256) == 4u, "invalid fields pack as 0, seed wraps");
+        checks.Check(PlasmaPacking.PackTune(2, 0f, 0f, 7f, 0) == (2u | (255u << 16)) && PlasmaPacking.PackTune(2, 0f, 0f, -3f, 0) == 2u, "trail cut clamped to 0..1");
 
         bool roundTrip = true;
         for (int layers = 2; layers <= 15; layers++)
         {
             for (int k = 0; k <= 20; k++)
             {
-                float r = k / 20f, c = 1f - k / 20f, neck = k * 0.075f;
+                float r = k / 20f, c = 1f - k / 20f, cut = k / 20f;
                 int seed = (k * 37 + layers) & 255;
-                var tune = PlasmaPacking.UnpackTune(PlasmaPacking.PackTune(layers, r, c, neck, seed));
+                var tune = PlasmaPacking.UnpackTune(PlasmaPacking.PackTune(layers, r, c, cut, seed));
                 roundTrip &= tune.Layers == layers && MathF.Abs(tune.Raggedness - r) <= 0.5f / 63f + 1e-6f &&
-                             MathF.Abs(tune.Contrast - c) <= 0.5f / 63f + 1e-6f && MathF.Abs(tune.NeckRatio - neck) <= 0.0125f + 1e-6f && tune.Seed == seed;
+                             MathF.Abs(tune.Contrast - c) <= 0.5f / 63f + 1e-6f && MathF.Abs(tune.TrailCut - cut) <= 0.5f / 255f + 1e-6f && tune.Seed == seed;
             }
         }
 
@@ -126,7 +127,7 @@ public static class GpuChecks
             HullRadiance = new Vector3(1f, 0.21f, 0f),
             Raggedness = 0.45f,
             StreakContrast = 0.6f,
-            NeckRatio = 0.55f,
+            TrailCut = 0.4f,
             Seed = 9,
             SparkRate = 0.35f,
             SparkCount = 64,
@@ -145,8 +146,8 @@ public static class GpuChecks
         checks.Check(Near(PlasmaPacking.UnpackRadiance(sheath.Shock), frame.ShockRadiance * 2f) && Near(PlasmaPacking.UnpackRadiance(sheath.Wake), frame.WakeRadiance * 2f) &&
                      Near(PlasmaPacking.UnpackRadiance(sheath.Hull), frame.HullRadiance * 2f), "radiance scaled by the brightness factor");
         var sheathTune = PlasmaPacking.UnpackTune(sheath.Tune);
-        checks.Check(sheathTune.Layers == 6 && sheathTune.Seed == 9 && MathF.Abs(sheathTune.NeckRatio - 0.55f) < 1e-6f && MathF.Abs(sheathTune.Contrast - 0.6f) < 0.01f,
-            "sheath tuning: layer count, seed, neck, contrast");
+        checks.Check(sheathTune.Layers == 6 && sheathTune.Seed == 9 && MathF.Abs(sheathTune.TrailCut - 0.4f) < 1e-6f && MathF.Abs(sheathTune.Contrast - 0.6f) < 0.01f,
+            "sheath tuning: layer count, seed, trail cut, contrast");
 
         PlasmaPush wake = PlasmaPushBuilder.Wake(frame, matrix, camera, 1f, 4);
         checks.Check(wake.FlowTrail.W == 41f, "wake FlowTrail.W is the wake length");
@@ -201,8 +202,8 @@ public static class GpuChecks
         float streamerAcross = MathF.Sqrt(2.05f * 1.6f);
         checks.Check(Near(PlasmaPacking.UnpackRadiance(streamers.Wake), frame.WakeRadiance * (2f * 0.5f / (PlasmaPushBuilder.StreamerWidthShare * streamerAcross))),
             "streamers: wake radiance scaled by the brightness factor and by the root half-width over its share of the wake's width");
-        checks.Check(streamers.Hull == 0u && PlasmaPacking.UnpackTune(streamers.Tune).Seed == 9 && MathF.Abs(PlasmaPacking.UnpackTune(streamers.Tune).NeckRatio - 0.55f) < 1e-6f,
-            "streamers: no hull colour; seed and neck in the tuning bits");
+        checks.Check(streamers.Hull == 0u && PlasmaPacking.UnpackTune(streamers.Tune).Seed == 9 && MathF.Abs(PlasmaPacking.UnpackTune(streamers.Tune).TrailCut - 0.4f) < 1e-6f,
+            "streamers: no hull colour; seed and trail cut in the tuning bits");
         PlasmaPush thin = PlasmaPushBuilder.Streamers(frame, matrix, camera, 1f, 0.01f);
         PlasmaPush thick = PlasmaPushBuilder.Streamers(frame, matrix, camera, 1f, 50f);
         checks.Check(Near(PlasmaPacking.UnpackRadiance(thin.Wake), frame.WakeRadiance * PlasmaPushBuilder.StreamerThinnest)

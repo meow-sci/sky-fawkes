@@ -61,8 +61,10 @@ internal sealed partial class ReentryRuntime
                 // The wake column: its cross-section's semi-axes (m), where along the flow no wake starts behind (m
                 // from the mesh's centre, downstream positive), the tilt of the plane it leaves the body on (metres
                 // along the flow per metre across, along each axis; 0 flying along an axis of symmetry), how far
-                // upstream of that station the plane passes the centre (m), and how strongly the sheltered side's
-                // streamers are drawn together (1 for a compact hull, 0 for a sprawling craft).
+                // upstream of that station the plane passes the centre (m), how strongly the sheltered side's
+                // streamers are drawn together (1 for a compact hull, 0 for a sprawling craft), the length of the
+                // longest wisps as drawn (m) and the share of the trail that a trail-length setting below 1 cuts
+                // off (0 at 1 or more; the streamers' length below is cut by the same share).
                 ["wake"] = new JsonObject
                 {
                     ["major"] = Number(d.WakeMajor, 3),
@@ -72,6 +74,8 @@ internal sealed partial class ReentryRuntime
                     ["slopeMinor"] = Number(d.WakeSlopeMinor, 4),
                     ["rise"] = Number(d.WakeRise, 3),
                     ["gather"] = Number(d.Gather, 4),
+                    ["length"] = Number(d.WakeLength, 2),
+                    ["cut"] = Number(d.TrailCut, 4),
                 },
                 // The streamers: roots submitted at most (those on surfaces facing upstream shed nothing), their mean
                 // spacing on the hull (m) and the length of the longest (m).

@@ -121,7 +121,7 @@ public static class PlasmaPushBuilder
         push.Shock = PlasmaPacking.PackRadiance(frame.ShockRadiance * scale);
         push.Wake = PlasmaPacking.PackRadiance(frame.WakeRadiance * scale);
         push.Hull = PlasmaPacking.PackRadiance(frame.HullRadiance * scale);
-        push.Tune = PlasmaPacking.PackTune(layers, frame.Raggedness, frame.StreakContrast, frame.NeckRatio, frame.Seed);
+        push.Tune = PlasmaPacking.PackTune(layers, frame.Raggedness, frame.StreakContrast, frame.TrailCut, frame.Seed);
         return push;
     }
 }

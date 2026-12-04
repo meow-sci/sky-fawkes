@@ -13,13 +13,13 @@
 //
 //   uModelToClip   mesh frame -> clip space
 //   uCamPhase      xyz camera position (mesh frame, m); w animation phase
-//   uFlowTrail     xyz downstream flow direction (unit); w length of the longest streamers (m)
+//   uFlowTrail     xyz downstream flow direction (unit); w length of the longest streamers as drawn (m)
 //   uBody          x major semi-axis of the wake column (m): the length scale of the closing-in
 //                  y half-width of a streamer where it leaves the hull (m)
 //                  z height of the root above the surface (m)
 //                  w how strongly the streamers close in on the flow axis (0..1), as the sheath's
 //   uPacked        x shock-layer radiance (the root)   y wake radiance (the rest), already scaled for the
-//                  thickness of gas one streamer stands for   w tuning bits (contrast, neck, seed)
+//                  thickness of gas one streamer stands for   w tuning bits (contrast, trail cut, seed)
 //
 // Draw FS_STREAMER_VERTEX_COUNT vertices per instance, one instance per root. The four vertex attributes are the
 // sheath's, bound at instance rate: each instance reads one root, a point of the hull's surface appended after the
@@ -53,7 +53,7 @@ const float FS_STREAMER_FAR = 2.8;          // ... close in less, and beyond thi
 
 // Brightness.
 const float FS_STREAMER_GAIN = 0.11;        // radiance of one streamer's root over the wake radiance
-const float FS_STREAMER_RISE = 0.22;        // share of the strip over which it comes up from nothing
+const float FS_STREAMER_RISE = 0.22;        // share of the whole streamer over which it comes up from nothing
 const float FS_STREAMER_DECAY = 3.0;        // exp(-this * t): hot where it leaves, a long faint tail
 const float FS_STREAMER_END_ON = 0.55;      // looking along the flow, brightness grows up to 1 / this
 const float FS_STREAMER_BRIGHTEST = 2.4;    // the most the vertex stage hands on (1.3 / END_ON)
@@ -114,7 +114,6 @@ FsStreamerResult fsStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     float major = max(uBody.x, 1.0e-3);
     float rootWidth = max(uBody.y, 1.0e-4);
     float gather = clamp(uBody.w, 0.0, 1.0);
-    float neck = fsTuneNeck();
     float time = fsSlowClock();
 
     uint h = fsScramble(uint(instanceIndex) * FS_STREAMER_SLOT_SALT + uint(fsTuneSeed()));
@@ -130,7 +129,11 @@ FsStreamerResult fsStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     // Two triangles per quad: (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1) in (across, along).
     int du = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;
     int dv = (corner == 2 || corner == 3 || corner == 5) ? 1 : 0;
-    float t = float(quad + dv) / float(FS_STREAMER_SEGMENTS);
+    // The strip covers the streamer as it is drawn: `drawn` of the length in uFlowTrail.w. t and u are the
+    // point's place on the whole streamer, which a trail cut short (fsTuneKept) stops before the tip.
+    float strip = float(quad + dv) / float(FS_STREAMER_SEGMENTS);
+    float drawn = pow(strip, FS_STREAMER_CROWD);
+    float t = strip * pow(fsTuneKept(), 1.0 / FS_STREAMER_CROWD);
     float u = pow(t, FS_STREAMER_CROWD);
 
     vec3 e1;
@@ -147,13 +150,13 @@ FsStreamerResult fsStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     // Length: every streamer has its own, and tongues of neighbouring streamers lick out and fall back together.
     float tongue = fsNoise3(vec3(place * 2.3 + 5.0, time * 3.0 + own * 7.0));
     float reach = mix(FS_STREAMER_SHORT, 1.0, longness * longness) * mix(0.7, 1.1, tongue) * mix(0.55, 1.0, sqrt(leaving));
-    float run = max(uFlowTrail.w, 0.0) * reach * u;
+    float run = max(uFlowTrail.w, 0.0) * reach * drawn;
     float x = run / major;
 
     // Behind a compact body the flow closes in on the axis, as the wake column does; what leaves a part standing
     // well away from the axis goes straight back.
     float closing = gather * (1.0 - smoothstep(FS_STREAMER_NEAR, FS_STREAMER_FAR, fromAxis));
-    float width = mix(1.0, fsWakeWidth(x, neck) / fsWakeWidth(0.0, neck), closing);
+    float width = mix(1.0, fsWakeWidth(x) / fsWakeWidth(0.0), closing);
     // It wanders: a wave running downstream that neighbours share, growing toward the tip.
     vec2 wander = vec2(
         fsNoise3(vec3(place * 1.9 + 3.0, x * 0.9 - time * 2.2)) - 0.5,
@@ -217,7 +220,8 @@ vec4 fsStreamerFragment(vec4 ribbon, vec4 lane)
     // Soft across; along, it comes up at once where it leaves the hull and dies away slowly. The root burns
     // steadily; the surges build up downstream.
     float soft = 1.0 - across * across;
-    float trail = smoothstep(0.0, FS_STREAMER_RISE, t) * exp(-FS_STREAMER_DECAY * t) * (1.0 - t);
+    float trail = smoothstep(0.0, FS_STREAMER_RISE, t) * exp(-FS_STREAMER_DECAY * t)
+        * fsTrailDim(t, pow(fsTuneKept(), 1.0 / FS_STREAMER_CROWD));
     trail *= mix(1.0, mix(0.45, 1.6, surge), smoothstep(0.05, 0.4, t));
 
     // Colour, as the wake column's: the shock colour at the wake's luminance, relaxing, then deepening.

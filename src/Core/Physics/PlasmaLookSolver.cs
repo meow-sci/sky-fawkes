@@ -31,8 +31,8 @@ public static class PlasmaLookSolver
 
     /// <summary>
     /// Fills the appearance and geometric fields of <paramref name="frame"/>: ReferenceRadius, FrontExtent, Standoff,
-    /// WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, StreamerLength, ShockRadiance,
-    /// WakeRadiance, HullRadiance, Raggedness, StreakContrast, NeckRatio and SparkRate. FlowDirection, Phase,
+    /// WakeMajor, WakeMinor, WakeAngle, WakeStation, WakeLength, StreamerLength, TrailCut, ShockRadiance,
+    /// WakeRadiance, HullRadiance, Raggedness, StreakContrast and SparkRate. FlowDirection, Phase,
     /// SheathLayers, WakeTubes, StreamerCount, SparkCount and Seed are left to the caller.
     /// </summary>
     /// <param name="state">Entry state of this frame.</param>
@@ -107,7 +107,9 @@ public static class PlasmaLookSolver
         // A long hull seen side-on is wide, but the gas behind it closes in over its thickness: the mean of the two.
         float across = MathF.Sqrt(major * minor);
         frame.StreamerLength = across * (LookTuning.StreamerLengthBase + LookTuning.StreamerLengthPerBrightness * brightness) * trail;
-        frame.NeckRatio = LookTuning.NeckRatio;
+        // Above 1 the setting stretches the trail. Below 1 it ends the trail sooner and squeezes nothing: the two
+        // lengths above are what is drawn, and the shader lays the look out over the length they have at 1.
+        frame.TrailCut = 1f - MathF.Min(trail, 1f);
 
         // Hull incandescence from the lagged wall temperature.
         float hullLevel = (float)Blackbody.Compress(Blackbody.SceneLuminance(wall)) * hullGlow;
