@@ -12,17 +12,23 @@ namespace FallingStar.Geometry;
 /// <param name="MinorRadius">Minor semi-axis of that cross-section (&gt;= 1e-3, &lt;= MajorRadius).</param>
 /// <param name="MajorAngle">Angle of the major axis from the <see cref="FlowFrame"/> e1 toward e2, radians in
 /// (-pi/2, pi/2]; the axis direction is e1 cos + e2 sin.</param>
-/// <param name="WakeStation">Position along the flow (from the centre) where the wake leaves the body: the most
-/// downstream vertex among those outside 0.9 of the wake's cross-section, which is the MajorRadius x MinorRadius
-/// ellipse shrunk by <see cref="WakeScale"/>.</param>
+/// <param name="WakeStation">Position along the flow (from the centre) behind which no wake starts: the most
+/// downstream vertex among those at the rim of the wake's cross-section, which is the MajorRadius x MinorRadius
+/// ellipse shrunk by <see cref="WakeScale"/>. A vertex counts in full outside 0.9 of that cross-section and not at
+/// all inside 0.54 of it; in between it counts as if it lay upstream by a share of the body's length, so the
+/// station follows a turning body without a jump.</param>
 /// <param name="WakeSlopeMajor">Tilt of the body's sheltered side, which the wake leaves all along: metres along
 /// the flow per metre across it in the direction of the major axis. 0 for a body flying along an axis of symmetry,
 /// about the cotangent of the angle between a slender body and the flow otherwise; the slope's magnitude is at
-/// most <see cref="MaxWakeSlope"/>.</param>
+/// most <see cref="MaxWakeSlope"/>. It is the least-squares plane through every surface that faces downstream,
+/// weighted by its area, its facing and its openness downstream: sums over the whole mesh, so it too follows a
+/// turning body steadily.</param>
 /// <param name="WakeSlopeMinor">The same in the direction of the minor axis (e2 cos - e1 sin).</param>
 /// <param name="WakeRise">How far upstream of <see cref="WakeStation"/> the plane with those slopes crosses the
 /// flow axis through the centre (&gt;= 0, metres). The wake leaves the body on that plane, and nowhere behind
-/// WakeStation.</param>
+/// WakeStation. The plane lies upstream of the fitted one by the spread of the sheltered surfaces about
+/// it: on the sheltered side of a hull, and in the hollow of a craft whose sheltered side is not flat (a cross, a
+/// V), whose trailing parts then stand inside the wake instead of leaving a gap in front of it.</param>
 /// <param name="FrontalArea">Exposed projected area facing the flow (square metres).</param>
 /// <param name="Bluntness">Area-and-exposure-weighted mean of the facing cosine over the windward surface:
 /// about 2/3 for a sphere, near 1 for a flat face square to the flow, small for a sharp cone or an edge-on
@@ -90,8 +96,13 @@ public static class FlowFootprintCalculator
     private const float MinRadius = 1.0e-3f;
     private const float WakeRadiusFraction = 0.9f;
 
-    /// <summary>Cells along each side of the grid that samples the body's sheltered side.</summary>
-    private const int LeeCells = 8;
+    /// <summary>The share of the wake's rim (<see cref="WakeRadiusFraction"/> of its cross-section) inside which a
+    /// vertex has no say in where the wake station is.</summary>
+    private const float WakeRimInner = 0.6f;
+
+    /// <summary>How far upstream of the plane fitted to the sheltered surfaces the wake starts, in spreads (standard
+    /// deviations) of those surfaces about that plane.</summary>
+    private const float LeeDepth = 1f;
 
     /// <summary>Pull of the sheltered side's slope toward level, as a spread of that fraction of the major radius:
     /// a body with no width in one direction has no slope in it.</summary>
@@ -128,6 +139,9 @@ public static class FlowFootprintCalculator
         float front = 0f, back = 0f, crossSq = 0f;
         double sxx = 0.0, syy = 0.0, sxy = 0.0;
         double facing = 0.0, facingSq = 0.0;
+        // Sums over the sheltered surfaces (those that face downstream), for the plane through them.
+        double lee = 0.0, leeX = 0.0, leeY = 0.0, leeA = 0.0;
+        double leeXX = 0.0, leeYY = 0.0, leeXY = 0.0, leeXA = 0.0, leeYA = 0.0, leeAA = 0.0;
         for (int i = 0; i < positions.Length; i++)
         {
             Vector3 relative = positions[i] - center;
@@ -157,6 +171,32 @@ public static class FlowFootprintCalculator
                 facing += weight * c;
                 facingSq += weight * c * c;
             }
+
+            float away = Vector3.Dot(normals[i], flow);
+            if (away > 0f && float.IsFinite(along))
+            {
+                // Openness toward downstream: the bytes of the opposite signs.
+                float open = 1f;
+                if (exposure is not null)
+                {
+                    int o = 3 * i;
+                    open = (square.X * (pickX ? exposure.Negative[o] : exposure.Positive[o]) +
+                            square.Y * (pickY ? exposure.Negative[o + 1] : exposure.Positive[o + 1]) +
+                            square.Z * (pickZ ? exposure.Negative[o + 2] : exposure.Positive[o + 2])) / 255f;
+                }
+
+                double weight = (double)areas[i] * away * open;
+                lee += weight;
+                leeX += weight * x;
+                leeY += weight * y;
+                leeA += weight * along;
+                leeXX += weight * x * x;
+                leeYY += weight * y * y;
+                leeXY += weight * x * y;
+                leeXA += weight * x * along;
+                leeYA += weight * y * along;
+                leeAA += weight * along * along;
+            }
         }
 
         // Principal direction of the cross-section from the unweighted second moments.
@@ -182,92 +222,67 @@ public static class FlowFootprintCalculator
         float frontalArea = facing > 1.0e-12 ? (float)facing : 0f;
         float wakeLimit = WakeRadiusFraction * FlowFootprint.WakeScaleFor(frontalArea, MathF.Max(major, MinRadius), MathF.Max(minor, MinRadius));
         float limitMajor = MathF.Max(wakeLimit * major, 1.0e-6f), limitMinor = MathF.Max(wakeLimit * minor, 1.0e-6f);
-        // The sheltered side: the most downstream vertex in each cell of a grid over the cross-section, and the plane
-        // through those (least squares, in the flow frame). A body flying at an angle has that side on a slant.
-        Span<float> cellAlong = stackalloc float[LeeCells * LeeCells];
-        Span<float> cellX = stackalloc float[LeeCells * LeeCells];
-        Span<float> cellY = stackalloc float[LeeCells * LeeCells];
-        cellAlong.Fill(float.NegativeInfinity);
-        float cellsPerMajor = 0.5f * LeeCells / MathF.Max(major, MinRadius), cellsPerMinor = 0.5f * LeeCells / MathF.Max(minor, MinRadius);
-        for (int i = 0; i < positions.Length; i++)
-        {
-            Vector3 relative = positions[i] - center;
-            float x = Vector3.Dot(relative, e1);
-            float y = Vector3.Dot(relative, e2);
-            float along = Vector3.Dot(relative, flow);
-            if (!float.IsFinite(along)) continue;
-            int iu = Math.Clamp((int)((x * cos + y * sin) * cellsPerMajor + 0.5f * LeeCells), 0, LeeCells - 1);
-            int iv = Math.Clamp((int)((y * cos - x * sin) * cellsPerMinor + 0.5f * LeeCells), 0, LeeCells - 1);
-            int cell = iv * LeeCells + iu;
-            if (along > cellAlong[cell])
-            {
-                cellAlong[cell] = along;
-                cellX[cell] = x;
-                cellY[cell] = y;
-            }
-        }
-
-        int cells = 0;
-        double meanX = 0.0, meanY = 0.0, meanAlong = 0.0;
-        for (int c = 0; c < cellAlong.Length; c++)
-        {
-            if (float.IsNegativeInfinity(cellAlong[c])) continue;
-            cells++;
-            meanX += cellX[c];
-            meanY += cellY[c];
-            meanAlong += cellAlong[c];
-        }
-
+        // The sheltered side: the plane through every surface that faces downstream (least squares, in the flow
+        // frame). A body flying at an angle has that side on a slant. Sums over the mesh with weights that change
+        // steadily as the body turns; an earlier version fitted the most downstream vertex of each cell of a grid,
+        // and a vertex changing cells moved the plane by metres from one half degree to the next.
         float slope1 = 0f, slope2 = 0f;
-        if (cells >= 3)
+        float planeStation = float.NaN;
+        if (lee > 1.0e-12 && double.IsFinite(lee))
         {
-            meanX /= cells;
-            meanY /= cells;
-            meanAlong /= cells;
-            double lxx = 0.0, lyy = 0.0, lxy = 0.0, lxa = 0.0, lya = 0.0;
-            for (int c = 0; c < cellAlong.Length; c++)
-            {
-                if (float.IsNegativeInfinity(cellAlong[c])) continue;
-                double dx = cellX[c] - meanX, dy = cellY[c] - meanY, da = cellAlong[c] - meanAlong;
-                lxx += dx * dx;
-                lyy += dy * dy;
-                lxy += dx * dy;
-                lxa += dx * da;
-                lya += dy * da;
-            }
-
+            double meanX = leeX / lee, meanY = leeY / lee, meanAlong = leeA / lee;
+            double cxx = Math.Max(leeXX / lee - meanX * meanX, 0.0), cyy = Math.Max(leeYY / lee - meanY * meanY, 0.0);
+            double cxy = leeXY / lee - meanX * meanY;
+            double cxa = leeXA / lee - meanX * meanAlong, cya = leeYA / lee - meanY * meanAlong;
+            double caa = Math.Max(leeAA / lee - meanAlong * meanAlong, 0.0);
             double spread = LeeRidge * MathF.Max(MathF.Max(major, minor), MinRadius);
-            double ridge = cells * spread * spread;
-            lxx += ridge;
-            lyy += ridge;
-            double determinant = lxx * lyy - lxy * lxy;
+            double rxx = cxx + spread * spread, ryy = cyy + spread * spread;
+            double determinant = rxx * ryy - cxy * cxy;
+            double g1 = 0.0, g2 = 0.0;
             if (determinant > 0.0 && double.IsFinite(determinant))
             {
-                double g1 = (lxa * lyy - lya * lxy) / determinant, g2 = (lya * lxx - lxa * lxy) / determinant;
+                g1 = (cxa * ryy - cya * cxy) / determinant;
+                g2 = (cya * rxx - cxa * cxy) / determinant;
                 double steepness = Math.Sqrt(g1 * g1 + g2 * g2);
-                if (double.IsFinite(steepness))
+                if (!double.IsFinite(steepness))
                 {
-                    double keep = steepness > FlowFootprint.MaxWakeSlope ? FlowFootprint.MaxWakeSlope / steepness : 1.0;
-                    slope1 = (float)(g1 * keep);
-                    slope2 = (float)(g2 * keep);
+                    g1 = 0.0;
+                    g2 = 0.0;
                 }
+                else if (steepness > FlowFootprint.MaxWakeSlope)
+                {
+                    g1 *= FlowFootprint.MaxWakeSlope / steepness;
+                    g2 *= FlowFootprint.MaxWakeSlope / steepness;
+                }
+            }
+
+            // How far the sheltered surfaces lie from that plane, as a spread.
+            double residual = caa - 2.0 * (g1 * cxa + g2 * cya) + g1 * g1 * cxx + 2.0 * g1 * g2 * cxy + g2 * g2 * cyy;
+            double depth = Math.Sqrt(Math.Max(residual, 0.0));
+            double station = meanAlong - g1 * meanX - g2 * meanY - LeeDepth * depth;
+            if (double.IsFinite(station))
+            {
+                slope1 = (float)g1;
+                slope2 = (float)g2;
+                planeStation = (float)station;
             }
         }
 
-        // The wake station, and the same measured from the slanted plane: where that plane has to pass the centre
-        // to touch the rearmost of those vertices.
-        float wakeStation = float.NegativeInfinity, planeStation = float.NegativeInfinity;
+        // The wake station: the rearmost of the vertices at the rim of the wake's cross-section.
+        float wakeStation = float.NegativeInfinity;
+        float length = front + back;
         for (int i = 0; i < positions.Length; i++)
         {
             Vector3 relative = positions[i] - center;
             float x = Vector3.Dot(relative, e1);
             float y = Vector3.Dot(relative, e2);
             float u = (x * cos + y * sin) / limitMajor, v = (y * cos - x * sin) / limitMinor;
-            if (u * u + v * v >= 1f)
+            float radiusSq = u * u + v * v;
+            if (radiusSq > WakeRimInner * WakeRimInner)
             {
-                float along = Vector3.Dot(relative, flow);
-                wakeStation = MathF.Max(wakeStation, along);
-                planeStation = MathF.Max(planeStation, along - slope1 * x - slope2 * y);
+                float share = MathF.Min((MathF.Sqrt(radiusSq) - WakeRimInner) / (1f - WakeRimInner), 1f);
+                float along = Vector3.Dot(relative, flow) - (1f - share) * length;
+                if (along > wakeStation) wakeStation = along;
             }
         }
 

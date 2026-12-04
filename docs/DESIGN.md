@@ -93,13 +93,22 @@ gradient (white root, coloured body, faint tail) even when its radiance is far a
 Toward its tips the wake keeps its hue and gains saturation, so it is whitest where it is brightest.
 
 *Where the wake starts.* Flying along its axis a hull ends at its base, and the wake starts on the plane across the
-flow at the *wake station*: the most downstream vertex among those near the outline (outside 0.9 of the wake's
-ellipse). Flying at an angle the same hull has its sheltered side on a slant, and a wake that started on one plane
-across the flow would hang off the downstream tip with empty space between it and the rest of the hull. So the
-footprint also measures that slant: the most downstream vertex in each cell of an 8 x 8 grid over the cross-section,
-and the least-squares plane through those (pulled slightly toward level, so a body with no width in a direction has
-no slope in it; slope at most 4). The plane is moved downstream until it touches the vertices near the outline. Each
-streamline of the wake starts on that plane at its own place across the flow, and never behind the wake station;
+flow at the *wake station*: the most downstream vertex among those near the outline of the wake's ellipse. A vertex
+outside 0.9 of the ellipse counts in full and one inside 0.54 of it not at all; between the two it counts as if it
+lay upstream by a share of the body's length, so that a part swinging out toward the outline as the craft turns
+takes the station with it gradually. Flying at an angle the same hull has its sheltered side on a slant, and a wake
+that started on one plane across the flow would hang off the downstream tip with empty space between it and the
+rest of the hull. So the footprint also measures that slant: the least-squares plane through every surface that
+faces downstream, each weighted by its area, by how squarely it faces downstream and by how open it is in that
+direction (pulled slightly toward level, so a body with no width in a direction has no slope in it; slope at most
+4). The wake starts upstream of that plane by the spread of those surfaces about it. On a plain hull the spread is
+small and the start lies on the sheltered side. On a craft whose sheltered side is not one surface (a station's
+booms and modules) it is metres, and the start lies in the hollow between the parts, which then stand in the wake
+instead of in front of a gap. Both the plane and the spread are sums over the whole mesh, so they follow a turning
+craft steadily. An earlier version fitted the plane to the rearmost vertex of each cell of an 8 x 8 grid and
+touched it against the vertices outside 0.9 of the ellipse; one vertex changing cells or crossing that line moved
+the start of the station's wake by 36 m between 40 and 41 degrees of pitch. Each
+streamline of the wake starts on the plane at its own place across the flow, and never behind the wake station;
 the outer tubes, which are wider than the body, carry the slant on past the outline. A body flying along an axis
 of symmetry measures a slope of zero and gets the flat start. A streamline never starts upstream of the plane's
 height at the outline it belongs to, so the slant cannot carry the wider tubes forward past the hull. The column
@@ -408,7 +417,8 @@ Body size comes from the frontal area `A` (exposed projected area facing the flo
   stretch the standoff or the lights.
 - The **wake scale** is `clamp(sqrt(A / (π · major · minor)), 0.35, 1)`, with `major` and `minor` the semi-axes of
   the bounding ellipse of the cross-section. The wake column keeps the body's proportions at the size of what
-  actually blocks the flow, and leaves the body at the rearmost vertex outside 0.9 of that column.
+  actually blocks the flow, and leaves the body no further back than the rearmost vertex at the rim of that column
+  (2, "Where the wake starts").
 - The effective nose radius is `R_n = R_ref · clamp((1.5·bluntness)^2.4, 0.08, 3)`: a sphere gives its own radius,
   a blunt heat shield about 2.4 times its base radius (Apollo), a pointed nose a small fraction.
 
@@ -455,13 +465,16 @@ tripled its wake.
   looked like crumpled foil, and no change to the standoff or the shading helped: with the standoff near zero
   the picture was the same, since the facets are the mesh's own and refinement adds vertices but no shape. So
   the builder measures the panel width of what it is given (the mean edge of its triangles, weighted by their
-  area, before refinement) and, above 1 m, smooths the refined mesh: 48 passes, each moving every vertex half
+  area, before refinement) and, above 1.5 m, smooths the refined mesh: 48 passes, each moving every vertex half
   the way to the mean of its neighbours and then 0.526 of the way back out from the mean of the moved ones.
   The second step undoes the shrinkage of the first for shapes much larger than an edge and not for creases, so
   panels round off and the body keeps its size (a 12 m cube keeps its volume within 1 % and its faces within
-  15 cm). The strength rises smoothly from none at 1 m to full at 2.5 m; a mesh below 1 m is left bit for bit
-  as it was, because the skin layer has to stay on the hull it stands for. `fallingstar.state` reports
-  `meshPanel` and `meshRounding`. Rounded, `flexo-1i` bakes in about 120 ms.
+  15 cm). The strength rises smoothly from none at 1.5 m to full at 3.5 m; a mesh below 1.5 m is left bit for
+  bit as it was, because the skin layer has to stay on the hull it stands for. The price of rounding is paid at
+  sharp rims the mesh had right: on plain eight-sided tanks 6 to 20 m across, full strength moves the surface
+  4 to 10 cm on average and pulls the end rims 0.3 m inside, where the visible hull hides the skin layer and
+  the tightest shells. Panels 3.5 m wide are themselves 0.3 m off a round hull, which is where the two errors
+  meet. `fallingstar.state` reports `meshPanel` and `meshRounding`. Rounded, `flexo-1i` bakes in about 120 ms.
 - The finished bake is uploaded on the main thread in the frame hook (`PlasmaRenderer.CreateMesh`) and the old
   GPU mesh is retired through the game's `RetiredResourceQueue`.
 - Each frame `FlowFootprintCalculator.Compute(mesh, flow, exposure)` gives the cross radius, front extent,
@@ -657,7 +670,7 @@ What the mesher showed about its own output, which the effect inherits because i
 - Panels are about an eighth of the vehicle's section wide (0.4 to 0.65 m for these vehicles), far coarser than
   the visible hull. The mod refines edges but cannot add shape the panels do not have. In the game the
   launcher's panels measure 0.92 m by the builder's measure (5.1) and those of the two large craft of 9.1,
-  4.8 to 4.9 m; above 1 m the mod rounds the mesh.
+  4.8 to 4.9 m; above 1.5 m the mod rounds the mesh.
 - A shape thinner than a quarter of a panel becomes a zero-thickness plate (fins, wings); a plate can stop short
   of its free edges (the launcher's fins by 0.35 m, two thirds of a panel).
 - A solid between a quarter and one panel width thick can vanish away from where it joins other parts: a 12 cm
@@ -766,6 +779,18 @@ definitions, meshes and textures as a mod without code (a folder under `.harness
   frame rate shows it instead: uncapped, 40.8 frames a second with the effect against 42.1 without, tail first
   from the side, and 40.3 against 41.9 close and downstream of the broadside station; about 0.8 ms a frame. The
   frame hook's CPU time: 0.011 ms on average. The bake of its mesh takes 260 ms on a worker.
+- **Where the wake starts on a turning craft** (2; `low` profile, night side, 60 km and 7 km/s, held). A second
+  independent pass (below) found the station's column jumping: its start moved 36 m between 40 and 41 degrees of
+  pitch, and stood off below the broadside station behind a dark band at `trailLength` 0.5. With the start
+  measured from all sheltered surfaces: `purrpose-two-2a` at 0, 20, 33, 38, 40, 41, 43, 60 and 90 degrees of
+  pitch from the side, the column starts among the modules at each and moves evenly from one to the next (the
+  reported rise goes 96.6, 94.7, 91.7 m over 40, 41, 43 degrees); broadside at `trailLength` 0.5, 1 and 2 the
+  column is attached at all three; at 90 degrees of yaw seen from above the bright head with a gap behind it is
+  gone; tail first from three quarters downstream the column covers the lower boom it used to start behind. The
+  launcher at 0, 20, 45, 70 and 90 degrees from the side and from three quarters downstream, and `flexo-1i` at
+  0, 20, 30, 35, 60 and 90 from the side, look as they did. On `flexo-1i` in 2 degree steps from 0 to 40 the
+  rise still moves by up to 8 m in a step (26 to 19 to 11 m over the first 4 degrees, 8 to 31 m between 24 and
+  32), without a jump: a far part of a long craft swinging through the rim of the wake's ellipse.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -842,8 +867,8 @@ Seen in those pictures and not yet acted on:
 - Sprawling craft. Two have been run (9.1), both of one user's making. One wake column still serves the whole
   craft, sized to what blocks the flow, so it is narrower than the craft; the streamers carry the parts outside
   it. The root limit puts roots 4 to 6 m apart on them, which is coarse for their smaller modules.
-- Craft between the launcher and those two in size, whose panels are 1 to 2.5 m wide and whose mesh is rounded
-  in part: the skin layer may then sit below the visible hull at sharp rims. None was available.
+- Craft between the launcher and those two in size, whose panels are 1.5 to 3.5 m wide and whose mesh is
+  rounded in part (5.1): at their sharp rims the skin layer may sit below the visible hull. None was available.
 - The streamers in free flight (every run above held the vehicle in place), on a capsule or a winged vehicle,
   with several glowing vehicles in view, and the two large craft at the `high` profile.
 - The motion and the sparks have been judged from stepped pictures of one vehicle in two attitudes (engines

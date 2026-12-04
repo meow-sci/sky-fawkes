@@ -41,6 +41,7 @@ internal sealed partial class ReentryRuntime
         public double Gather;
         public double WakeMajor;
         public double WakeMinor;
+        public double WakeStation;
         public double WakeSlopeMajor;
         public double WakeSlopeMinor;
         public double WakeRise;

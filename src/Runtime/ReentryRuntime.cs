@@ -357,6 +357,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.Gather = frame.Gather;
             _diagnostics.WakeMajor = frame.WakeMajor;
             _diagnostics.WakeMinor = frame.WakeMinor;
+            _diagnostics.WakeStation = frame.WakeStation;
             _diagnostics.WakeSlopeMajor = frame.WakeSlopeMajor;
             _diagnostics.WakeSlopeMinor = frame.WakeSlopeMinor;
             _diagnostics.WakeRise = frame.WakeRise;

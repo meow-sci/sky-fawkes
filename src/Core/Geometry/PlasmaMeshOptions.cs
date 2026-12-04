@@ -67,10 +67,15 @@ public sealed record PlasmaMeshOptions
     /// </summary>
     public const float CoarsestEdge = 1f;
 
-    /// <summary>The panel widths (m) between which <see cref="ForBounds"/> brings rounding in.</summary>
-    public const float RoundFrom = 1f;
+    /// <summary>
+    /// The panel widths (m) between which <see cref="ForBounds"/> brings rounding in. Rounding at full strength
+    /// pulls a sharp rim about 0.3 m inside the mesh it was given (measured on plain eight-sided tanks 6 to 20 m
+    /// across), which hides the glow of a rim that the mesh had right. So it starts well above the stock
+    /// launcher's 0.9 m, and is complete only where the panels themselves are wrong by more than that.
+    /// </summary>
+    public const float RoundFrom = 1.5f;
 
-    public const float RoundFull = 2.5f;
+    public const float RoundFull = 3.5f;
 
     /// <summary>
     /// The options used for a vehicle's aero mesh with the given bounds: refinement scaled to the shape,

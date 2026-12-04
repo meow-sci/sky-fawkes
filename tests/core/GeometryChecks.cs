@@ -700,20 +700,76 @@ public static class GeometryChecks
             float slope = leaning.WakeSlopeMajor * Vector3.Dot(leanMajor, lean) + leaning.WakeSlopeMinor * Vector3.Dot(leanMinor, lean);
             float sideways = leaning.WakeSlopeMajor * Vector3.Dot(leanMajor, Vector3.UnitY) + leaning.WakeSlopeMinor * Vector3.Dot(leanMinor, Vector3.UnitY);
             float expected = 1f / MathF.Tan(radians);
-            checks.Check(MathF.Abs(slope - expected) < 0.12f * MathF.Max(expected, 0.5f) && MathF.Abs(sideways) < 0.05f,
+            // The bar's downstream end face is part of its sheltered side too, and at a small angle a large part of
+            // what the wake sees of it, so the plane through both is a little less steep than the flank alone.
+            checks.Check(slope <= expected + 0.02f && slope > 0.8f * expected && MathF.Abs(sideways) < 0.05f,
                 $"bar at {tilt:F0} degrees to the flow: the wake's start slopes like its sheltered side ({slope:F3}, cot = {expected:F3}; sideways {sideways:F3})");
-            // The plane touches the sheltered side: every vertex is on it or upstream of it, within the plane's fit.
+            // The plane lies on the sheltered side: of the vertices that face downstream, none reaches far behind
+            // the wake's start (the bar is 1 m thick and 6 m long) and on average they are close to it.
             float station = leaning.WakeStation - leaning.WakeRise;
             float worst = float.NegativeInfinity;
+            double gap = 0.0;
+            int sheltered = 0;
             for (int i = 0; i < bar.Positions.Length; i++)
             {
                 Vector3 relative = bar.Positions[i] - bar.Center;
                 float plane = station + leaning.WakeSlopeMajor * Vector3.Dot(relative, leanMajor) + leaning.WakeSlopeMinor * Vector3.Dot(relative, leanMinor);
-                worst = MathF.Max(worst, Vector3.Dot(relative, slanted) - MathF.Min(plane, leaning.WakeStation));
+                float behind = Vector3.Dot(relative, slanted) - MathF.Min(plane, leaning.WakeStation);
+                worst = MathF.Max(worst, behind);
+                if (Vector3.Dot(bar.Normals[i], slanted) > 0.5f)
+                {
+                    gap += MathF.Abs(behind);
+                    sheltered++;
+                }
             }
 
-            checks.Check(leaning.WakeRise >= 0f && worst < 0.35f,
-                $"bar at {tilt:F0} degrees: no part of it reaches more than 0.35 m behind the wake's start (rise {leaning.WakeRise:F3}, worst {worst:F3})");
+            gap /= Math.Max(sheltered, 1);
+            checks.Check(leaning.WakeRise >= 0f && worst < 1.3f && gap < 0.45,
+                $"bar at {tilt:F0} degrees: the wake starts on its sheltered side (rise {leaning.WakeRise:F3}; farthest part behind the start {worst:F3} m, mean distance of the sheltered side {gap:F3} m)");
+        }
+
+        // A craft whose sheltered side is not flat: a long bar with modules, a boom across it and a truss. As it
+        // turns, the wake's start has to follow without a jump (the grid fit this replaced moved it by 8 m in half
+        // a degree), and it has to lie in the hollow, so that no part of the craft is left far behind it.
+        var crossParts = new List<Mesh>
+        {
+            TestShapes.Box(new Vector3(-40f, -2f, -2f), new Vector3(40f, 2f, 2f)),
+            TestShapes.Box(new Vector3(-2f, -2f, -42f), new Vector3(2f, 2f, -2f)),
+            TestShapes.Box(new Vector3(-1f, -15f, -1f), new Vector3(1f, 15f, 1f)),
+            TestShapes.Box(new Vector3(-5f, -5f, -30f), new Vector3(5f, 5f, -22f)),
+        };
+        foreach (float x in new[] { -34f, -18f, 16f, 30f }) crossParts.Add(TestShapes.Box(new Vector3(x - 4f, -4f, -4f), new Vector3(x + 4f, 4f, 4f)));
+        Mesh crossShape = TestShapes.Merge(crossParts.ToArray());
+        PlasmaMeshData cross = PlasmaMeshBuilder.Build(crossShape.Positions, crossShape.Indices, new PlasmaMeshOptions { MaxEdgeLength = 2f });
+        FlowExposure crossExposure = FlowExposureBaker.Bake(cross);
+        foreach (float yaw in new[] { 0f, 20f })
+        {
+            float stepStation = 0f, stepPlane = 0f, stepSlope = 0f, deepest = 0f;
+            bool have = false;
+            float lastStation = 0f, lastPlane = 0f, last1 = 0f, last2 = 0f;
+            for (float pitch = 0f; pitch <= 90.01f; pitch += 0.5f)
+            {
+                float p = pitch * MathF.PI / 180f, y = yaw * MathF.PI / 180f;
+                Vector3 turned = Vector3.Normalize(new Vector3(MathF.Sin(p) * MathF.Cos(y), MathF.Sin(y), -MathF.Cos(p) * MathF.Cos(y)));
+                FlowFootprint f = FlowFootprintCalculator.Compute(cross, turned, crossExposure);
+                float c = MathF.Cos(f.MajorAngle), s = MathF.Sin(f.MajorAngle);
+                // The slope in the flow frame, which does not turn when the two semi-axes change places.
+                float slope1 = f.WakeSlopeMajor * c - f.WakeSlopeMinor * s, slope2 = f.WakeSlopeMajor * s + f.WakeSlopeMinor * c;
+                float plane = f.WakeStation - f.WakeRise;
+                if (have)
+                {
+                    stepStation = MathF.Max(stepStation, MathF.Abs(f.WakeStation - lastStation));
+                    stepPlane = MathF.Max(stepPlane, MathF.Abs(plane - lastPlane));
+                    stepSlope = MathF.Max(stepSlope, MathF.Max(MathF.Abs(slope1 - last1), MathF.Abs(slope2 - last2)));
+                }
+
+                deepest = MathF.Max(deepest, f.WakeRise / (f.FrontExtent + f.BackExtent));
+                (lastStation, lastPlane, last1, last2, have) = (f.WakeStation, plane, slope1, slope2, true);
+            }
+
+            checks.Check(stepStation < 1f && stepPlane < 1f && stepSlope < 0.05f,
+                $"cross turning in half degrees, yaw {yaw:F0}: largest step of the wake station {stepStation:F3} m, of the start plane {stepPlane:F3} m, of its slope {stepSlope:F4}");
+            checks.Check(deepest > 0.15f && deepest < 0.8f, $"cross, yaw {yaw:F0}: the wake starts in the hollow (deepest rise {deepest:F2} of the craft's length along the flow)");
         }
 
         FlowFootprint ballLeave = FlowFootprintCalculator.Compute(sphere, flow);

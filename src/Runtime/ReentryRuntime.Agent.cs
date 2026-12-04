@@ -58,14 +58,16 @@ internal sealed partial class ReentryRuntime
                 ["standoff"] = Number(d.Standoff, 4),
                 ["drawnStandoff"] = Number(d.DrawnStandoff, 4),
                 ["noseRadius"] = Number(d.NoseRadius, 4),
-                // The wake column: its cross-section's semi-axes (m), the tilt of the plane it leaves the body on
-                // (metres along the flow per metre across, along each axis; 0 flying along an axis of symmetry), how
-                // far upstream of the body's downstream end that plane passes the centre (m), and how strongly the
-                // sheltered side's streamers are drawn together (1 for a compact hull, 0 for a sprawling craft).
+                // The wake column: its cross-section's semi-axes (m), where along the flow no wake starts behind (m
+                // from the mesh's centre, downstream positive), the tilt of the plane it leaves the body on (metres
+                // along the flow per metre across, along each axis; 0 flying along an axis of symmetry), how far
+                // upstream of that station the plane passes the centre (m), and how strongly the sheltered side's
+                // streamers are drawn together (1 for a compact hull, 0 for a sprawling craft).
                 ["wake"] = new JsonObject
                 {
                     ["major"] = Number(d.WakeMajor, 3),
                     ["minor"] = Number(d.WakeMinor, 3),
+                    ["station"] = Number(d.WakeStation, 3),
                     ["slopeMajor"] = Number(d.WakeSlopeMajor, 4),
                     ["slopeMinor"] = Number(d.WakeSlopeMinor, 4),
                     ["rise"] = Number(d.WakeRise, 3),
