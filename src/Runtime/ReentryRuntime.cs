@@ -370,6 +370,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             // Instances submitted at most; which of them shed depends on the attitude, and a view may draw fewer.
             _diagnostics.Streamers = submitted && gpuMesh is not null ? Math.Min(frame.StreamerCount, gpuMesh.StreamerCount) : 0;
             _diagnostics.StreamerSpacing = gpuMesh?.StreamerSpacing ?? 0f;
+            _diagnostics.StreamerWalled = gpuMesh is not null ? effect.StreamerWalled : 0;
             _diagnostics.SparkRate = frame.SparkRate;
             // Instances submitted; a view draws fewer or none when the vehicle is small on screen.
             _diagnostics.Sparks = submitted && frame.SparkRate > 0f && gpuMesh is not null

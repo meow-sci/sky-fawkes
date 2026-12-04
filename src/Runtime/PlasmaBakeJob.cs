@@ -59,6 +59,9 @@ internal sealed class PlasmaBakeJob
 
     internal float StreamerSpacing { get; private set; }
 
+    /// <summary>How many of the roots lie on a wall the hull carries on beside (<see cref="StreamerRoots"/>).</summary>
+    internal int StreamerWalled { get; private set; }
+
     internal Exception? Error { get; private set; }
     internal double Milliseconds { get; private set; }
 
@@ -104,11 +107,12 @@ internal sealed class PlasmaBakeJob
             token.ThrowIfCancellationRequested();
             PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, exposure);
             PlasmaVertex[] withEmitters = SparkEmitters.Append(packed, mesh, out int emitterStart, out int emitterCount);
-            Vertices = StreamerRoots.Append(withEmitters, mesh, out _, out int streamerCount, out float streamerSpacing);
+            Vertices = StreamerRoots.Append(withEmitters, mesh, out _, out int streamerCount, out float streamerSpacing, out int walled);
             EmitterStart = emitterStart;
             EmitterCount = emitterCount;
             StreamerCount = streamerCount;
             StreamerSpacing = streamerSpacing;
+            StreamerWalled = walled;
             Exposure = exposure;
             Mesh = mesh;
         }

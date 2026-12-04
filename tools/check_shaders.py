@@ -44,6 +44,7 @@ PUSH_CS = "src/Core/Gpu/PlasmaPush.cs"
 VERTEX_CS = "src/Core/Geometry/PlasmaVertex.cs"
 PUSH_BUILDER_CS = "src/Core/Gpu/PlasmaPushBuilder.cs"
 FLOW_FRAME_CS = "src/Core/Geometry/FlowFrame.cs"
+STREAMER_ROOTS_CS = "src/Core/Geometry/StreamerRoots.cs"
 
 SHEATH_VERT = "Plasma.vert"
 WAKE_VERT = "PlasmaWake.vert"
@@ -894,6 +895,21 @@ def check_constants(root: Path, report: Reporter) -> None:
         report.fail(f"{STREAMERS_GLSL} defines 'const int SF_STREAMER_VERTEX_COUNT' and 'SF_STREAMER_SEGMENTS'")
     except (CheckError, OSError, UnicodeDecodeError) as exc:
         report.fail("streamer vertex count agrees between GLSL and C#", str(exc))
+    # Which surfaces shed at all: the bake decides which roots lie on a wall with the same two cosines.
+    try:
+        glsl_text = strip_c_comments((root / STREAMERS_GLSL).read_text(encoding="utf-8"))
+        cs_text = strip_csharp((root / STREAMER_ROOTS_CS).read_text(encoding="utf-8"))
+        for glsl_name, cs_name in (("SF_STREAMER_FACE_MIN", "WallFrom"), ("SF_STREAMER_FACE_FULL", "WallFull")):
+            glsl_match = re.search(rf"\bconst\s+float\s+{glsl_name}\s*=\s*([-+0-9.eE]+)\s*;", glsl_text)
+            cs_match = re.search(rf"\bconst\s+float\s+{cs_name}\s*=\s*([-+0-9.eE]+)f\s*;", cs_text)
+            if glsl_match is None or cs_match is None:
+                report.fail(f"{glsl_name} ({STREAMERS_GLSL}) and StreamerRoots.{cs_name} are plain float constants")
+                continue
+            glsl_value, cs_value = float32(float(glsl_match.group(1))), float32(float(cs_match.group(1)))
+            report.check(glsl_value == cs_value, f"{glsl_name} ({glsl_value:.7g}) == StreamerRoots.{cs_name} ({cs_value:.7g})",
+                         "the bake would call a surface a wall that the streamer stage treats differently")
+    except (OSError, UnicodeDecodeError) as exc:
+        report.fail("the streamers' facing limits agree between GLSL and C#", str(exc))
 
 
 def main(argv: list[str] | None = None) -> int:

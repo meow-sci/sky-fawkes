@@ -37,7 +37,8 @@
 const int SF_STREAMER_SEGMENTS = 8;
 const int SF_STREAMER_VERTEX_COUNT = 48;
 
-// Which surfaces shed: the cosine between the surface normal and the downstream direction.
+// Which surfaces shed: the cosine between the surface normal and the downstream direction. The bake uses the same
+// two to tell which roots lie on a wall (StreamerRoots.WallFrom and WallFull; tools/check_shaders.py compares them).
 const float SF_STREAMER_FACE_MIN = 0.04;    // below this the surface lies along the flow and sheds nothing
 const float SF_STREAMER_FACE_FULL = 0.2;    // from this on it sheds in proportion to the cosine
 const float SF_STREAMER_LEAST = 0.02;       // a root shedding less than this share draws nothing
@@ -82,6 +83,20 @@ float sfStreamerRandom(uint h, uint k)
     return sfUnit(sfScramble(h + k * SF_STREAMER_DRAW_SALT));
 }
 
+// Whether the way out is clear for a root, 0..1: its baked openness, asked for the downstream direction. The six
+// values answer for flows along the mesh's axes; in between they are blended by the fourth power of the direction's
+// components, more sharply than sfExposure blends them for the sheath. A root on a wall is shut along the wall and
+// open across it (StreamerRoots.ShutWalls), and with the squares it came back in from the first degree of turn: a
+// capsule 30 degrees off the flow had a quarter of the streamers on its side again. With the fourth power that is
+// a tenth, a half at 45 degrees and nine tenths at 60.
+float sfStreamerClear(vec3 flow, vec3 expPos, vec3 expNeg)
+{
+    vec3 weight = flow * flow;
+    weight *= weight;
+    vec3 pick = step(vec3(0.0), flow);
+    return dot(weight, mix(expNeg, expPos, pick)) / max(weight.x + weight.y + weight.z, SF_STREAMER_EPSILON);
+}
+
 // How much gas leaves the hull at a root, 0..1: the surface must face downstream, and nothing may stand behind it.
 // Every root stands for the same area of hull, and the column of gas leaving that area is as wide as the area looks
 // from downstream: the cosine. So a slanted surface, which has more roots under every square metre of wake, sheds
@@ -90,8 +105,10 @@ float sfStreamerLeaving(vec3 normal, vec3 flow, vec4 expPos, vec4 expNeg)
 {
     float facing = dot(normal, flow);
     // The baked exposure answers "how open is this point toward a flow arriving from there"; asked for the
-    // downstream direction it says whether the way out is clear.
-    float clear = sfExposure(flow, expPos.xyz, expNeg.xyz);
+    // downstream direction it says whether the way out is clear. A root's own copy of it is also shut toward the
+    // directions in which the hull carries on beside it (StreamerRoots.ShutWalls): the gas streams on along such
+    // a wall and leaves the hull where the wall ends.
+    float clear = sfStreamerClear(flow, expPos.xyz, expNeg.xyz);
     return smoothstep(SF_STREAMER_FACE_MIN, SF_STREAMER_FACE_FULL, facing) * clamp(facing, 0.0, 1.0) * clamp(clear, 0.0, 1.0);
 }
 

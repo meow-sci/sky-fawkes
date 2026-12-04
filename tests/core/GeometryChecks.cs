@@ -41,6 +41,7 @@ public static class GeometryChecks
         checks.Group("sparks: degenerate emitter input", () => EmitterDegenerate(checks));
         checks.Group("streamers: roots spread over the surface by area", () => StreamerRootSpread(checks));
         checks.Group("streamers: root count, order and degenerate input", () => StreamerRootCount(checks));
+        checks.Group("streamers: roots on a wall the hull carries on beside are shut", () => StreamerRootWalls(checks));
         checks.Group("timing", () => Timing(checks));
     }
 
@@ -1075,6 +1076,64 @@ public static class GeometryChecks
         checks.Check(onShut <= 1, $"a face closed in every direction holds next to no roots ({onShut} of {fewer.Length})");
         int blended = fewer.Count(root => root.Normal.Y < -0.5f && root.OpenPosX == 255 && root.OpenNegZ == 255);
         checks.Check(blended == fewer.Count(root => root.Normal.Y < -0.5f), "a root's openness is that of its triangle's corners, blended");
+    }
+
+    private static void StreamerRootWalls(CheckRunner checks)
+    {
+        // A capsule's afterbody: 1.25 m wide at z = 0, tapering over 1.8 m to a flat end 0.6 m wide, so its wall
+        // leans 20 degrees away from a flow along +Z. Refined, so there are vertices all along the wall.
+        const float length = 1.8f;
+        Mesh cone = TestShapes.Lathe([(0.0, 0.0), (1.25, 0.0), (0.6, length), (0.0, length)], 24);
+        PlasmaMeshData mesh = PlasmaMeshBuilder.Build(cone.Positions, cone.Indices, new PlasmaMeshOptions { MaxEdgeLength = 0.25f });
+        PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, null);
+        PlasmaVertex[] roots = StreamerRoots.Place(packed, mesh, out float spacing, out int walled);
+
+        // The mesh is centred on its bounds, so the end is where the vertices stop.
+        float endZ = packed.Max(vertex => vertex.Position.Z);
+        var wall = roots.Where(root => root.Normal.Z > 0.2f && root.Normal.Z < 0.5f).ToArray();
+        var along = wall.Where(root => endZ - root.Position.Z > (StreamerRoots.CarriesOnFull + 0.1f) * spacing).ToArray();
+        var atEnd = wall.Where(root => endZ - root.Position.Z < (StreamerRoots.CarriesOnFrom - 0.1f) * spacing).ToArray();
+        var end = roots.Where(root => root.Normal.Z > 0.9f).ToArray();
+        var front = roots.Where(root => root.Normal.Z < -0.9f).ToArray();
+        checks.Check(wall.Length > 30 && along.Length > 15 && atEnd.Length > 0 && end.Length > 0 && front.Length > 5,
+            $"roots on the wall ({wall.Length}: {along.Length} along it, {atEnd.Length} at its end), the end ({end.Length}) and the front ({front.Length})");
+        checks.Check(along.All(root => root.OpenPosZ == 0),
+            $"a root on the leaning wall is shut toward the flow the wall carries on in (most open {along.Max(root => root.OpenPosZ)} of 255)");
+        checks.Check(atEnd.All(root => root.OpenPosZ == 255), "within half a spacing of the wall's end it sheds: the trailing edge");
+        checks.Check(end.All(root => root.OpenPosZ == 255), "the flat end, a base, sheds");
+        checks.Check(wall.All(root => root.OpenNegZ == 255) && front.All(root => root.OpenNegZ == 255 && root.OpenPosZ == 255),
+            "nothing is shut toward a direction the surface faces away from, and the front face is a base for a flow the other way");
+        int changed = roots.Count(root => root.OpenPosX != 255 || root.OpenNegX != 255 || root.OpenPosY != 255 || root.OpenNegY != 255
+            || root.OpenPosZ != 255 || root.OpenNegZ != 255);
+        checks.Check(walled == changed && walled >= along.Length && walled < roots.Length, $"{walled} of {roots.Length} roots are counted as shut");
+
+        // A box: its faces lie along the axes or square to them, so it has sides and bases and no leaning wall.
+        Mesh box = TestShapes.Box(new Vector3(-2f, -0.5f, -0.5f), new Vector3(2f, 0.5f, 0.5f));
+        PlasmaMeshData boxMesh = PlasmaMeshBuilder.Build(box.Positions, box.Indices, new PlasmaMeshOptions { MaxEdgeLength = 0.25f });
+        PlasmaVertex[] boxRoots = StreamerRoots.Place(PlasmaVertexPacker.Pack(boxMesh, null), boxMesh, out _, out int boxWalled);
+        checks.Check(boxWalled == 0 && boxRoots.All(root => root.OpenPosX == 255 && root.OpenNegX == 255 && root.OpenPosY == 255
+            && root.OpenNegY == 255 && root.OpenPosZ == 255 && root.OpenNegZ == 255), "a box has no leaning wall: nothing is shut");
+
+        // A ball much larger than the spacing of its roots: its flank is such a wall, its rear cap a base.
+        Mesh ball = TestShapes.Sphere(10f, 24, 48);
+        PlasmaMeshData sphere = PlasmaMeshBuilder.Build(ball.Positions, ball.Indices);
+        PlasmaVertex[] ballRoots = StreamerRoots.Place(PlasmaVertexPacker.Pack(sphere, null), sphere, out float ballSpacing, out _);
+        var flank = ballRoots.Where(root => root.Normal.Z > 0.2f && root.Normal.Z < 0.45f).ToArray();
+        var cap = ballRoots.Where(root => root.Normal.Z > 0.85f).ToArray();
+        checks.Check(flank.Length > 20 && flank.All(root => root.OpenPosZ == 0),
+            $"the flank of a 10 m ball with roots {ballSpacing:F2} m apart is shut ({flank.Length} roots, most open {flank.Max(root => root.OpenPosZ)})");
+        checks.Check(cap.Length > 10 && cap.All(root => root.OpenPosZ == 255), $"its rear cap, a base, sheds ({cap.Length} roots)");
+
+        // The openness the bake found is reduced, never raised: a root that was closed stays closed.
+        PlasmaVertex[] closed = (PlasmaVertex[])packed.Clone();
+        for (int i = 0; i < closed.Length; i++)
+        {
+            closed[i].OpenPosZ = 100;
+        }
+
+        PlasmaVertex[] dim = StreamerRoots.Place(closed, mesh, out _);
+        checks.Check(dim.All(root => root.OpenPosZ <= 100) && dim.Any(root => root.OpenPosZ == 100) && dim.Any(root => root.OpenPosZ == 0),
+            "the wall's share is taken off the baked openness");
     }
 
     private static void StreamerRootCount(CheckRunner checks)

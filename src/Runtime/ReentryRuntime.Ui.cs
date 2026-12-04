@@ -59,6 +59,7 @@ internal sealed partial class ReentryRuntime
         public double StreamerLength;
         public double StreamerSpacing;
         public int Streamers;
+        public int StreamerWalled;
         public PlasmaMeshState MeshState;
         public int MeshVertices;
         public int MeshTriangles;

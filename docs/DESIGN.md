@@ -168,6 +168,19 @@ and reads it through the sheath's vertex stream bound at instance rate, as the s
   the gas leaving that area is as wide as the area looks from downstream, so a slanted side, which has more roots
   under each square metre of wake, sheds less from each: the wake behind a hull is as bright at an angle as
   end-on. A root shedding less than 2 % draws nothing (its corners collapse outside the clip volume).
+- *Walls.* Gas that streams along a surface does not leave it there; it leaves where the surface ends. A capsule
+  entering heat shield first has a side wall leaning 20 degrees away from the flow for 3.5 m, and the rule above
+  alone started a short streamer at every root along it: from the side the wake was a row of bright fans, each
+  starting afresh behind the last, where the gas from the shield's shoulder should stream past in one piece. So a
+  root on a *wall* (a surface whose cosine to the downstream direction is above 0.04 and below 0.5 to 0.8) sheds
+  only where the hull stops carrying on beside it: within half a spacing of the wall's trailing end it sheds as
+  before, a spacing or more up the wall it sheds nothing. A base (a cosine of 0.8 or more) always sheds. The rule
+  is baked into the root's own six openness values (2.3), one for a flow along each of the mesh's axes each way,
+  and the streamer stage blends them by the fourth power of the downstream direction's components
+  (`sfStreamerClear`; the sheath blends its exposure by the squares). The sharper blend is for the wall: it is
+  shut along itself and open across, and with the squares a capsule 30 degrees off the flow had a quarter of
+  its side's streamers back. With the fourth power it has a tenth, half at 45 degrees and nine tenths at 60. For
+  a flow along an axis, or halfway between two, the two blends are the same.
 - *Shape.* Most streamers are short and a few run the whole length (4.4); tongues of neighbours lick out and fall
   back together. The ribbon is 0.55 root half-widths wide where it leaves and 2.1 at its tip, wanders by up to
   2.6, and its quads crowd toward the root. Behind a compact hull it closes in on the flow axis exactly as the
@@ -188,7 +201,7 @@ and reads it through the sheath's vertex stream bound at instance rate, as the s
   its own speed, and fraying into wisps toward the tip.
 
 Every number is a named constant at the top of `PlasmaStreamers.glsl`, except the width, length and brightness
-rules, which are in `LookTuning` and `PlasmaPushBuilder`.
+rules, which are in `LookTuning` and `PlasmaPushBuilder`, and the wall rule's, which are in `StreamerRoots`.
 
 **Motion.** Everything that moves is a function of one clock, the *phase*: body radii of gas travel, which the
 CPU advances at the scroll rate (4.4) in real time and stops while the simulation is paused. The recordings in
@@ -340,6 +353,20 @@ finely meshed curve:
 - A root's normal is the flat normal of its triangle, not a smooth vertex normal: whether a surface faces
   downstream is decided per face, so the wake leaves a flat base and not the rounded edge next to it. Its
   exposure bytes are blended from the triangle's corners.
+- `StreamerRoots.ShutWalls` then shuts the roots on walls (section 2, *Walls*). For each root and each of the six
+  directions along the mesh's axes, taken as downstream, with f the cosine between the root's normal and that
+  direction: the surface is a wall by `smoothstep(0.04, 0.2, f) · (1 − smoothstep(0.5, 0.8, f))` (`WallFrom`,
+  `WallFull`, `BaseFrom`, `BaseFull`; the first two are the streamer stage's own facing thresholds, and
+  `tools/check_shaders.py` compares them), and the hull *carries on* by how far it reaches farther along the
+  direction within one spacing to the side of the root (`BesideRadius`). Hull more than 4 spacings on
+  (`CarriesOnMost`) is another part, not this wall, and is not counted. The root's exposure byte for the direction
+  is multiplied by `1 − wall · smoothstep(0.5, 1, reach in spacings)` (`CarriesOnFrom`, `CarriesOnFull`): it is
+  only ever lowered. The hull is sampled at its triangles' corners and, in a triangle with edges longer than half
+  a spacing, inside it (at most 8 steps an edge). Only the roots' copies change; the mesh's vertices, which the
+  sheath and the wake station read, keep their exposure. `skyfawkes.state` reports the roots changed as
+  `streamers.walled`: 53 of the capsule's 64, and 306 of the launcher's 384, because the flanks of a round tank
+  are walls for a flow across it. The pass added 17 ms to the launcher's bake (22 to 40 ms), 10 ms to
+  `flexo-1i`'s and 25 ms to the station's.
 - Shuffled by an integer hash like the emitters, so any first n are spread over the whole hull.
 
 The streamer draw: `Draw(PlasmaPushBuilder.StreamerVertexCount, streamers, 0, firstInstance: rootStart)`, with
@@ -1108,6 +1135,28 @@ Seen in those pictures and not yet acted on:
   launcher's wake swells and shrinks fourfold in area between consecutive frames, which is the motion asked for.
   The first picture after `vehicle.spawn`, `vehicle.control` or a `camera.orbit` given while paused is taken
   from a different camera angle than the ones after it (the game or the harness, not the mod).
+- **A capsule, heat shield first** (`capsule.json`; the design `simple-capsule-1`, five stock parts, kept in
+  `tests/game/vehicles`; held at 60 km and 7 km/s on the night side and paused; `low` profile, and once at
+  `high`). The user's report was a row of hot spots along the capsule's side, each the start of a trail, where a
+  smooth stream from the heat shield was expected. In the game it was found by drawing the same paused frame
+  with the streamer draw switched off (a shader hot reload): without the streamers the side shows one stream
+  from the shield's shoulder back; with them, a fan starting at every root along the side wall. With the wall
+  rule (2, *Walls*) the state reads 64 roots 0.58 m apart, 53 of them walled, and the four pictures from the side
+  show the stream from the shoulder and no row of starts; the streamers that remain are a soft glow at the
+  capsule's rear end. Heat shield last, the shield is the base and sheds over its whole face. The mesh bakes in
+  21 to 23 ms, as before.
+- **The capsule off the flow** (single commands, `low` profile, from the side and from above, paused): at 15, 30,
+  45 and 60 degrees of pitch. At 30 degrees the same frame was drawn with the openness blended by the squares
+  and by the fourth power (a hot reload between the two pictures): the difference is light taken away over the
+  side wall and none added anywhere. `capsule.json` keeps the two views at 30 degrees. At 45 and 60 degrees the
+  lee side sheds along its length, as a base does.
+- **The other vehicles with the wall rule** (`low` profile): `smoke`, `entry-conditions`, `launched-design`,
+  `trail-length`, `entry-motion`, `entry-flight` and `large-craft` were run again and pass with their
+  expectations unchanged; `mods-menu` was not run again. The launcher has 306 of its 384 roots walled,
+  `flexo-1i` 359 and the station 334 of 384 each. Their pictures at the stored views (the launcher engines first
+  at 60 km and at 25 degrees of pitch with 30 of roll; the two large craft tail first, at 45 degrees and
+  broadside) were put beside those taken before the change and are the same in character. Those views are from
+  five radii or more; nothing closer was compared.
 
 ### 9.2 Open
 
@@ -1148,8 +1197,17 @@ Seen in those pictures and not yet acted on:
   it. The root limit puts roots 4 to 6 m apart on them, which is coarse for their smaller modules.
 - Craft between the launcher and those two in size, whose panels are 1.5 to 3.5 m wide and whose mesh is
   rounded in part (5.1): at their sharp rims the skin layer may sit below the visible hull. None was available.
-- The streamers in free flight (every run above held the vehicle in place), on a capsule or a winged vehicle,
-  with several glowing vehicles in view, and the two large craft at the `high` profile.
+- The streamers in free flight (every run above held the vehicle in place), on a winged vehicle, with several
+  glowing vehicles in view, and the two large craft at the `high` profile.
+- The wall rule (2, *Walls*) is baked for flows along the mesh's axes and blended in between, so it is exact only
+  along an axis. A surface that lies along an axis (the side of a tank) is no wall for any of the six directions,
+  so at an angle of attack its lee side sheds along its whole length, as it did before the rule. The flanks of a
+  round part wider than about 1.5 spacings, from about 55 degrees off its rear line, are shut for a flow across
+  it: an estimated 13 to 20 % of such a part's streamers, not measured. Not run: a capsule in free flight, a
+  capsule whose long axis is not an axis of its mesh, a close view of the launcher's flanks or trailing end, and
+  the capsule's motion from stepped pictures.
+- On the capsule the glow round the heat shield's rim has a faceted outline (the aero mesh's panels there), and
+  the shield's face has a small darker diamond at its centre. Both seen, neither changed or looked into.
 - The motion and the sparks have been judged from stepped pictures of one vehicle in two attitudes (engines
   first, and 45 degrees for the streamers) and by one person watching the window; not on a winged vehicle or a
   capsule, and not at frame rates other than 30 and 60.

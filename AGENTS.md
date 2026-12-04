@@ -57,6 +57,10 @@ measured from recordings, is in `docs/reference/`.
   and 57 m across) and `purrpose-two-1a` (a station of 4310 parts; give its `vehicle.spawn` `--timeout-ms 300000`).
   `tests/game/scenarios/large-craft.json` runs both. A design must use stock parts only: the test instance loads
   no mod but this one and the harness's bridge.
+- `simple-capsule-1` (five stock parts) is the capsule: a heat shield with a side wall leaning 20 degrees behind
+  it. `tests/game/scenarios/capsule.json` holds it heat shield first and takes the pictures from the side that
+  show whether streamers start afresh along that wall; run it after a change to where streamers shed
+  (`StreamerRoots`, `sfStreamerLeaving`).
 - A menu or a window is worked with `ui.pointer` (pointer events to the game's ImGui, "Menus and windows without a
   mouse" in `harness/docs/BRIDGE.md`) and checked by the mod's state and a picture taken with `ui`.
   `tests/game/scenarios/mods-menu.json` does this for the mod's own menu; run it after a change to the menu.

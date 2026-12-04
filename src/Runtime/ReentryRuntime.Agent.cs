@@ -78,11 +78,13 @@ internal sealed partial class ReentryRuntime
                     ["cut"] = Number(d.TrailCut, 4),
                 },
                 // The streamers: roots submitted at most (those on surfaces facing upstream shed nothing), their mean
-                // spacing on the hull (m) and the length of the longest (m).
+                // spacing on the hull (m), how many of the mesh's roots lie on a wall that the hull carries on beside
+                // (they shed nothing in a flow along that wall: StreamerRoots) and the length of the longest (m).
                 ["streamers"] = new JsonObject
                 {
                     ["roots"] = d.Streamers,
                     ["spacing"] = Number(d.StreamerSpacing, 3),
+                    ["walled"] = d.StreamerWalled,
                     ["length"] = Number(d.StreamerLength, 2),
                 },
                 ["submitted"] = d.Submitted,

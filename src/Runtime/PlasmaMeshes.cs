@@ -193,6 +193,7 @@ internal sealed class PlasmaMeshes
         effect.GpuMesh = gpu;
         effect.Mesh = mesh;
         effect.Exposure = job.Exposure;
+        effect.StreamerWalled = job.StreamerWalled;
         effect.MeshState = PlasmaMeshState.Ready;
         Uploaded++;
     }
@@ -227,5 +228,6 @@ internal sealed class PlasmaMeshes
         effect.GpuMesh = null;
         effect.Mesh = null;
         effect.Exposure = null;
+        effect.StreamerWalled = 0;
     }
 }

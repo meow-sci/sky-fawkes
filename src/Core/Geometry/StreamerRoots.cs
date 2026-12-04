@@ -8,8 +8,9 @@ namespace SkyFawkes.Geometry;
 /// to the packed vertex array after the spark emitters; the streamer draw binds that array at instance rate and
 /// starts at the first root. A root carries its place on the surface, the flat normal of the triangle it lies on
 /// (the smooth vertex normals lean over at every edge, and the stage has to know which way the surface really
-/// faces) and the openness of the triangle's corners, blended. Deterministic: the same packed mesh always gives the
-/// same roots in the same order.
+/// faces) and the openness of the triangle's corners, blended, less what <see cref="ShutWalls"/> takes off for a
+/// root on a wall that the hull carries on beside. Deterministic: the same packed mesh always gives the same roots
+/// in the same order.
 /// </summary>
 public static class StreamerRoots
 {
@@ -23,6 +24,41 @@ public static class StreamerRoots
 
     /// <summary>Weight of a surface closed in every direction, relative to an open one: next to none.</summary>
     public const float ShutWeight = 0.04f;
+
+    /// <summary>
+    /// A wall, for a flow along one of the mesh's axes: a surface that faces downstream by more than
+    /// <see cref="WallFrom"/> (the cosine between its normal and the flow; in full from <see cref="WallFull"/>, as
+    /// SF_STREAMER_FACE_MIN and SF_STREAMER_FACE_FULL in PlasmaStreamers.glsl, below which a root sheds nothing
+    /// anyway) and by less than <see cref="BaseFrom"/>. From <see cref="BaseFull"/> on it is a base, and a base
+    /// always sheds. See <see cref="ShutWalls"/>.
+    /// </summary>
+    public const float WallFrom = 0.04f;
+
+    public const float WallFull = 0.2f;
+
+    public const float BaseFrom = 0.5f;
+
+    public const float BaseFull = 0.8f;
+
+    /// <summary>How far to the side of a root the hull is looked for, in root spacings.</summary>
+    public const float BesideRadius = 1f;
+
+    /// <summary>
+    /// How far downstream of a root the hull has to reach, within <see cref="BesideRadius"/> of it, for the root to
+    /// shed less (<see cref="CarriesOnFrom"/>) and nothing (<see cref="CarriesOnFull"/>), in root spacings; hull
+    /// farther downstream than <see cref="CarriesOnMost"/> is another part, not this wall.
+    /// </summary>
+    public const float CarriesOnFrom = 0.5f;
+
+    public const float CarriesOnFull = 1f;
+
+    public const float CarriesOnMost = 4f;
+
+    /// <summary>The hull is looked for at points no farther apart than this share of <see cref="BesideRadius"/>: a
+    /// triangle with longer edges is sampled inside as well, in at most <see cref="MostSampleSteps"/> steps an edge.</summary>
+    private const float SampleSpacing = 0.5f;
+
+    private const float MostSampleSteps = 8f;
 
     private const uint ShuffleSalt = 0x3C6EF372u;
     private const uint PlaceSalt = 0x9E3779B9u;
@@ -39,10 +75,16 @@ public static class StreamerRoots
     /// <param name="spacing">The mean distance between neighbouring roots, m: sqrt(weighted area / count); 0 with
     /// no roots.</param>
     /// <exception cref="ArgumentException">Fewer vertices than the mesh has.</exception>
-    public static PlasmaVertex[] Append(PlasmaVertex[] vertices, PlasmaMeshData mesh, out int start, out int count, out float spacing)
+    public static PlasmaVertex[] Append(PlasmaVertex[] vertices, PlasmaMeshData mesh, out int start, out int count, out float spacing) =>
+        Append(vertices, mesh, out start, out count, out spacing, out _);
+
+    /// <param name="walled">How many of the roots <see cref="ShutWalls"/> shut toward at least one direction.</param>
+    /// <inheritdoc cref="Append(PlasmaVertex[], PlasmaMeshData, out int, out int, out float)"/>
+    public static PlasmaVertex[] Append(PlasmaVertex[] vertices, PlasmaMeshData mesh, out int start, out int count, out float spacing,
+        out int walled)
     {
         ArgumentNullException.ThrowIfNull(vertices);
-        PlasmaVertex[] roots = Place(vertices, mesh, out spacing);
+        PlasmaVertex[] roots = Place(vertices, mesh, out spacing, out walled);
         start = vertices.Length;
         count = roots.Length;
         if (roots.Length == 0)
@@ -59,15 +101,23 @@ public static class StreamerRoots
     /// <summary>
     /// The roots, in draw order. Every triangle weighs its area times (<see cref="ShutWeight"/> + the openness of
     /// its most open direction, at most 1); root k of N lies at (k + 0.5) / N of the cumulative weight along the triangle
-    /// order, at a place inside that triangle fixed by an integer hash. The list is then shuffled by a hash, so its
-    /// first n roots are still spread over the whole hull (a view may draw fewer than all).
+    /// order, at a place inside that triangle fixed by an integer hash. Roots on walls are then shut toward the
+    /// directions the hull carries on in (<see cref="ShutWalls"/>), and the list is shuffled by a hash, so its first
+    /// n roots are still spread over the whole hull (a view may draw fewer than all).
     /// </summary>
     /// <param name="maxCount">Upper limit on the count, for tests; never above <see cref="MaxCount"/>.</param>
     /// <exception cref="ArgumentException">Fewer vertices than the mesh has.</exception>
-    public static PlasmaVertex[] Place(ReadOnlySpan<PlasmaVertex> vertices, PlasmaMeshData mesh, out float spacing, int maxCount = MaxCount)
+    public static PlasmaVertex[] Place(ReadOnlySpan<PlasmaVertex> vertices, PlasmaMeshData mesh, out float spacing, int maxCount = MaxCount) =>
+        Place(vertices, mesh, out spacing, out _, maxCount);
+
+    /// <param name="walled">How many of the roots <see cref="ShutWalls"/> shut toward at least one direction.</param>
+    /// <inheritdoc cref="Place(ReadOnlySpan{PlasmaVertex}, PlasmaMeshData, out float, int)"/>
+    public static PlasmaVertex[] Place(ReadOnlySpan<PlasmaVertex> vertices, PlasmaMeshData mesh, out float spacing, out int walled,
+        int maxCount = MaxCount)
     {
         ArgumentNullException.ThrowIfNull(mesh);
         spacing = 0f;
+        walled = 0;
         if (vertices.Length < mesh.VertexCount)
         {
             throw new ArgumentException(
@@ -125,9 +175,161 @@ public static class StreamerRoots
             }
         }
 
-        Shuffle(roots);
         spacing = (float)Math.Sqrt(total / roots.Length);
+        walled = ShutWalls(roots, vertices[..mesh.VertexCount], indices, spacing);
+        Shuffle(roots);
         return roots;
+    }
+
+    /// <summary>
+    /// Shuts the roots that lie on a wall the hull carries on beside. The gas that comes round a body leaves it
+    /// where the body ends: at a base, at a trailing edge, behind a part standing across the flow. Along a wall that
+    /// leans away from the flow by a few degrees (the side of a capsule behind its heat shield, a nose cone at the
+    /// trailing end, the flank of a large tank) it streams on past the wall. A root there would start a streamer of
+    /// its own in the middle of the wall, and since roots lie all along the wall the side of the craft showed a row
+    /// of ribbons, each starting afresh with a bright edge across the flow.
+    /// </summary>
+    /// <remarks>
+    /// For each of the six directions along the mesh's axes, taken as the downstream direction: if the root's
+    /// surface is a wall for that direction (<see cref="WallFrom"/>..<see cref="BaseFull"/>) and the hull, within
+    /// <see cref="BesideRadius"/> spacings to the side of the root, reaches more than <see cref="CarriesOnFrom"/>
+    /// spacings farther downstream than the root, the root's openness toward that direction is reduced, to nothing
+    /// from <see cref="CarriesOnFull"/> spacings on. The streamer stage reads that openness for the downstream
+    /// direction, so such a root sheds nothing in a flow along that axis and comes back in as the craft turns
+    /// broadside. The last half spacing of a wall still sheds: that is its trailing edge. A part smaller than a
+    /// spacing has no wall that long and is not changed, and neither is a surface that lies along an axis (the
+    /// side of a tank), which sheds nothing in a flow along that axis anyway.
+    /// </remarks>
+    /// <returns>How many roots were shut, by any amount, toward at least one direction.</returns>
+    private static int ShutWalls(PlasmaVertex[] roots, ReadOnlySpan<PlasmaVertex> hull, int[] indices, float spacing)
+    {
+        int triangles = indices.Length / 3;
+        if (!(spacing > 0f) || !float.IsFinite(spacing) || triangles == 0)
+        {
+            return 0;
+        }
+
+        float beside = BesideRadius * spacing;
+        float besideSq = beside * beside;
+        float from = CarriesOnFrom * spacing;
+        float full = CarriesOnFull * spacing;
+        float most = MathF.Max(CarriesOnMost * spacing, beside);
+
+        // The hull is sampled at its triangles' corners, and inside a triangle too large for that to find it within
+        // the radius. A root is near few triangles, so each is first ruled out by its box.
+        var low = new Vector3[triangles];
+        var high = new Vector3[triangles];
+        var steps = new byte[triangles];
+        for (int t = 0; t < triangles; t++)
+        {
+            Vector3 a = hull[indices[3 * t]].Position, b = hull[indices[3 * t + 1]].Position, c = hull[indices[3 * t + 2]].Position;
+            low[t] = Vector3.Min(a, Vector3.Min(b, c));
+            high[t] = Vector3.Max(a, Vector3.Max(b, c));
+            float longest = MathF.Sqrt(MathF.Max((b - a).LengthSquared(), MathF.Max((c - b).LengthSquared(), (a - c).LengthSquared())));
+            float wanted = MathF.Ceiling(longest / (SampleSpacing * beside));
+            steps[t] = (byte)(wanted >= 1f && float.IsFinite(wanted) ? MathF.Min(wanted, MostSampleSteps) : 1f);
+        }
+
+        int walled = 0;
+        var reach = new Reach(besideSq, most);
+        for (int k = 0; k < roots.Length; k++)
+        {
+            ref PlasmaVertex root = ref roots[k];
+            Vector3 normal = root.Normal;
+            float wallPosX = Wall(normal.X), wallNegX = Wall(-normal.X);
+            float wallPosY = Wall(normal.Y), wallNegY = Wall(-normal.Y);
+            float wallPosZ = Wall(normal.Z), wallNegZ = Wall(-normal.Z);
+            if (wallPosX + wallNegX + wallPosY + wallNegY + wallPosZ + wallNegZ <= 0f)
+            {
+                continue;
+            }
+
+            // How far the hull reaches beyond the root along each axis, within the radius to the side of it.
+            Vector3 place = root.Position;
+            Vector3 nearLow = place - new Vector3(most), nearHigh = place + new Vector3(most);
+            reach.Clear();
+            for (int t = 0; t < triangles; t++)
+            {
+                Vector3 l = low[t], h = high[t];
+                if (l.X > nearHigh.X || h.X < nearLow.X || l.Y > nearHigh.Y || h.Y < nearLow.Y || l.Z > nearHigh.Z || h.Z < nearLow.Z)
+                {
+                    continue;
+                }
+
+                Vector3 a = hull[indices[3 * t]].Position - place;
+                Vector3 ab = hull[indices[3 * t + 1]].Position - place - a;
+                Vector3 ac = hull[indices[3 * t + 2]].Position - place - a;
+                int n = steps[t];
+                float step = 1f / n;
+                for (int i = 0; i <= n; i++)
+                {
+                    for (int j = 0; i + j <= n; j++)
+                    {
+                        reach.Add(a + ab * (i * step) + ac * (j * step));
+                    }
+                }
+            }
+
+            PlasmaVertex before = root;
+            root.OpenPosX = Shut(root.OpenPosX, wallPosX, reach.PosX, from, full);
+            root.OpenNegX = Shut(root.OpenNegX, wallNegX, reach.NegX, from, full);
+            root.OpenPosY = Shut(root.OpenPosY, wallPosY, reach.PosY, from, full);
+            root.OpenNegY = Shut(root.OpenNegY, wallNegY, reach.NegY, from, full);
+            root.OpenPosZ = Shut(root.OpenPosZ, wallPosZ, reach.PosZ, from, full);
+            root.OpenNegZ = Shut(root.OpenNegZ, wallNegZ, reach.NegZ, from, full);
+            if (root.OpenPosX != before.OpenPosX || root.OpenNegX != before.OpenNegX || root.OpenPosY != before.OpenPosY
+                || root.OpenNegY != before.OpenNegY || root.OpenPosZ != before.OpenPosZ || root.OpenNegZ != before.OpenNegZ)
+            {
+                walled++;
+            }
+        }
+
+        return walled;
+    }
+
+    /// <summary>The farthest the hull reaches from a root along each signed axis, among the points given that lie
+    /// within the radius to the side of that axis and no farther along it than the most.</summary>
+    private struct Reach(float besideSq, float most)
+    {
+        public float PosX, NegX, PosY, NegY, PosZ, NegZ;
+
+        public void Clear() => PosX = NegX = PosY = NegY = PosZ = NegZ = 0f;
+
+        /// <param name="d">A point of the hull, relative to the root.</param>
+        public void Add(Vector3 d)
+        {
+            float xx = d.X * d.X, yy = d.Y * d.Y, zz = d.Z * d.Z;
+            if (yy + zz <= besideSq && MathF.Abs(d.X) <= most)
+            {
+                if (d.X > PosX) PosX = d.X;
+                else if (-d.X > NegX) NegX = -d.X;
+            }
+
+            if (zz + xx <= besideSq && MathF.Abs(d.Y) <= most)
+            {
+                if (d.Y > PosY) PosY = d.Y;
+                else if (-d.Y > NegY) NegY = -d.Y;
+            }
+
+            if (xx + yy <= besideSq && MathF.Abs(d.Z) <= most)
+            {
+                if (d.Z > PosZ) PosZ = d.Z;
+                else if (-d.Z > NegZ) NegZ = -d.Z;
+            }
+        }
+    }
+
+    /// <summary>How much of a wall a surface is (0..1) for a flow it faces downstream of by <paramref name="facing"/>.</summary>
+    private static float Wall(float facing) =>
+        float.IsFinite(facing) ? SmoothStep(WallFrom, WallFull, facing) * (1f - SmoothStep(BaseFrom, BaseFull, facing)) : 0f;
+
+    private static byte Shut(byte open, float wall, float reach, float from, float full) =>
+        wall > 0f ? (byte)Math.Clamp(open * (1f - wall * SmoothStep(from, full, reach)) + 0.5f, 0f, 255f) : open;
+
+    private static float SmoothStep(float edge0, float edge1, float x)
+    {
+        float t = Math.Clamp((x - edge0) / (edge1 - edge0), 0f, 1f);
+        return t * t * (3f - 2f * t);
     }
 
     /// <summary>Openness (0..1) of the triangle's most open direction: the largest of the six corner means.</summary>
