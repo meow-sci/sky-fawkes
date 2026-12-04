@@ -568,12 +568,21 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 
 ### 5.4 UI
 
-- Two entries in StarMap's Mods menu (`IModMenuService.AddModMenuItem`, added once the runtime exists):
-  "Sky Fawkes: Toggle effect", which turns the effect on or off, and "Sky Fawkes: Settings", which shows or
-  hides the settings window. That menu is one flat list for all mods, keyed by label, and draws plain items with
-  no check mark and no disabled state: so the labels carry the mod's name, the first says what a click does and
-  not a state, and it ignores a click until the runtime is ready. `skyfawkes.state` reports the number of
-  entries (`modsMenuEntries`) and whether the window is open (`settingsWindow`).
+- A submenu in the Mods menu of the game's menu bar: Mods > Sky Fawkes, holding "Enabled", ticked while the
+  effect is on and greyed out until the runtime is ready, and "Settings", ticked while the settings window is
+  open. A click on either changes it and closes the menu.
+  - Mods is the menu StarMap draws for the entries mods register with its menu service
+    (`IModMenuService.AddModMenuItem`). That service adds a plain item and nothing else: no submenu, no tick, no
+    greyed-out state. So the mod does not register with it. It draws its submenu itself, from a postfix on
+    `Program.DrawProgramMenusHook()`, inside `BeginMenu("Mods")`: Dear ImGui appends to a menu already begun in
+    the same frame under the same label, so the submenu lands in StarMap's menu below the other mods' entries
+    when there are any, and makes the Mods menu when StarMap has drawn none.
+  - While the Mods menu is open the mod tells the viewport that the menu bar is in use
+    (`IGameViewportLifecycle.SetMenuBarInUse`), as each of the game's own menus does. Without it, with the
+    game's "Auto-Hide Menu Bar" setting on, the bar and the menu with it go away as soon as the pointer moves
+    down onto the entries.
+  - `skyfawkes.state` reports `menu.installed`, `menu.barShown` and `menu.open` (the last two for the frame just
+    drawn) and `settingsWindow`; `skyfawkes.settings window=` shows or hides the window.
 - A settings window in `[StarMapAfterGui]` following the `imgui-design` skill: look controls, preview controls,
   and a diagnostics section for the controlled vehicle (atmosphere, speed, Mach, density, heating in W/cm², shock
   temperature, brightness B, wall temperature, spark rate and sparks submitted, mesh vertex and triangle counts,
@@ -581,15 +590,17 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 
 ### 5.5 Loader contract
 
-`[StarMapMod] SkyFawkes.Mod` with `[StarMapBeforeMain]`, `[StarMapAfterGui]` and `[StarMapUnload]` only, and one
-public constructor that takes StarMap's `IModMenuService` (constructor injection, so StarMap 0.5 or later); Unload
-disposes the menu entries' handles. The "all mods loaded" moment is taken from the mod's own postfix on
+`[StarMapMod] SkyFawkes.Mod` with `[StarMapBeforeMain]`, `[StarMapAfterGui]` and `[StarMapUnload]` only, and a
+public constructor without parameters: the mod takes none of StarMap's services. It is built against StarMap.API
+0.5.4; an older loader has not been tried. The "all mods loaded" moment is taken from the mod's own postfix on
 `ModLibrary.LoadAll(IContentLoadProgress)`, installed in BeforeMain, because StarMap releases up to 0.5.2 cannot
 forward `ImmediateLoad`/`AllModsLoaded` on this game build. The Unload hook runs after the device is gone and must
 not touch the GPU.
 
 Other hooks: `Program.OnGameLoaded()` postfix (reset per-world caches), `SaveSystemRestart.RestartInto(string,
-string)` prefix (flush settings).
+string)` prefix (flush settings), and `Program.DrawProgramMenusHook()` postfix (the menu, 5.4). The menu hook has
+a Harmony id of its own, so it stays when the others are removed after a failed initialization and the settings
+window that shows the fault can be opened again.
 
 ## 6. Renderer (`src/Rendering`)
 
@@ -1012,13 +1023,25 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   - `tests/game/scenarios/trail-length.json` holds the launcher at this condition and reads the state at 1, 0.5,
     0.25 and 2: wake 176, 88, 44 and 352 m long, streamers 19.8, 9.9, 4.9 and 39.5 m, cut 0, 0.5, 0.75 and 0.
   - Not looked at: the `high` profile, daylight, other bodies, quality Low and High, a craft slowing down.
-- **StarMap's Mods menu** (5.4; `low` profile, StarMap 0.5.4). With the mod built against StarMap.API 0.5.4 and
-  its entry class taking the menu service in its constructor, the game started, StarMap created the entry and
-  the mod came up ready; `skyfawkes.state` reported `modsMenuEntries` 2, so the service took both entries, and
-  the logs of the run held no error and no exception. `smoke` (which now expects the two entries),
-  `entry-conditions`, `trail-length` and `launched-design` ran with every expectation met. A picture of the
-  window with its interface shows no menu bar at all, because the game hides it until the pointer is at the top
-  of the window: the menu was not seen and its entries were not clicked (9.2).
+- **The Mods > Sky Fawkes menu** (5.4; `low` profile, StarMap 0.5.4, the scene the game starts in). The menu
+  was opened and clicked with the bridge's `ui.pointer`, which sends pointer events to the game's ImGui; no hand
+  was on the mouse. `tests/game/scenarios/mods-menu.json` repeats all of this except the shared menu.
+  - Alone: the bar shows File, Universe, View, HUD, Mods; a click on Mods shows one entry, "Sky Fawkes", with a
+    submenu arrow; the pointer on it opens "Enabled" with a tick and "Settings" without one.
+  - A click on Enabled closed the menu and `skyfawkes.state` gave `enabled` false; reopened, the entry had no
+    tick; a second click gave true. A click on Settings gave `settingsWindow` true and the window "Sky Fawkes |
+    Settings" was in the picture; reopened, Settings had a tick; a second click closed the window.
+  - With the game's "Auto-Hide Menu Bar" setting on (set through `reflect.set`): the bar was not drawn with the
+    pointer in the middle of the window and was drawn with it on the top line; with Mods clicked and the
+    pointer moved down onto "Sky Fawkes" the bar and the submenu stayed for the 60 frames waited, and a click on
+    Enabled worked.
+  - Shared: in a build made for this test only, the mod also registered a plain entry with StarMap's menu
+    service, standing in for another mod. Mods then showed that entry and "Sky Fawkes" below it in one menu;
+    the submenu opened and Enabled worked from it; a click on the other entry ran its action.
+  - Earlier, when the mod had two plain entries registered with StarMap's service, this document said the game
+    hides its menu bar until the pointer is at the top of the window. That holds only with "Auto-Hide Menu Bar"
+    on; the test instance has it off, and its bar is in every picture taken with the interface.
+  - All eight stored scenarios ran on this build with every expectation met and no exception in the logs.
 - **After the rename to Sky Fawkes** (`low` profile). The harness installed the mod as `sky-fawkes` and removed
   the folder of the old id from its instance; the mod loaded and came up ready with its two Mods menu entries;
   all seven stored scenarios ran with every expectation met, once after the rename and once after the shaders'
@@ -1112,12 +1135,11 @@ Seen in those pictures and not yet acted on:
   directory), and that `Program.Dispose` runs before the loader's unload hook.
 - The look was calibrated in `tools/preview`, which reproduces the game's exposure, tone curve and bloom from the
   decompiled shaders; the two have not been compared side by side for one condition.
-- The Mods menu itself has not been opened in the game (9.1 has what was run): that "Mods" shows both entries
-  and the mod has no menu of its own beside it, that a click on each does what it says, and how the game behaves
-  while the menu is open (the mod's own menu used to tell the viewport that the menu bar was in use; StarMap's
-  does not). The game shows its menu bar only with the pointer at the top of the window, and the harness sends
-  no input, so this wants a hand on the mouse. Loaders older than StarMap 0.5 have no menu service and cannot
-  create the entry class; none was tried.
+- The Mods > Sky Fawkes menu has been worked only by pointer events sent to the game's ImGui (9.1), not by a
+  hand on a real mouse, and not by keyboard. Not tried: the menu beside a real second mod's entries (a stand-in
+  entry of this mod's own was used), the menu bar of a second viewport window, the menu while the vehicle editor
+  is open, the menu after a failed initialization (it is meant to stay, with Enabled greyed out), and a loader
+  older than StarMap 0.5.4.
 - More than one glowing vehicle at once, and the settings window. Other bodies have been run for one vehicle in
   two attitudes each (9.1); what their colours should be has not been looked into.
 - Windows and Linux.

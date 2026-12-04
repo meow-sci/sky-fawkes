@@ -269,12 +269,13 @@ took in the `low` profile:
 
 | File | What it does | Steps, time |
 | --- | --- | --- |
-| `smoke.json` | The game is in flight with a vehicle, the mod is loaded and healthy with its entries in StarMap's Mods menu, a picture can be taken. | 13, under 1 s |
+| `smoke.json` | The game is in flight with a vehicle, the mod is loaded and healthy with its menu hook installed, a picture can be taken. | 13, under 1 s |
 | `entry-conditions.json` | Holds the controlled vehicle at four fixed entry conditions and checks what the mod computes and draws at each. | 42, 34 s |
 | `entry-flight.json` | Flies a whole entry at 8x with the attitude held, with a picture and a reading at five points. | 33, 62 s |
 | `launched-design.json` | Launches a design, checks it stands on the pad in one piece, moves it to an entry condition, checks the mod and takes pictures in two attitudes, removes it. The pattern for testing against a particular vehicle. | 38, 12 s |
 | `large-craft.json` | Launches the two large designs kept under `tests/game/vehicles`, one after the other, holds each at an entry condition in three attitudes, checks the mod's mesh and wake numbers and takes a picture of each, removes it. | 123, 36 s |
 | `trail-length.json` | Holds the controlled vehicle at one entry condition and reads the wake at trail-length settings of 1, 0.5, 0.25 and 2: the length drawn, and how much of the trail a setting below 1 cuts off. A picture at each. | 49, 13 s |
+| `mods-menu.json` | Opens Mods > Sky Fawkes in the menu bar with `ui.pointer`, clicks Enabled and Settings twice each and checks the mod's state after every click; then again with the game's menu bar set to hide itself. The pattern for testing a menu. Its pointer positions are those of this game build's menu bar in flight, and nobody may move a real mouse over the window while it runs. | 104, 18 s |
 
 The expected ranges in these files were set from what the game gave when they were first run, with margin; they
 are there to catch a change, not to say what is physically right.

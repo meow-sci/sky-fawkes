@@ -42,6 +42,7 @@ internal static class AgentCommands
             "previewDensity:number - preview air density, 1e-7 to 1 kg/m3",
             "previewFlow:string - Velocity, TailFirst, NoseFirst or BellyFirst",
             "reset:bool - restore every setting to its default first",
+            "window:bool - show or hide the settings window (not a setting, so not saved; skyfawkes.state reports it)",
         ])]
     internal static string Settings(string parameters) => Runtime().AgentSettings(parameters);
 

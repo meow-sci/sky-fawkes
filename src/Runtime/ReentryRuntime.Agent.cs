@@ -108,8 +108,14 @@ internal sealed partial class ReentryRuntime
             ["fault"] = _fault,
             ["lastError"] = RuntimeLog.LastError,
             ["enabled"] = _settings.Enabled,
-            // Entries the mod has in StarMap's Mods menu (2 once loaded), and whether its settings window is open.
-            ["modsMenuEntries"] = ModsMenuEntries,
+            // The Mods > Sky Fawkes menu: whether its hook is installed, and in the last frame whether the hook ran
+            // (the game drew its menu bar) and whether the submenu was open; then whether the settings window is open.
+            ["menu"] = new JsonObject
+            {
+                ["installed"] = MenuInstalled,
+                ["barShown"] = _menuBarShown,
+                ["open"] = _menuOpen,
+            },
             ["settingsWindow"] = _windowVisible,
             ["inEditor"] = InEditor,
             // Values of the frame that was last drawn.
@@ -166,6 +172,7 @@ internal sealed partial class ReentryRuntime
         {
             // Read everything first, so a bad value changes nothing.
             SkyFawkesSettings next = _settings.Clone();
+            bool? window = null;
             if (changes["reset"] is { } reset && reset.GetValue<bool>()) next.ResetToDefaults();
             foreach ((string key, JsonNode? value) in changes)
             {
@@ -173,6 +180,7 @@ internal sealed partial class ReentryRuntime
                 switch (key)
                 {
                     case "reset": break;
+                    case "window": window = value.GetValue<bool>(); break;
                     case "enabled": next.Enabled = value.GetValue<bool>(); break;
                     case "intensity": next.Intensity = value.GetValue<float>(); break;
                     case "trailLength": next.TrailLength = value.GetValue<float>(); break;
@@ -192,6 +200,7 @@ internal sealed partial class ReentryRuntime
             if (!next.Enabled) next.PreviewEnabled = false;
             next.Validate();
             _settings.CopyFrom(next);
+            if (window is { } visible) _windowVisible = visible;
         }
 
         return new JsonObject

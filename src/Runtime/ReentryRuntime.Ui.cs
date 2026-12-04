@@ -11,6 +11,10 @@ internal sealed partial class ReentryRuntime
 {
     private const string WindowTitle = "Sky Fawkes | Settings";
 
+    /// <summary>The label of the menu StarMap draws for the entries mods register with its menu service.</summary>
+    private const string ModsMenuLabel = "Mods";
+    private const string MenuLabel = "Sky Fawkes";
+
     private static readonly float4 ErrorColor = new(1f, 0.3f, 0.3f, 1f);
 
     private bool _windowVisible;
@@ -114,24 +118,51 @@ internal sealed partial class ReentryRuntime
         _diagnostics.MeshError = effect.MeshError;
     }
 
-    // ------------------------------------------------------------------ StarMap's Mods menu (entries added in Mod.cs)
+    // ------------------------------------------------------------------ menu (Program.DrawProgramMenusHook postfix)
 
-    /// <summary>How many entries the mod has in StarMap's Mods menu (reported by <c>skyfawkes.state</c>).</summary>
-    internal int ModsMenuEntries { get; set; }
+    /// <summary>Whether the menu hook is installed. Reported by <c>skyfawkes.state</c> with the two flags below:
+    /// nothing else can tell a hidden menu bar from a missing hook.</summary>
+    internal bool MenuInstalled { get; set; }
 
-    /// <summary>"Toggle effect" in the Mods menu. That menu draws plain items, with no check mark and no disabled
-    /// state, so a click before the runtime is ready does nothing.</summary>
-    internal void ToggleEnabled()
-    {
-        if (_disposed || !_ready) return;
-        SetEnabled(!_settings.Enabled);
-    }
+    // Whether the hook ran (the game drew its menu bar) and whether the mod's submenu was open, in the interface
+    // pass that has just finished; the "drawn" pair is the pass in progress. DrawUi moves one to the other.
+    private bool _menuBarShown;
+    private bool _menuOpen;
+    private bool _menuBarDrawn;
+    private bool _menuOpenDrawn;
 
-    /// <summary>"Settings" in the Mods menu: shows or hides the settings window.</summary>
-    internal void ToggleSettingsWindow()
+    /// <summary>
+    /// Mods > Sky Fawkes > Enabled, Settings. StarMap's menu service can only add a plain item to its Mods menu (no
+    /// submenu, no check mark), so the submenu is drawn here instead. Dear ImGui appends to a menu that was already
+    /// begun this frame under the same label, so it lands in the Mods menu StarMap has drawn for the entries other
+    /// mods registered with it, and makes that menu when StarMap has drawn none.
+    /// </summary>
+    internal void DrawMenu()
     {
         if (_disposed) return;
-        _windowVisible = !_windowVisible;
+        _menuBarDrawn = true;
+        if (!ImGuiHelper.BeginMenu(ModsMenuLabel)) return;
+        try
+        {
+            // What each of the game's own menus does while it is open: without it a menu bar set to hide itself
+            // goes away, and the menu with it, as soon as the pointer moves down onto the entries.
+            if (Program.HoveredViewport is IGameViewportLifecycle viewport) viewport.SetMenuBarInUse(true);
+            if (!ImGuiHelper.BeginMenu(MenuLabel)) return;
+            try
+            {
+                _menuOpenDrawn = true;
+                if (ImGui.MenuItem("Enabled", default(ImString), _settings.Enabled, _ready)) SetEnabled(!_settings.Enabled);
+                if (ImGui.MenuItem("Settings", default(ImString), _windowVisible)) _windowVisible = !_windowVisible;
+            }
+            finally
+            {
+                ImGui.EndMenu();
+            }
+        }
+        finally
+        {
+            ImGui.EndMenu();
+        }
     }
 
     private void SetEnabled(bool enabled)
@@ -144,6 +175,11 @@ internal sealed partial class ReentryRuntime
 
     internal void DrawUi()
     {
+        // StarMap calls this once a frame after the game has drawn its interface, the menu bar included.
+        _menuBarShown = _menuBarDrawn;
+        _menuOpen = _menuOpenDrawn;
+        _menuBarDrawn = false;
+        _menuOpenDrawn = false;
         if (_disposed || !_windowVisible || !Program.DrawUI) return;
         try
         {

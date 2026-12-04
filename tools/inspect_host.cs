@@ -33,6 +33,7 @@ static class HostInspection
         new("KSA.Program", "UpdateRenderingResources", false, MethodAttributes.Public, "System.Void",
             ("System.Int32", "frameIndex")),
         new("KSA.Program", "Dispose", false, MethodAttributes.Public, "System.Void"),
+        new("KSA.Program", "DrawProgramMenusHook", false, MethodAttributes.Public, "System.Void"),
         new("KSA.Program", "OnGameLoaded", true, MethodAttributes.Public, "System.Void"),
         new("KSA.SaveSystemRestart", "RestartInto", true, MethodAttributes.Public, "System.Void",
             ("System.String", "saveName"), ("System.String", "systemId")),
@@ -208,7 +209,7 @@ static class HostInspection
             (image.Reader.GetMethodDefinition(h).Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public).ToArray();
         var injected = constructors.Length == 1 ? image.Signature(constructors[0]).ParameterTypes : ImmutableArray<string>.Empty;
         Check(constructors.Length == 1 && injected.All(InjectedServices.Contains),
-            $"{name} has one public constructor, taking only StarMap services ({string.Join(", ", injected)})",
+            $"{name} has one public constructor, taking only StarMap services ({(injected.Length == 0 ? "none" : string.Join(", ", injected))})",
             $"found {string.Join("; ", constructors.Select(image.Describe).DefaultIfEmpty("none"))}; StarMap must be able to create it");
 
         var methods = type.GetMethods().ToArray();
