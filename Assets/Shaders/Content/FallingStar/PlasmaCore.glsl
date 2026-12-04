@@ -103,6 +103,10 @@ const float FS_WAKE_CHORD_GAIN = 1.5;
 // 32): a fade that ended at 0 left up to a third of the glow on that edge.
 const float FS_WAKE_LIMB = 0.45;
 const float FS_WAKE_LIMB_GONE = 0.1;
+// A lattice point is dark when any triangle that meets at it is turned away
+// from the camera, and comes up to its own brightness as the least square-on
+// of those triangles reaches this cosine to the view (see fsWakeVertex).
+const float FS_WAKE_EDGE = 0.08;
 // How many bulges the column has around it (a noise frequency on the unit
 // circle; the circle is 2 pi times this many noise cells round). Several
 // streamlines share one: a column whose every streamline had its own width
@@ -503,11 +507,16 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     lastLine -= (lastLine / FS_WAKE_SEGMENTS) * FS_WAKE_SEGMENTS;
     float rowUp = float(min(row + 1, FS_WAKE_RINGS));
     float rowDown = float(max(row - 1, 0));
+    float reachNext = fsWakeReach(nextLine, layerIndex);
+    float reachLast = fsWakeReach(lastLine, layerIndex);
+    vec3 atNext = fsWakePoint(nextLine, float(row), layerIndex, reachNext).world;
+    vec3 atLast = fsWakePoint(lastLine, float(row), layerIndex, reachLast).world;
+    vec3 atUp = fsWakePoint(line, rowUp, layerIndex, reach).world;
+    vec3 atDown = fsWakePoint(line, rowDown, layerIndex, reach).world;
     // Across both neighbours each way: where two facets meet at a ridge this
     // is their mean, which is what lets a ridge on the outline fade.
-    vec3 toNextLine = fsWakePoint(nextLine, float(row), layerIndex, fsWakeReach(nextLine, layerIndex)).world
-        - fsWakePoint(lastLine, float(row), layerIndex, fsWakeReach(lastLine, layerIndex)).world;
-    vec3 toOtherRow = fsWakePoint(line, rowUp, layerIndex, reach).world - fsWakePoint(line, rowDown, layerIndex, reach).world;
+    vec3 toNextLine = atNext - atLast;
+    vec3 toOtherRow = atUp - atDown;
     vec3 clean = normalize(axisMajor * (around.x * minor) + axisMinor * (around.y * major));
     vec3 own = cross(toNextLine, toOtherRow);
     float ownLength = length(own);
@@ -542,7 +551,42 @@ FsVertexResult fsWakeVertex(int vertexIndex, float layerIndex)
     vec3 eye = toEye / max(length(toEye), 1.0e-6);
     float eyeAlong = dot(eye, flow);
     float eyeAcross = sqrt(max(1.0 - eyeAlong * eyeAlong, 0.0));
-    float limb = smoothstep(FS_WAKE_LIMB_GONE, FS_WAKE_LIMB, abs(dot(own, eye)) / max(eyeAcross, 0.05));
+    // The mean normal fades a smooth outline, but where the tube folds
+    // sharply the lattice's own outline runs through points whose mean normal
+    // still faces the camera, and the glow would stop there at a hard edge.
+    // The outline of the lattice is exactly the set of edges between a
+    // triangle that faces the camera and one that does not, so a point that
+    // touches both kinds is on it: such a point is dark, and the glow fades to
+    // nothing along every outline however sharp the fold. The six triangles
+    // that meet at a point, in order around it (a quad is cut from its corner
+    // (1,0) to (0,1), so two of them reach the diagonal neighbours):
+    vec3 spokes[7] = vec3[7](
+        atNext - world,
+        atUp - world,
+        fsWakePoint(lastLine, rowUp, layerIndex, reachLast).world - world,
+        atLast - world,
+        atDown - world,
+        fsWakePoint(nextLine, rowDown, layerIndex, reachNext).world - world,
+        atNext - world);
+    float least = 1.0;
+    float most = -1.0;
+    for (int k = 0; k < 6; k++)
+    {
+        vec3 facet = cross(spokes[k], spokes[k + 1]);
+        float area = length(facet);
+        // At the first and the last ring some of the six do not exist.
+        if (area > 1.0e-9)
+        {
+            float facing = dot(facet, eye) / area;
+            least = min(least, facing);
+            most = max(most, facing);
+        }
+    }
+    // All toward the camera, all away from it (the far wall of the tube), or
+    // some of each: zero in the last case, and continuous into it.
+    float square = least > most ? 1.0 : max(max(least, -most), 0.0);
+    float edge = clamp(square / FS_WAKE_EDGE, 0.0, 1.0);
+    float limb = smoothstep(FS_WAKE_LIMB_GONE, FS_WAKE_LIMB, abs(dot(own, eye)) / max(eyeAcross, 0.05)) * edge;
     r.shade = vec4(0.0, 0.0, s, 1.0 - (1.0 - 0.8 * inside) * comeUp * limb);
     // Seen from the side, a column of thin glowing gas is brightest through
     // its middle and fades to nothing at its edges, as the chord through its

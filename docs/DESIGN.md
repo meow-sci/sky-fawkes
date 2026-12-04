@@ -75,6 +75,16 @@ The column has no rim and no hard sides:
   falls from 0.45 to 0.1, where nothing is left. The fade does not wait for 0: the outline of a lattice runs along
   its edges, whose points still face the eye by up to half the turn between two streamlines, and a fade that ended
   at 0 left up to a third of the glow on that edge.
+- A point on the lattice's own outline is dark, whatever its normal says. That normal is a mean, and where the
+  tube folds sharply the outline runs through points whose mean still faces the camera by 20 degrees: the glow
+  stopped there at a hard edge, stepped at the `low` profile and a straight line with multisampling (9.1). The
+  outline of a lattice is exactly its edges between a triangle that faces the camera and one that does not, so
+  each point looks at the six triangles that meet at it (two of them reach its diagonal neighbours, since a quad
+  is cut from corner to corner): if they do not all face the same way the point is on the outline and gets no
+  glow, and otherwise it comes up to its own brightness as the least square-on of them reaches a cosine of 0.08
+  to the view. The glow therefore fades to nothing along every outline however sharp the fold, and a sheet seen
+  edge-on, which used to show as a thin dashed line, draws nothing. Seven points of the lattice are worked out
+  for each vertex instead of five.
 - Toward any outline the fragment stage lets the glow run out smoothly (a smoothstep of the cosine), not on a
   straight ramp that ends in a visible line.
 - Everything that shapes it is noise read at the lattice's points, and the lattice is several points to a noise
@@ -873,7 +883,8 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   The colours are what the pictures show, not checked against anything. Nobody has judged whether a body's
   colour is right; the same pink-white on three of them is the emission of hot hydrogen and nitrogen saturating.
 - **The stored scenarios after all of the above** (`low` profile): `smoke`, `entry-conditions`, `entry-motion`,
-  `entry-flight` and `launched-design` ran with every expectation met.
+  `entry-flight` and `launched-design` ran with every expectation met, and again, with `large-craft`, after the
+  change to the column's outline below.
 - **The large craft from the repository's own files** (`large-craft.json`; `low` profile, night side, 60 km and
   7 km/s, each craft launched from its design and held tail first, at 45 degrees of pitch and broadside, seen from
   the side). Run in an instance deployed from `tests/game/vehicles` with no mod but this one. `flexo-1i`: 428
@@ -881,6 +892,50 @@ attached column. Nothing else was re-run on it. Profile `low` unless it says oth
   along the flow. `purrpose-two-1a`: 4310 parts, 17 929 vertices, panels of 4.81 m, rounding 1, the wake starting
   83.5, 50.0 and 13.4 m along. 123 steps in 36 s, every expectation met in two runs; the column is attached to the
   craft in all six pictures.
+- **A third independent pass** (a separate agent given the task and not the author's conclusions, after the three
+  fixes above; about 300 pictures in 37 minutes of game time, `low` profile unless it says otherwise, night side,
+  60 km and 7 km/s held unless it says otherwise). The launcher in 12 attitudes, `flexo-1i` in 11 and the station
+  (`purrpose-two-1a`) in 10: nose first,
+  roll with pitch and yaw together, 2 to 8 degrees, 88 to 93, 115 to 165, each from three to five cameras. Pitch
+  sweeps in steps of 0.5 or 1 degree: `flexo-1i` 0 to 5 and 30 to 60, the station 6 to 22 and 82 to 98, the
+  launcher 0 to 6 and 134 to 150. Thirty frames 1/30 s apart of each craft, and four each of the launcher and
+  `flexo-1i` at the `high` profile. `trailLength` 0.5, 1 and 2 and quality Low and High on `flexo-1i`,
+  `trailLength` on the station. The onset from 97 to 80 km, the fade at 35 km from 3300 to 2650 m/s, and a whole
+  deceleration of the launcher from 75 km with the attitude held at 15 degrees and time at 4x. The launcher at an
+  angle over Mars, Venus, Jupiter and Titan, `flexo-1i` over Mars. The wake stayed attached in every attitude and
+  on every body, no sweep showed a jump in the numbers or the pictures, every block its flash measure flagged
+  was a spark, and the renderer reported no failure. What it found and what became of it:
+
+  - The glow of the column's outer sheets often ended at a hard edge, straight or stepped, and sheets seen
+    edge-on showed as thin dashed lines: on all three craft, in a third to half of the frames from 2.5 radii,
+    and as straight lines at the `high` profile too. Fixed: the next entry.
+  - At `trailLength` 0.5 the station at 30 degrees of pitch and 20 of roll keeps little of its wake: next to the
+    hull the picture is a third as bright as at 1, where `flexo-1i` loses a sixth. The column's brightness runs
+    along each streamline's own length, so half the length brings the bright part twice as close to where the
+    streamline starts, and on this craft at this attitude the streamlines start along a slant 108 m deep (three
+    major semi-axes): the bright part of many of them now lies inside the craft's own length. Not changed: it
+    wants the setting's values below 1 to cut the wake short rather than squeeze it, which needs one more value
+    in the push constants (in the list below).
+  - At the fade the sparks keep their full rate down to a brightness of 0.1, by when the glow is faint: at 35 km
+    and 2950 m/s they are the most prominent thing in the picture. Left as it is (a matter of taste; in the list
+    below).
+  - Numbers that wobble without showing: on `flexo-1i` the wake's start slides 16 m between 0 and 3.5 degrees of
+    pitch (smoothly), and `gather` goes up and down by 0.05 between 36 and 40 degrees; on the launcher between 2
+    and 3.5 degrees the ellipse's axes are nearly equal and swap, so the slopes change sign while the start moves
+    0.2 m.
+  - Not covered by that pass: a deceleration of `flexo-1i`; the station at `high`, on other bodies and at quality
+    Low and High; daylight; views from below and from beyond 4 radii; sweeps in yaw or roll; cost.
+- **The column's hard outline** (2; the same frozen frames with the old and the new shader, swapped by
+  `shader.reload` with the simulation paused, stepping the effect 1/30 s between pairs). The launcher at 25
+  degrees of pitch and 30 of roll from 2.5 radii, 10 pairs at `low` and 4 at `high` (2560x1440); `flexo-1i` at 40
+  degrees, 6 pairs; the station at 30 degrees of pitch and 20 of roll, 6 pairs. Where the old picture has a
+  stepped or straight edge from glow to black, or a thin bright line along a fold, the new one fades over several
+  pixels and the line is gone; elsewhere the pictures are the same, and the mean brightness of the whole picture
+  is 0.99 of what it was on all three craft. A cheaper form that asked only the four neighbours already worked
+  out left a faint line in one of the three frames looked at closely and was dropped. Cost: GPU power at 60 fps with the old and the new
+  shader alternating gave +0.75, +0.28 and +0.30 W in one run and +0.4, -1.0 and +1.5 W in another, so the
+  measurement does not resolve it; from the earlier test of the lattice (2.4 times the vertex work for 0.2 to
+  0.3 W) the two extra points should cost under 0.1 W.
 - **Colour over altitude** (held engines first on the night side): pink head and pink wake at 98, 92 and 86 km
   and 7.4 km/s; a salmon-orange wake at 75 km; white head and cream wake at 60 km and 10.5 km/s.
 - **Cost.** Average GPU power at 60 fps, 1920x1080 framebuffer, `low` profile, camera three body radii from the
@@ -934,6 +989,15 @@ Seen in those pictures and not yet acted on:
   a flat salmon curtain. A vehicle parked in orbit stays in `fallingstar.state` with `secondsSinceNeeded` 0.
   Not looked at by that pass: a kitten on EVA, the fade on the two large craft, and a craft slowing down on its
   own.
+- From the third independent pass. `trailLength` 0.5 leaves a sprawling craft at a steep angle little wake (the
+  station at 30 degrees of pitch and 20 of roll: a third of the brightness next to the hull); the cure is for
+  values below 1 to cut the wake short instead of squeezing its brightness toward the hull. At the fade the
+  sparks outlast the glow: full rate at a brightness of 0.1. On the station the upper boom and the upstream
+  modules trail little glow and the column hangs below the boom, and on `flexo-1i` there is a dark stretch
+  between the front module and the next: those surfaces are sheltered by other parts. The white root of the
+  launcher's wake swells and shrinks fourfold in area between consecutive frames, which is the motion asked for.
+  The first picture after `vehicle.spawn`, `vehicle.control` or a `camera.orbit` given while paused is taken
+  from a different camera angle than the ones after it (the game or the harness, not the mod).
 
 ### 9.2 Open
 
