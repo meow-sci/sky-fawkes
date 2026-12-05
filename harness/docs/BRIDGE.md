@@ -100,7 +100,7 @@ type marks it required. This is the map.
 | Capture | `capture.screenshot` | A PNG of the frame. |
 | Window | `window.get`, `window.set` | Window and framebuffer size. |
 | Shaders | `shader.list`, `shader.reload` | Recompiling shader assets from disk while the game runs. |
-| Interface | `ui.set`, `ui.popups`, `ui.pointer`, `console.run`, `console.tail`, `console.commands` | Hiding the interface, closing popups, a pointer for menus and windows, the game's own terminal. |
+| Interface | `ui.set`, `ui.popups`, `ui.pointer`, `ui.keys`, `console.run`, `console.tail`, `console.commands` | Hiding the interface, closing popups, a pointer and typing for menus and windows, the game's own terminal. |
 | Reflection | `reflect.get`, `reflect.set`, `reflect.call`, `reflect.members`, `reflect.types` | Anything else in the process, by path. |
 
 `reflect.*` is the escape hatch and the discovery tool: `reflect.members {"path": "KSA.Vehicle", "filter": "Thrust"}`
@@ -239,9 +239,14 @@ moment of capture: pause first (`time.set {"speed": 0}`) when the exact instant 
 
 `ui.pointer` sends pointer events to the game's ImGui: `x` and `y` move the pointer (pixels from the window's top
 left corner, in the window's own units, which are half the framebuffer's on a Retina display), `down` presses or
-releases a button, and `click` presses it and releases it on the next frame. That is enough to open a menu, walk
-into a submenu and choose an entry, or to press a button in a window, and a `capture.screenshot` with `ui` shows
-the result. No real pointer moves and the 3D scene sees nothing, so this does not orbit the camera or pick a part.
+releases a button, `click` presses it and releases it on the next frame, `doubleClick` does that twice, and
+`wheel` turns the mouse wheel by a number of notches (negative scrolls a window's contents down). That
+is enough to open a menu, walk into a submenu and choose an entry, or to press a button in a window, and a
+`capture.screenshot` with `ui` shows the result. No real pointer moves and the 3D scene sees nothing, so this
+does not orbit the camera or pick a part. `ui.keys` types into a text field that is open: `text` types characters,
+then `key` presses and releases one key by its ImGui name (`Enter`, `Escape`, `Tab`, `Backspace`). A value in a
+window that can be dragged opens as a text field, its old text selected, when it is double-clicked, so
+`doubleClick` on it, a few frames, `ui.keys` with the new value and `Enter`, and a few frames more set it.
 
 - Move first, wait a few frames (`bridge.wait`), then click: an item is clicked only if the pointer was already
   over its window in the frame before, as a hand's always is.
