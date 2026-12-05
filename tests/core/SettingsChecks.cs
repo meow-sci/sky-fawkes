@@ -64,21 +64,28 @@ public static class SettingsChecks
     {
         var s = new SkyFawkesSettings
         {
-            Intensity = 9f,
+            Intensity = 19f,
             TrailLength = -1f,
-            HullGlow = 2.5f,
-            Debris = 7f,
+            HullGlow = 12.5f,
+            Debris = 17f,
             PreviewSpeedKms = 0.1f,
             PreviewDensity = 5f,
         };
         s.Validate();
-        checks.Check(s.Debris == SkyFawkesSettings.MaxDebris && SkyFawkesSettings.MaxDebris == 2f, $"debris clamps to 2 (got {s.Debris})");
+        checks.Check(SkyFawkesSettings.MaxIntensity == 10f && SkyFawkesSettings.MaxTrailLength == 10f
+                     && SkyFawkesSettings.MaxHullGlow == 10f && SkyFawkesSettings.MaxDebris == 10f,
+            "intensity, trail length, hull glow and debris go up to 10");
+        checks.Check(s.Debris == SkyFawkesSettings.MaxDebris, $"debris clamps to 10 (got {s.Debris})");
         var none = new SkyFawkesSettings { Debris = -0.5f };
         none.Validate();
         checks.Check(none.Debris == 0f, $"debris clamps to 0 (got {none.Debris})");
-        checks.Check(s.Intensity == SkyFawkesSettings.MaxIntensity, $"intensity clamps to 3 (got {s.Intensity})");
+        checks.Check(s.Intensity == SkyFawkesSettings.MaxIntensity, $"intensity clamps to 10 (got {s.Intensity})");
         checks.Check(s.TrailLength == 0f, $"trail length clamps to 0 (got {s.TrailLength})");
-        checks.Check(s.HullGlow == SkyFawkesSettings.MaxHullGlow, $"hull glow clamps to 2 (got {s.HullGlow})");
+        checks.Check(s.HullGlow == SkyFawkesSettings.MaxHullGlow, $"hull glow clamps to 10 (got {s.HullGlow})");
+        var within = new SkyFawkesSettings { Intensity = 6.5f, TrailLength = 9.75f, HullGlow = 3f, Debris = 4f };
+        within.Validate();
+        checks.Check(within.Intensity == 6.5f && within.TrailLength == 9.75f && within.HullGlow == 3f && within.Debris == 4f,
+            "values above the old maximums (3, 3, 2, 2) are kept");
         checks.Check(s.PreviewSpeedKms == SkyFawkesSettings.MinPreviewSpeedKms, $"preview speed clamps to 0.5 km/s (got {s.PreviewSpeedKms})");
         checks.Check(s.PreviewDensity == SkyFawkesSettings.MaxPreviewDensity, $"preview density clamps to 1 (got {s.PreviewDensity})");
 
@@ -105,9 +112,18 @@ public static class SettingsChecks
         checks.Check(bad.Quality == PlasmaQuality.Medium, "an unknown quality becomes Medium");
         checks.Check(bad.PreviewFlow == PreviewFlow.Velocity, "an unknown preview flow becomes Velocity");
 
-        var reset = new SkyFawkesSettings { Enabled = false, Intensity = 2f, PreviewEnabled = true, Quality = PlasmaQuality.High };
+        var reset = new SkyFawkesSettings { Enabled = false, Intensity = 2f, PreviewEnabled = true, Quality = PlasmaQuality.High, GasBody = "Mars" };
         reset.ResetToDefaults();
-        checks.Check(reset.PersistedEquals(new SkyFawkesSettings()) && !reset.PreviewEnabled, "reset restores every default, preview off");
+        checks.Check(reset.PersistedEquals(new SkyFawkesSettings()) && !reset.PreviewEnabled && reset.GasBody is null,
+            "reset restores every default, preview off, each vehicle's own gas");
+
+        var gas = new SkyFawkesSettings { GasBody = "  Mars " };
+        gas.Validate();
+        var blank = new SkyFawkesSettings { GasBody = "   " };
+        blank.Validate();
+        checks.Check(gas.GasBody == "Mars" && blank.GasBody is null, "the gas body is trimmed, and a blank one means each vehicle's own");
+        checks.Check(gas.Clone().GasBody == "Mars", "the gas body is copied with the rest");
+        checks.Check(!SettingsFile.Serialize(gas).Contains("Mars", StringComparison.Ordinal), "the gas body is never written to disk");
     }
 
     private static void RoundTrip(CheckRunner checks, string root)

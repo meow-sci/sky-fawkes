@@ -198,10 +198,12 @@ public static class GpuChecks
             "sparks: radiance scaled by the brightness factor");
         checks.Check(PlasmaPacking.UnpackTune(sparks.Tune).Seed == 9, "sparks: the vehicle seed is in the tuning bits");
         checks.Check(PlasmaPushBuilder.SparkVertexCount == 18, "a spark instance is eighteen vertices (three quads)");
-        PlasmaPush s3 = PlasmaPushBuilder.Sparks(degenerate with { SparkRate = 4f }, matrix, camera, 1f, float.NaN);
+        PlasmaPush s3 = PlasmaPushBuilder.Sparks(degenerate with { SparkRate = 40f }, matrix, camera, 1f, float.NaN);
         PlasmaPush s4 = PlasmaPushBuilder.Sparks(frame with { SparkRate = float.NaN }, matrix, camera, 1f, -3f);
         PlasmaPush s5 = PlasmaPushBuilder.Sparks(frame with { SparkRate = -1f }, matrix, camera, 1f, 7f);
-        checks.Check(s3.Body.W == 1f && s4.Body.W == 0f && s5.Body.W == 0f, "spark rate clamps to 0..1, NaN gives 0");
+        PlasmaPush sMid = PlasmaPushBuilder.Sparks(frame with { SparkRate = 4f }, matrix, camera, 1f, 0.5f);
+        checks.Check(s3.Body.W == 10f && s4.Body.W == 0f && s5.Body.W == 0f && sMid.Body.W == 4f,
+            "spark rate passes through up to 10 (LookTuning.MaxSparkRate) and clamps outside 0..10, NaN gives 0");
         checks.Check(s3.Body.Y == 0f && s4.Body.Y == 0f && s5.Body.Y == 1f, "spark pixel size clamps to 0..1, NaN gives 0");
         checks.Check(s3.FlowTrail.W == 0f && s3.Body.X == 1e-3f && s3.Body.Z == 0f && s3.FlowTrail.Z == 1f,
             "sparks: negative lengths clamp, radius floored, zero flow falls back to +Z");

@@ -148,15 +148,17 @@ public static class PlasmaLookSolver
     }
 
     /// <summary>
-    /// The share of spark slots alive at a time (DESIGN 4.4), 0..1: 0 on a cold wall and in rarefied flow, rising with
-    /// the wall temperature and the dynamic pressure, times the debris setting. Every constant is in
+    /// How readily the spark slots shed (DESIGN 4.4), 0..<see cref="LookTuning.MaxSparkRate"/>: 0 on a cold wall and
+    /// in rarefied flow, rising with the wall temperature and the dynamic pressure to 1, times the debris setting.
+    /// A slot's emitter sheds in a life with a chance of the rate times the square of its heating (capped at 1), so
+    /// at 1 the hottest places shed in every life and above 1 cooler ones do too. Every constant is in
     /// <see cref="LookTuning"/>. <see cref="Solve"/> also sets it to 0 while no plasma is drawn, and brings it in
     /// with the brightness up to <see cref="LookTuning.SparkFullBrightness"/>.
     /// </summary>
     /// <param name="wallTemperature">The lagged wall temperature, K.</param>
     /// <param name="stream">Free stream (density and speed give the dynamic pressure).</param>
     /// <param name="rarefaction">Rarefaction of the entry state, 0..1.</param>
-    /// <param name="debris">The debris setting, 0..2.</param>
+    /// <param name="debris">The debris setting, 0..10.</param>
     public static float SparkRate(double wallTemperature, in FreeStream stream, double rarefaction, float debris)
     {
         float wall = double.IsFinite(wallTemperature) ? (float)Math.Clamp(wallTemperature, 0.0, 1.0e4) : 0f;
@@ -166,8 +168,30 @@ public static class PlasmaLookSolver
         float hot = SmoothStep(LookTuning.SparkWallOnsetTemperature, LookTuning.SparkWallFullTemperature, wall);
         float push = SmoothStep(0f, LookTuning.SparkPressureFull, pressure);
         float continuum = 1f - SmoothStep(LookTuning.SparkRarefactionOnset, LookTuning.SparkRarefactionLimit, Unit(rarefaction));
-        return Saturate(hot * push * continuum * Setting(debris, 10f));
+        float rate = hot * push * continuum * Setting(debris, 10f);
+        return float.IsFinite(rate) ? Math.Clamp(rate, 0f, LookTuning.MaxSparkRate) : 0f;
     }
+
+    /// <summary>
+    /// How many spark slots to draw for a vehicle: the quality's count, times the debris setting above 1, at most
+    /// <see cref="SparkEmitters.MaxCount"/> times <see cref="LookTuning.MaxSparkCopies"/>. The renderer draws a
+    /// mesh's emitters once for each slot up to their number and repeats the draw with another seed for slots beyond
+    /// (<see cref="SparkCopies"/>). At a setting of 1 or less it is the quality's count.
+    /// </summary>
+    public static int SparkSlots(int qualityCount, float debris)
+    {
+        if (qualityCount <= 0) return 0;
+        float scale = MathF.Max(1f, Setting(debris, 10f));
+        return (int)MathF.Min(SparkEmitters.MaxCount * LookTuning.MaxSparkCopies, MathF.Ceiling(qualityCount * scale));
+    }
+
+    /// <summary>The spark instances drawn for <paramref name="slots"/> slots on a mesh of <paramref name="emitters"/>
+    /// emitters: every emitter once per copy of the draw, at most <see cref="LookTuning.MaxSparkCopies"/> copies.</summary>
+    public static int SparkInstances(int slots, int emitters) =>
+        slots > 0 && emitters > 0 ? Math.Min(slots, emitters * LookTuning.MaxSparkCopies) : 0;
+
+    /// <summary>The seed of copy <paramref name="copy"/> of a vehicle's spark draw (copy 0 is the vehicle's own).</summary>
+    public static int SparkCopySeed(int seed, int copy) => (seed + copy * LookTuning.SparkCopySeedStep) & 0xFF;
 
     private static float SmoothStep(float edge0, float edge1, float x)
     {

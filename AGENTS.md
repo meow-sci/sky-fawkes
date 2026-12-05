@@ -79,8 +79,9 @@ measured from recordings, is in `docs/reference/`.
   show whether streamers start afresh along that wall; run it after a change to where streamers shed
   (`StreamerRoots`, `sfStreamerLeaving`).
 - A menu or a window is worked with `ui.pointer` (pointer events to the game's ImGui, "Menus and windows without a
-  mouse" in `harness/docs/BRIDGE.md`) and checked by the mod's state and a picture taken with `ui`.
-  `tests/game/scenarios/mods-menu.json` does this for the mod's own menu; run it after a change to the menu.
+  mouse" in `harness/docs/BRIDGE.md`; `ui.keys` types into a field) and checked by the mod's state and a picture
+  taken with `ui`. `tests/game/scenarios/mods-menu.json` does this for the mod's own menu and
+  `tests/game/scenarios/settings-fields.json` for its settings window; run the one for what was changed.
 - A new scenario is checked without the game by `harness/ksa-agent run <file> --check`, then run once with
   `--continue-on-error` to see every expectation's actual value; set the ranges from those.
 - What the effect costs is judged by the game's frame time. Make the GPU the limit (`call window.set width=2560

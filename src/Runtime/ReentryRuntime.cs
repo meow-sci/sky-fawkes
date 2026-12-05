@@ -250,19 +250,20 @@ internal sealed partial class ReentryRuntime : IDisposable
             return;
         }
 
-        // Atmosphere and free stream.
+        // Atmosphere and free stream. The gas-body diagnostic swaps the gas and keeps the flight.
+        AtmosphereEntry? gas = GasOverride();
         AtmosphereEntry? entry;
         FreeStream stream;
         if (preview)
         {
             PhysicalAtmosphere? atmosphere = sample.Atmosphere;
-            entry = atmosphere is not null ? _atmospheres.Get(atmosphere.Mixture) : null;
+            entry = gas ?? (atmosphere is not null ? _atmospheres.Get(atmosphere.Mixture) : null);
             entry ??= _atmospheres.EarthAir;
             stream = PreviewStream(entry);
         }
         else
         {
-            entry = _atmospheres.Get(sample.Atmosphere!.Mixture);
+            entry = gas ?? _atmospheres.Get(sample.Atmosphere!.Mixture);
             stream = sample.Stream;
         }
 
@@ -270,6 +271,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         if (controlled)
         {
             _diagnostics.MixtureId = entry?.Model.Id;
+            _diagnostics.GasBody = gas is not null ? _settings.GasBody : null;
             _diagnostics.GasSource = entry?.GasSource;
             _diagnostics.GasFault = entry?.GameGas?.FaultReason;
             _diagnostics.Speed = stream.Speed;
@@ -335,7 +337,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             SheathLayers = gpuMesh is not null ? quality.SheathLayers : 0,
             WakeTubes = quality.WakeTubes,
             // The sparks read their emitters from the baked mesh; the bounding-box stand-in has none.
-            SparkCount = gpuMesh is not null ? quality.SparkCount : 0,
+            SparkCount = gpuMesh is not null ? PlasmaLookSolver.SparkSlots(quality.SparkCount, _settings.Debris) : 0,
             // So do the streamers their roots.
             StreamerCount = gpuMesh is not null ? quality.StreamerCount : 0,
             Seed = effect.Seed,
@@ -398,7 +400,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.SparkRate = frame.SparkRate;
             // Instances submitted; a view draws fewer or none when the vehicle is small on screen.
             _diagnostics.Sparks = submitted && frame.SparkRate > 0f && gpuMesh is not null
-                ? Math.Min(frame.SparkCount, gpuMesh.EmitterCount)
+                ? PlasmaLookSolver.SparkInstances(frame.SparkCount, gpuMesh.EmitterCount)
                 : 0;
             EndDiagnostics(effect);
         }
@@ -577,6 +579,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         for (int i = 0; i < _effects.Count; i++) _renderer.RetireMesh(_effects[i].GpuMesh);
         _effects.Clear();
         _atmospheres.Clear();
+        ForgetGasBody();
         _diagnostics = default;
         _hasStep = false;
         _system = null;

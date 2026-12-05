@@ -727,8 +727,31 @@ public static class PhysicsChecks
         float mid = PlasmaLookSolver.SparkRate(1250, dense, 0.0, 1f);
         checks.Near(mid, 0.5, 1e-4, "half way between onset and full wall temperature: half the rate");
         checks.Near(PlasmaLookSolver.SparkRate(1250, dense, 0.0, 0.5f), 0.25, 1e-4, "the debris setting scales the rate");
-        checks.Check(PlasmaLookSolver.SparkRate(1250, dense, 0.0, 2f) == 1f && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 0f) == 0f,
-            "debris 2 doubles (up to 1), debris 0 turns sparks off");
+        checks.Near(PlasmaLookSolver.SparkRate(1250, dense, 0.0, 2f), 1.0, 1e-4, "debris 2 doubles the rate");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense, 0.0, 0f) == 0f, "debris 0 turns sparks off");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense, 0.0, 1f) == 1f && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 6.5f) == 6.5f
+                     && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 10f) == LookTuning.MaxSparkRate && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 40f) == LookTuning.MaxSparkRate,
+            "at full heating the rate is the debris setting: 1 at 1, more above it, at most 10");
+
+        checks.Check(PlasmaLookSolver.SparkSlots(96, 1f) == 96 && PlasmaLookSolver.SparkSlots(96, 0.25f) == 96 && PlasmaLookSolver.SparkSlots(96, 0f) == 96,
+            "up to a debris setting of 1 the quality's slot count is drawn");
+        checks.Check(PlasmaLookSolver.SparkSlots(48, 2f) == 96 && PlasmaLookSolver.SparkSlots(96, 1.5f) == 144,
+            "above 1 the slots grow with the setting");
+        checks.Check(PlasmaLookSolver.SparkSlots(96, 10f) == 960 && PlasmaLookSolver.SparkSlots(192, 10f) == SparkEmitters.MaxCount * LookTuning.MaxSparkCopies
+                     && PlasmaLookSolver.SparkSlots(96, float.NaN) == 96 && PlasmaLookSolver.SparkSlots(0, 5f) == 0,
+            $"at most {SparkEmitters.MaxCount * LookTuning.MaxSparkCopies} (the most emitters a mesh has, {LookTuning.MaxSparkCopies} times); nonsense debris draws the quality's count, no slots stay none");
+        checks.Check(PlasmaLookSolver.SparkInstances(96, 256) == 96 && PlasmaLookSolver.SparkInstances(96, 40) == 96 && PlasmaLookSolver.SparkInstances(960, 40) == 160
+                     && PlasmaLookSolver.SparkInstances(960, 256) == 960 && PlasmaLookSolver.SparkInstances(96, 0) == 0 && PlasmaLookSolver.SparkInstances(0, 256) == 0,
+            "instances: the slots, at most the emitters once per copy of the draw");
+        bool seedsDiffer = true;
+        foreach (int seed in new[] { 0, 9, 200, 255 })
+        {
+            var copies = new HashSet<int>();
+            for (int copy = 0; copy < LookTuning.MaxSparkCopies; copy++) copies.Add(PlasmaLookSolver.SparkCopySeed(seed, copy));
+            seedsDiffer &= copies.Count == LookTuning.MaxSparkCopies && PlasmaLookSolver.SparkCopySeed(seed, 0) == seed && copies.All(c => c is >= 0 and <= 255);
+        }
+
+        checks.Check(seedsDiffer, "every copy of the spark draw has its own 8-bit seed, the first the vehicle's");
 
         bool monotonic = true;
         float last = -1f;
@@ -761,15 +784,16 @@ public static class PhysicsChecks
         double[] bad = [double.NaN, double.PositiveInfinity, double.NegativeInfinity, -1.0, 1e300];
         foreach (double value in bad)
         {
-            foreach (float debris in new[] { float.NaN, float.PositiveInfinity, -1f, 1f })
+            foreach (float debris in new[] { float.NaN, float.PositiveInfinity, -1f, 1f, 25f })
             {
                 float a = PlasmaLookSolver.SparkRate(value, dense, 0.0, debris);
                 float b = PlasmaLookSolver.SparkRate(2000, new FreeStream(value, value, value, value, value), value, debris);
-                safe &= a is >= 0f and <= 1f && b is >= 0f and <= 1f;
+                float most = debris == 1f ? 1f : LookTuning.MaxSparkRate;
+                safe &= a >= 0f && a <= most && b >= 0f && b <= most;
             }
         }
 
-        checks.Check(safe && PlasmaLookSolver.SparkRate(2000, dense, 0.0, float.NaN) == 0f, "nonsense input gives a rate in 0..1 (NaN debris gives 0)");
+        checks.Check(safe && PlasmaLookSolver.SparkRate(2000, dense, 0.0, float.NaN) == 0f, "nonsense input gives a rate in 0..1 at debris 1 and in 0..10 above (NaN debris gives 0)");
 
         FlowFootprint footprint = Footprint();
         FreeStream stream = AtmosphereFixtures.Flight("earth-70km").Stream;
@@ -940,7 +964,7 @@ public static class PhysicsChecks
         float.IsFinite(f.WakeMajor) && float.IsFinite(f.WakeMinor) && float.IsFinite(f.WakeAngle) && float.IsFinite(f.WakeStation) &&
         float.IsFinite(f.WakeLength) && Finite(f.ShockRadiance) && Finite(f.WakeRadiance) && Finite(f.HullRadiance) &&
         float.IsFinite(f.Raggedness) && float.IsFinite(f.StreakContrast) && f.TrailCut is >= 0f and <= 1f &&
-        f.Standoff >= 0 && f.WakeLength >= 0 && f.StreamerLength >= 0 && f.SparkRate is >= 0f and <= 1f;
+        f.Standoff >= 0 && f.WakeLength >= 0 && f.StreamerLength >= 0 && f.SparkRate >= 0f && f.SparkRate <= LookTuning.MaxSparkRate;
 
     /// <summary>A shock gas that returns the same (possibly nonsensical) value for everything.</summary>
     private sealed class BrokenGas(double value) : IShockGas

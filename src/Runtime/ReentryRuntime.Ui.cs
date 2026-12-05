@@ -19,6 +19,7 @@ internal sealed partial class ReentryRuntime
     private static readonly float4 ErrorColor = new(1f, 0.3f, 0.3f, 1f);
 
     private bool _windowVisible;
+    private bool _diagnosticsOpen;
 
     /// <summary>What the controlled vehicle saw this frame, for the diagnostics section. Plain values and references
     /// to existing strings only: filling it never allocates.</summary>
@@ -30,6 +31,9 @@ internal sealed partial class ReentryRuntime
         public bool FromPhysics;
         public IParentBody? Body;
         public string? MixtureId;
+
+        /// <summary>The body the gas was taken from in place of the vehicle's own (the gas-body diagnostic), or null.</summary>
+        public string? GasBody;
         public string? GasSource;
         public string? GasFault;
         public double Altitude;
@@ -278,6 +282,7 @@ internal sealed partial class ReentryRuntime
     private void DrawEffectSettings()
     {
         ImGui.SeparatorText("Effect");
+        ImGui.TextDisabled("Drag a value, or double-click it to type one.");
         if (!BeginSettingsTable("##effect")) return;
         try
         {
@@ -293,17 +298,17 @@ internal sealed partial class ReentryRuntime
             Row("Enabled", "Draw re-entry plasma on vehicles flying through an atmosphere.");
             if (ImGui.Checkbox("##Enabled", ref enabled)) { SetEnabled(enabled); }
 
-            Row("Intensity", "Brightness of the shock layer and trail. 1 is the calibrated look.");
-            changed |= ImGui.SliderFloat("##Intensity", ref intensity, 0f, SkyFawkesSettings.MaxIntensity, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            Row("Intensity", "Brightness of the shock layer and trail. 1 is the calibrated look; 0 to 10.");
+            changed |= LookDrag("##Intensity", ref intensity, SkyFawkesSettings.MaxIntensity);
 
-            Row("Trail length", "Length of the glowing wake behind the vehicle. 1 is the calibrated look.");
-            changed |= ImGui.SliderFloat("##TrailLength", ref trail, 0f, SkyFawkesSettings.MaxTrailLength, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            Row("Trail length", "Length of the glowing wake behind the vehicle. 1 is the calibrated look; 0 to 10.");
+            changed |= LookDrag("##TrailLength", ref trail, SkyFawkesSettings.MaxTrailLength);
 
-            Row("Hull glow", "Incandescence of the heated hull. 0 turns it off.");
-            changed |= ImGui.SliderFloat("##HullGlow", ref hullGlow, 0f, SkyFawkesSettings.MaxHullGlow, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            Row("Hull glow", "Incandescence of the heated hull. 0 turns it off; 1 is the calibrated look; up to 10.");
+            changed |= LookDrag("##HullGlow", ref hullGlow, SkyFawkesSettings.MaxHullGlow);
 
-            Row("Debris streaks", "Bits breaking off the hot windward surfaces and streaking away. 0 turns them off.");
-            changed |= ImGui.SliderFloat("##Debris", ref debris, 0f, SkyFawkesSettings.MaxDebris, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            Row("Debris streaks", "Bits breaking off the hot windward surfaces and streaking away. 0 turns them off; 1 is the calibrated look; above 1 cooler places shed too and more streaks are drawn, up to 10.");
+            changed |= LookDrag("##Debris", ref debris, SkyFawkesSettings.MaxDebris);
 
             Row("Quality", "Sheath layers, wake tubes, debris streaks and the resolution of the flow-exposure bake. Changing it rebakes vehicle shapes.");
             changed |= ImGui.Combo("##Quality", ref quality, "Low\0Medium\0High\0\0");
@@ -347,12 +352,10 @@ internal sealed partial class ReentryRuntime
             ImGui.EndDisabled();
 
             Row("Speed", "Air speed, km/s (LEO return about 7.8, lunar return about 11, Galileo at Jupiter about 47).");
-            changed |= ImGui.SliderFloat("##PreviewSpeed", ref speed, SkyFawkesSettings.MinPreviewSpeedKms,
-                SkyFawkesSettings.MaxPreviewSpeedKms, "%.1f km/s", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+            changed |= LogDrag("##PreviewSpeed", ref speed, SkyFawkesSettings.MinPreviewSpeedKms, SkyFawkesSettings.MaxPreviewSpeedKms, "%.1f km/s");
 
             Row("Air density", "Free-stream density, kg/m^3 (Earth: about 1e-6 at 100 km, 1e-4 at 65 km, 1.2 at sea level).");
-            changed |= ImGui.SliderFloat("##PreviewDensity", ref density, SkyFawkesSettings.MinPreviewDensity,
-                SkyFawkesSettings.MaxPreviewDensity, "%.2e kg/m^3", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+            changed |= LogDrag("##PreviewDensity", ref density, SkyFawkesSettings.MinPreviewDensity, SkyFawkesSettings.MaxPreviewDensity, "%.2e kg/m^3");
 
             Row("Direction", "Where the air comes from. The vehicle's +X axis is taken as its nose and +Z as its belly. Along velocity falls back to nose first below 5 m/s.");
             changed |= ImGui.Combo("##PreviewFlow", ref flow, "Along velocity\0Tail first\0Nose first\0Belly first\0\0");
@@ -375,6 +378,7 @@ internal sealed partial class ReentryRuntime
     private void DrawDiagnostics()
     {
         bool open = ImGui.CollapsingHeader("Diagnostics");
+        _diagnosticsOpen = open;
         ImGui.SameLine();
         ImGui.TextDisabled("(?)");
         ImGui.SetItemTooltip("The controlled vehicle's entry state as Sky Fawkes computes it, plus renderer counters.");
@@ -395,6 +399,8 @@ internal sealed partial class ReentryRuntime
             ImGui.Text($"Render hooks: {_hookCosts.Render.Last:F3} ms last, {_hookCosts.Render.Average:F3} ms average, {_hookCosts.Render.PeakLastSecond:F3} ms peak (1 s)");
             ImGui.Text($"Allocated by the hooks: {_hookCosts.AllocatedLastFrame} bytes last frame, {_hookCosts.AllocatedTotal} over {_hookCosts.Frames} frames");
         }
+
+        DrawGasBody();
 
         if (!BeginSettingsTable("##diagnostics")) return;
         try
@@ -446,6 +452,58 @@ internal sealed partial class ReentryRuntime
 
         if (ImGui.Button("  Copy diagnostics  ")) ImGui.SetClipboardText(DiagnosticsText());
     }
+
+    /// <summary>The gas-body diagnostic: which body's atmosphere every effect takes its gas from. Session only.</summary>
+    private void DrawGasBody()
+    {
+        if (!BeginSettingsTable("##gas")) return;
+        try
+        {
+            Row("Gas from", "Takes the gas (composition, colour, heating) of every effect from this body's atmosphere instead of the one each vehicle flies through; speed, density and temperature stay the vehicle's own. For trying the looks of other atmospheres. Not saved.");
+            string? chosen = _settings.GasBody;
+            if (ImGui.BeginCombo("##GasBody", chosen ?? OwnGasLabel))
+            {
+                try
+                {
+                    if (ImGui.Selectable(OwnGasLabel, chosen is null)) SetGasBody(null);
+                    foreach (string id in GasBodies())
+                    {
+                        if (ImGui.Selectable(id, id == chosen)) SetGasBody(id);
+                    }
+                }
+                finally
+                {
+                    ImGui.EndCombo();
+                }
+            }
+        }
+        finally
+        {
+            ImGui.EndTable();
+        }
+
+        if (_settings.GasBody is not null && _gasBodyFault is not null) ImGui.TextColored(ErrorColor, "Gas from: " + _gasBodyFault);
+    }
+
+    private const string OwnGasLabel = "Each vehicle's own body";
+
+    private void SetGasBody(string? id)
+    {
+        _settings.GasBody = id;
+        _settings.Validate();
+    }
+
+    /// <summary>A look multiplier: drag it, or double-click (or Ctrl+click) it to type a value, 0 to
+    /// <paramref name="max"/>.</summary>
+    private static bool LookDrag(string id, ref float value, float max) =>
+        ImGui.DragFloat(id, ref value, LookDragSpeed, 0f, max, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+
+    /// <summary>Change of a look multiplier per pixel dragged: 0 to 10 over a thousand pixels.</summary>
+    private const float LookDragSpeed = 0.01f;
+
+    /// <summary>A value over several decades, dragged along a logarithmic scale (500 pixels end to end) or typed.</summary>
+    private static bool LogDrag(string id, ref float value, float min, float max, string format) =>
+        ImGui.DragFloat(id, ref value, (max - min) / 500f, min, max, format, ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
 
     private static bool BeginSettingsTable(string id)
     {
@@ -509,7 +567,7 @@ internal sealed partial class ReentryRuntime
         text.Append(c, $"Settings: {SettingsFile.Serialize(_settings).ReplaceLineEndings(" ")}\n");
         if (d.Valid)
         {
-            text.Append(c, $"Body {d.Body?.Id ?? "none"}, atmosphere {d.MixtureId ?? "none"}, state {d.Status}{(d.Preview ? " (preview)" : "")}, ")
+            text.Append(c, $"Body {d.Body?.Id ?? "none"}, atmosphere {d.MixtureId ?? "none"}{(d.GasBody is null ? "" : " (gas from " + d.GasBody + ")")}, state {d.Status}{(d.Preview ? " (preview)" : "")}, ")
                 .Append(c, $"values from {(d.FromPhysics ? "flight solver" : "atmosphere model")}\n");
             text.Append(c, $"Altitude {d.Altitude:F0} m, speed {d.Speed:F1} m/s, Mach {d.Mach:F3}, density {d.Density:G4} kg/m^3\n");
             if (d.Evaluated)

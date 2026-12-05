@@ -202,9 +202,21 @@ public static class LookTuning
     /// body's size to get the game's light units.</summary>
     public const float LightGain = 1f;
 
-    // Debris streaks (sparks). Spark rate = saturate(smoothstep(onset, full, T_w) * smoothstep(0, full, q)
-    // * (1 - smoothstep(onset, limit, rarefaction)) * debris setting) * smoothstep(VisibleBrightness,
-    // SparkFullBrightness, B): 0 while no plasma is drawn, and coming in with it.
+    // Debris streaks (sparks). Spark rate = min(smoothstep(onset, full, T_w) * smoothstep(0, full, q)
+    // * (1 - smoothstep(onset, limit, rarefaction)) * debris setting, MaxSparkRate) * smoothstep(VisibleBrightness,
+    // SparkFullBrightness, B): 0 while no plasma is drawn, and coming in with it. At a debris setting of 1 it is at
+    // most 1, the hottest places shedding in every life of their slots; above 1 it goes on rising, so cooler places
+    // shed too, and the slots drawn grow with the setting (PlasmaLookSolver.SparkSlots).
+
+    /// <summary>The most the spark rate can be: the debris setting's maximum times a rate of 1.</summary>
+    public const float MaxSparkRate = 10f;
+
+    /// <summary>The most times the spark draw is made for one vehicle and view. Slots beyond the mesh's emitters are
+    /// further copies of the draw over the same emitters, each with another seed, so their sparks are their own.</summary>
+    public const int MaxSparkCopies = 4;
+
+    /// <summary>What a copy of the spark draw adds to the vehicle's seed (8 bits): odd, so four copies differ.</summary>
+    public const int SparkCopySeedStep = 101;
 
     /// <summary>Brightness at which the sparks are at their full rate. Below the brightness at which plasma is drawn
     /// there are none, and at the end of an entry the wall is still hot and the air dense when the glow goes out

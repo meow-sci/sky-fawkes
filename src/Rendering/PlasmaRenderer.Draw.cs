@@ -58,8 +58,12 @@ internal sealed unsafe partial class PlasmaRenderer
         public int Layers;
         public int Tubes;
 
-        /// <summary>Spark instances, at most the mesh's emitter count; 0 draws none.</summary>
+        /// <summary>Spark instances, at most the mesh's emitter count times <c>LookTuning.MaxSparkCopies</c>; 0 draws
+        /// none. Beyond the emitter count they are further copies of the draw, each with its own seed.</summary>
         public int Sparks;
+
+        /// <summary>The mesh's emitter count: the most instances one copy of the spark draw has.</summary>
+        public int Emitters;
 
         /// <summary>The first emitter vertex: the spark draw's firstInstance.</summary>
         public int FirstEmitter;
@@ -273,7 +277,7 @@ internal sealed unsafe partial class PlasmaRenderer
             }
 
             // Sparks: the whole hull must span a few dozen pixels, or the streaks would be specks.
-            int sparks = wantSparks && 2f * hullPixels >= SparkMinPixels ? Math.Min(frame.SparkCount, emitters) : 0;
+            int sparks = wantSparks && 2f * hullPixels >= SparkMinPixels ? PlasmaLookSolver.SparkInstances(frame.SparkCount, emitters) : 0;
 
             // Streamers: as many as the hull's size on screen can show. Fewer roots drawn means the same surface
             // shared among fewer streamers, so each is wider.
@@ -308,6 +312,7 @@ internal sealed unsafe partial class PlasmaRenderer
                 Layers = layers,
                 Tubes = tubes,
                 Sparks = sparks,
+                Emitters = emitters,
                 FirstEmitter = sparks > 0 ? item.Mesh!.EmitterStart : 0,
                 StreamerMesh = streamers > 0 ? mesh : null,
                 Streamers = streamers,
@@ -414,13 +419,23 @@ internal sealed unsafe partial class PlasmaRenderer
                 }
 
                 // The binding advances per instance, so instance k reads vertex firstInstance + k: the emitter copies
-                // appended after the mesh's own vertices. The six quad corners come from gl_VertexIndex.
-                PlasmaPush push = PlasmaPushBuilder.Sparks(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f,
-                    _viewPixelSize);
+                // appended after the mesh's own vertices. The six quad corners come from gl_VertexIndex. Slots beyond
+                // the emitters (a debris setting above 1) are the same draw again with another seed.
                 mesh.BindVertexStream(commands, MeshAttribute.Interleaved, 0);
-                commands.PushConstants(_layout, PushStages, ByteSize.Zero, push);
-                commands.Draw(PlasmaPushBuilder.SparkVertexCount, draw.Sparks, 0, firstInstance: draw.FirstEmitter);
-                _drawsThisFrame++;
+                ref readonly PlasmaFrameParams frame = ref items[draw.Item].Frame;
+                int left = draw.Sparks;
+                for (int copy = 0; left > 0 && copy < LookTuning.MaxSparkCopies; copy++)
+                {
+                    int count = Math.Min(left, draw.Emitters);
+                    PlasmaPush push = copy == 0
+                        ? PlasmaPushBuilder.Sparks(in frame, in draw.MeshToClip, draw.CameraInMesh, 1f, _viewPixelSize)
+                        : PlasmaPushBuilder.Sparks(frame with { Seed = PlasmaLookSolver.SparkCopySeed(frame.Seed, copy) },
+                            in draw.MeshToClip, draw.CameraInMesh, 1f, _viewPixelSize);
+                    commands.PushConstants(_layout, PushStages, ByteSize.Zero, push);
+                    commands.Draw(PlasmaPushBuilder.SparkVertexCount, count, 0, firstInstance: draw.FirstEmitter);
+                    _drawsThisFrame++;
+                    left -= count;
+                }
             }
         }
     }

@@ -46,10 +46,14 @@ public readonly record struct QualityProfile(int SheathLayers, int WakeTubes, in
 /// </summary>
 public sealed class SkyFawkesSettings
 {
-    public const float MaxIntensity = 3f;
-    public const float MaxTrailLength = 3f;
-    public const float MaxHullGlow = 2f;
-    public const float MaxDebris = 2f;
+    /// <summary>The most any of the four look multipliers (intensity, trail length, hull glow, debris) can be set
+    /// to. <c>PlasmaLookSolver</c> accepts as much.</summary>
+    public const float MaxLookMultiplier = 10f;
+
+    public const float MaxIntensity = MaxLookMultiplier;
+    public const float MaxTrailLength = MaxLookMultiplier;
+    public const float MaxHullGlow = MaxLookMultiplier;
+    public const float MaxDebris = MaxLookMultiplier;
     public const float MinPreviewSpeedKms = 0.5f;
     public const float MaxPreviewSpeedKms = 50f;
     public const float MinPreviewDensity = 1e-7f;
@@ -69,16 +73,16 @@ public sealed class SkyFawkesSettings
 
     public bool Enabled { get; set; } = DefaultEnabled;
 
-    /// <summary>Brightness multiplier of the shock layer and wake, 0..3.</summary>
+    /// <summary>Brightness multiplier of the shock layer and wake, 0..10.</summary>
     public float Intensity { get; set; } = DefaultIntensity;
 
-    /// <summary>Wake length multiplier, 0..3.</summary>
+    /// <summary>Wake length multiplier, 0..10.</summary>
     public float TrailLength { get; set; } = DefaultTrailLength;
 
-    /// <summary>Hull incandescence multiplier, 0..2.</summary>
+    /// <summary>Hull incandescence multiplier, 0..10.</summary>
     public float HullGlow { get; set; } = DefaultHullGlow;
 
-    /// <summary>Debris streaks multiplier (how many bits break off a hot hull), 0..2.</summary>
+    /// <summary>Debris streaks multiplier (how many bits break off a hot hull), 0..10.</summary>
     public float Debris { get; set; } = DefaultDebris;
 
     public PlasmaQuality Quality { get; set; } = DefaultQuality;
@@ -101,6 +105,13 @@ public sealed class SkyFawkesSettings
 
     public PreviewFlow PreviewFlow { get; set; } = DefaultPreviewFlow;
 
+    /// <summary>A diagnostic: the id of the body whose atmosphere gives every effect its gas (composition, colour,
+    /// heating constant) in place of the body each vehicle flies through; the flight itself (speed, density,
+    /// temperature) stays the vehicle's own. Null for each vehicle's own body. Session only: never written to
+    /// disk.</summary>
+    [JsonIgnore]
+    public string? GasBody { get; set; }
+
     /// <summary>The layer, tube, bake and spark sizes of the current quality.</summary>
     [JsonIgnore]
     public QualityProfile QualityProfile => QualityProfile.For(Quality);
@@ -117,12 +128,14 @@ public sealed class SkyFawkesSettings
         PreviewDensity = Clamp(PreviewDensity, MinPreviewDensity, MaxPreviewDensity, DefaultPreviewDensity);
         if (!Enum.IsDefined(Quality)) Quality = DefaultQuality;
         if (!Enum.IsDefined(PreviewFlow)) PreviewFlow = DefaultPreviewFlow;
+        if (string.IsNullOrWhiteSpace(GasBody)) GasBody = null;
+        else if (GasBody.Length != GasBody.Trim().Length) GasBody = GasBody.Trim();
     }
 
-    /// <summary>Restores every value, including the session-only preview switch, to its default.</summary>
+    /// <summary>Restores every value, including the session-only preview switch and gas body, to its default.</summary>
     public void ResetToDefaults() => CopyFrom(new SkyFawkesSettings());
 
-    /// <summary>Copies every value, including the session-only preview switch.</summary>
+    /// <summary>Copies every value, including the session-only preview switch and gas body.</summary>
     public void CopyFrom(SkyFawkesSettings other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -138,6 +151,7 @@ public sealed class SkyFawkesSettings
         PreviewSpeedKms = other.PreviewSpeedKms;
         PreviewDensity = other.PreviewDensity;
         PreviewFlow = other.PreviewFlow;
+        GasBody = other.GasBody;
     }
 
     public SkyFawkesSettings Clone()

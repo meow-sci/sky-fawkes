@@ -45,6 +45,7 @@ internal sealed partial class ReentryRuntime
                 ["airFromPhysics"] = d.FromPhysics,
                 ["body"] = d.Body?.Id,
                 ["mixture"] = d.MixtureId,
+                ["gasBody"] = d.GasBody,
                 ["gasSource"] = d.GasSource,
                 ["gasFault"] = d.GasFault,
                 ["altitude"] = Number(d.Altitude, 1),
@@ -121,6 +122,8 @@ internal sealed partial class ReentryRuntime
                 ["open"] = _menuOpen,
             },
             ["settingsWindow"] = _windowVisible,
+            // Whether the window's Diagnostics section was open when the window was last drawn.
+            ["diagnosticsOpen"] = _diagnosticsOpen,
             ["inEditor"] = InEditor,
             // Values of the frame that was last drawn.
             ["drawsSubmitted"] = _submittedThisFrame,
@@ -133,6 +136,14 @@ internal sealed partial class ReentryRuntime
                 ["maxSpeed"] = AnimationClock.MaxSpeed,
                 ["simulationSpeed"] = Number(Universe.GetSimulationSpeed(), 4),
                 ["achievedFraction"] = Number(Universe.GetAchivedSpeedFraction(), 4),
+            },
+            // The gas-body diagnostic: the body chosen (null: each vehicle's own), why it gives no gas if it does not,
+            // and the bodies of this star system that have an atmosphere.
+            ["gas"] = new JsonObject
+            {
+                ["body"] = _settings.GasBody,
+                ["fault"] = _settings.GasBody is not null ? _gasBodyFault : null,
+                ["bodies"] = new JsonArray(GasBodies().Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()),
             },
             ["controlled"] = controlled,
             ["effects"] = effects,
@@ -273,6 +284,7 @@ internal sealed partial class ReentryRuntime
                     case "previewSpeedKms": next.PreviewSpeedKms = value.GetValue<float>(); break;
                     case "previewDensity": next.PreviewDensity = value.GetValue<float>(); break;
                     case "previewFlow": next.PreviewFlow = ParseEnum<PreviewFlow>(key, value); break;
+                    case "gasBody": next.GasBody = GasBodyParameter(value); break;
                     default: throw new ArgumentException($"sky-fawkes has no setting '{key}'.");
                 }
             }
@@ -304,8 +316,18 @@ internal sealed partial class ReentryRuntime
             ["previewSpeedKms"] = _settings.PreviewSpeedKms,
             ["previewDensity"] = _settings.PreviewDensity,
             ["previewFlow"] = _settings.PreviewFlow.ToString(),
+            ["gasBody"] = _settings.GasBody,
             ["file"] = _settingsPath,
         }.ToJsonString();
+    }
+
+    /// <summary>A body of the current star system that has an atmosphere, or "" for each vehicle's own.</summary>
+    private static string? GasBodyParameter(JsonNode value)
+    {
+        string id = value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>().Trim() : throw new ArgumentException("'gasBody' must be a body's id, or \"\" for each vehicle's own.");
+        if (id.Length == 0) return null;
+        List<string> bodies = GasBodies();
+        return bodies.Contains(id) ? id : throw new ArgumentException($"'gasBody' must be one of {string.Join(", ", bodies)}, or \"\".");
     }
 
     private static T ParseEnum<T>(string key, JsonNode value)

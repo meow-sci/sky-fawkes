@@ -84,8 +84,9 @@ public struct PlasmaFrameParams
 
     // Sparks (debris streaks).
 
-    /// <summary>0..1: the share of spark slots that are alive at a time (the shader scales it by the emitter's local
-    /// heating, so sparks leave windward, exposed and sharp places).</summary>
+    /// <summary>0..10 (<c>LookTuning.MaxSparkRate</c>): how readily the spark slots shed; up to 1 at a debris setting
+    /// of 1 (the shader scales it by the emitter's local heating, squared, so sparks leave windward, exposed and sharp
+    /// places, and above 1 cooler places as well).</summary>
     public float SparkRate;
 
     /// <summary>Spark instances to draw, each reading one emitter of the mesh; 0 disables the sparks.</summary>

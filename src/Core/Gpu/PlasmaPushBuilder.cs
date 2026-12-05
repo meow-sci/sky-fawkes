@@ -1,4 +1,5 @@
 using System.Numerics;
+using SkyFawkes.Physics;
 
 namespace SkyFawkes.Gpu;
 
@@ -142,7 +143,7 @@ public static class PlasmaPushBuilder
         // The layer bits of the tuning word mean nothing to the spark stages; 2 is the smallest value they hold.
         PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale, 2);
         push.FlowTrail.W = MathF.Max(frame.WakeLength, 0f);
-        float rate = float.IsFinite(frame.SparkRate) ? Math.Clamp(frame.SparkRate, 0f, 1f) : 0f;
+        float rate = float.IsFinite(frame.SparkRate) ? Math.Clamp(frame.SparkRate, 0f, LookTuning.MaxSparkRate) : 0f;
         float pixel = float.IsFinite(pixelSize) ? Math.Clamp(pixelSize, 0f, 1f) : 0f;
         push.Body = new Vector4(MathF.Max(frame.ReferenceRadius, 1e-3f), pixel, MathF.Max(frame.Standoff, 0f), rate);
         return push;

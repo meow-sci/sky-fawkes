@@ -247,13 +247,16 @@ away. Nothing is simulated on the CPU; every spark is a pure function of the pha
 draw is instanced once per emitter, eighteen vertices each: three camera-facing quads built from the vertex
 index, the spark itself and two shower pieces. Each instance reads one *emitter*, a copy of a hull vertex
 appended after the mesh's own vertices (2.3), through the sheath's vertex stream bound at instance rate. The
-instance index is used only as a random seed.
+instance index is used only as a random seed. Above a debris setting of 1 there can be more slots than emitters:
+the draw is then made again over the same emitters, up to four times in all, each copy with the vehicle's seed
+plus 101 times its number (`PlasmaLookSolver.SparkCopySeed`), so the sparks of each copy are their own.
 
 - Every instance is a slot with its own period (90 to 300 phase units, a second or more) and offset. Each period
   a new life starts. It happens only if a random number is below the spark rate (4.4) times the square of the
   emitter's heating (the sheath's inclination, exposure and sharpness term, full from 0.8), so sparks leave
   leading edges and noses far more than flat faces, and never the lee side. Slots whose emitter is not heated
-  draw nothing.
+  draw nothing. The rate is at most 1 at a debris setting of 1; above that it goes on rising with the setting, so
+  less heated places shed as well.
 - A spark lives 45 to 180 phase units (roughly 0.6 to 2.3 s). It starts at the emitter lifted by the standoff, is
   caught by the flow and swept downstream toward 0.12 to 0.48 times the streaming speed, and drifts out across
   the flow by up to 1.3 body radii. It flares up at once, flickers like a tumbling bit, and fades slowly, cooling
@@ -525,7 +528,7 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 | Streak contrast | `mix(0.45, 0.9, saturate((log10 ρ + 5.5)/2)) · (1 − 0.7·rarefaction)` |
 | Raggedness | `mix(0.45, 0.25, rarefaction)` |
 | Trail cut | `1 − min(trail setting, 1)`: the share of the wake's and the streamers' length that is cut off. The look is laid out over the length at a setting of 1 (2) |
-| Spark rate | `smoothstep(700 K, 1800 K, T_w) · smoothstep(0, 3 kPa, ρV²/2) · (1 − smoothstep(0.1, 0.5, rarefaction)) · debris setting`, clamped to 0..1, times `smoothstep(0.004, 0.1, B)`: 0 while no plasma is drawn (sparks take the shock and wake colours) and coming in with it. Every edge is an estimate |
+| Spark rate | `smoothstep(700 K, 1800 K, T_w) · smoothstep(0, 3 kPa, ρV²/2) · (1 − smoothstep(0.1, 0.5, rarefaction)) · debris setting`, clamped to 0..10 (at most 1 at the default setting of 1), times `smoothstep(0.004, 0.1, B)`: 0 while no plasma is drawn (sparks take the shock and wake colours) and coming in with it. Every edge is an estimate. The slots drawn are the quality's spark count times the debris setting above 1 (`SparkSlots`), at most 4 times 256 |
 | Scroll rate | `6 + 42·smoothstep(0.05, 0.25, B) + 48·B` radii per second: calm at onset (9 at B 0.06), turbulent once the glow is established (61 at B 0.27, 78 at B 0.63). It sets the pace of all motion (2) |
 | Visible | B > 0.004 or hull radiance above 0.01 |
 
@@ -674,14 +677,19 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
 | Setting | Default | Range |
 | --- | --- | --- |
 | Enabled | true | |
-| Intensity | 1.0 | 0 to 3 |
-| Trail length | 1.0 | 0 to 3; above 1 the wake and the streamers stretch, below 1 they end sooner and are otherwise as at 1 |
-| Hull glow | 1.0 | 0 to 2 |
-| Debris streaks | 1.0 | 0 to 2; scales the spark rate (0 turns the sparks off) |
+| Intensity | 1.0 | 0 to 10 |
+| Trail length | 1.0 | 0 to 10; above 1 the wake and the streamers stretch, below 1 they end sooner and are otherwise as at 1 |
+| Hull glow | 1.0 | 0 to 10 |
+| Debris streaks | 1.0 | 0 to 10; scales the spark rate (0 turns the sparks off), and above 1 the number of slots drawn as well (4.4) |
 | Quality | Medium | Low (4 layers, 3 tubes, bake 64, 48 sparks, 128 streamers), Medium (6, 4, 96, 96, 256), High (8, 5, 128, 192, 384) |
 | Cast light | true | |
 | Preview | off | Forces an entry on the controlled vehicle from a speed (0.5 to 50 km/s) and a density (1e-7 to 1 kg/m³) slider and a flow direction (along the velocity, nose first, tail first, belly first), for looking at the effect without flying one. Uses the body's atmosphere, or Earth air where there is none. Never saved as on |
 | Debug timings | false | |
+| Gas from | each vehicle's own body | A diagnostic: the id of a body of the current star system that has an atmosphere. Every effect then takes its gas (the mixture: composition, colour, Sutton-Graves constant, shock gas) from that body's atmosphere, and its flight (speed, density, temperature, speed of sound) from the vehicle's own; the preview takes the chosen gas too. Resolved once for each choice and star system. Never saved; `skyfawkes.settings gasBody=` (`""` for each vehicle's own; another id is refused with the list), and `skyfawkes.state` reports `gas.body`, `gas.fault`, `gas.bodies` and `controlled.gasBody` |
+
+The four look values go up to 10, more than any look they were tuned for: at an intensity of 6.5 the plasma is
+white, at a trail length of 10 the launcher's wake runs 3 km. Nothing checks that such values look like anything
+real; they are there for whoever wants them.
 
 ### 5.4 UI
 
@@ -704,6 +712,13 @@ Plain object with defaults, `Validate()` clamps, atomic save, debounced autosave
   and a diagnostics section for the controlled vehicle (atmosphere, speed, Mach, density, heating in W/cm², shock
   temperature, brightness B, wall temperature, spark rate and sparks submitted, mesh vertex and triangle counts,
   bake time, draws last frame, last error, "Copy diagnostics").
+  - The look values and the preview's speed and density are drag fields (`ImGui.DragFloat`): dragged, 0.01 a
+    point for the look values and along a logarithmic scale for the preview's, or double-clicked (or
+    Ctrl-clicked) to type a value, which is held to the field's range. A line under "Effect" says so.
+  - The diagnostics section opens with "Gas from" (5.3), a list of "Each vehicle's own body" and the bodies of
+    the star system that have an atmosphere, in the system's order; a fault (no such body, no atmosphere) is shown
+    in red under it. `skyfawkes.state` reports `diagnosticsOpen`, whether the section was open when the window
+    was last drawn.
 
 ### 5.5 Loader contract
 
@@ -764,7 +779,8 @@ sections 2, 4, 6 and R1 to R8.
 - **Level of detail**: the sheath is skipped below about 3 pixels of projected radius (the wake still draws);
   layer and tube counts fall with projected size. The sparks are skipped when the hull spans less than about 24
   pixels (twice the projected radius), when the spark rate is 0, or when the mesh has no emitters; otherwise the
-  instance count is the quality's spark count, capped by the emitter count. The streamers are skipped when the hull
+  instance count is the vehicle's slot count (4.4), at most the emitter count times four, drawn as one draw per
+  emitter count's worth (2, Sparks). The streamers are skipped when the hull
   spans less than 12 pixels; from 120 pixels on the count is the quality's streamer count, capped by the root
   count, and in between it follows the size (never fewer than 24), with the roots drawn made wider to cover the
   same surface (2). A vehicle drawn with the wake only (no plasma mesh yet) has neither sparks nor streamers.
@@ -1368,6 +1384,23 @@ Seen in those pictures and not yet acted on:
   in the same hour. The change reads two numbers of the game's in the frame hook and nothing on the menu's
   path; a real pointer over the window spoils that scenario (`harness/docs/HARNESS.md`), and whether one did
   here is not known.
+- **The settings fields, larger values and the gas body** (5.3, 5.4; `low` profile, the launcher held at 60 km
+  and 7 km/s on the night side). `settings-fields.json` (128 steps) works the window with the pointer and
+  `ui.keys`: Intensity double-clicked and 6.5 typed gives 6.5, 25 typed into Trail length gives 10, Hull glow
+  dragged 100 points from 1 gives 2, 10 typed into Debris gives 10, 3 typed and left with Escape leaves it at 10,
+  and Mars picked from Diagnostics > Gas from gives Mars's gas over Earth; the pictures show the fields and the
+  open list. With debris at 10 the spark rate was 7.5 to 9.4 against 0.3 to 0.9 at 1, and the launcher's wake
+  311.7 m at a trail length of 1 and 3117.1 m at 10. One paused frame at debris 1, 3 and 10: rate 0.33, 0.99 and
+  3.31, 96, 288 and 960 spark instances, 4, 5 and 7 draws in the frame (one, two and four spark draws); there are
+  visibly more streaks at each step. Before the extra spark draws, when the slots stopped at the launcher's 256
+  emitters, 10 showed hardly more than 3. `gas-body.json` (145 steps) gives each of the eleven bodies with an
+  atmosphere in turn, the state naming that body's mixture with the flight still Earth's, and a picture of each:
+  B 0.97 for Venus's gas, 0.66 Earth, 0.96 Mars, 0.81 Io, 1 Titan, 0.68 Triton, 0.76 Pluto, and 0 for Jupiter,
+  Saturn, Uranus and Neptune, whose hydrogen and helium reach a shock of 2000 to 2200 K at 7 km/s against 6100 to
+  6400 K for the rest. The colours: Venus, Mars and Io blue-violet, Titan and Pluto violet, Earth and Triton pink.
+  An unknown body is refused with the list, and `""` gives each vehicle its own again. On the same build all
+  fourteen scenarios pass, `mods-menu` among them, and `hook-cost` gave the frame hook 0.0039 ms idle and 0.011
+  glowing, 0 bytes.
 - **Tried and left out, because the frame time did not move**: sharing the third lattice coordinate's hashes
   between the two noise lookups of a streamer that use the same one (0.00 ms); fragment stages built for each
   draw, without the branches of the others (0.03 to 0.05 ms, for one more asset a draw); leaving the scene
@@ -1392,6 +1425,10 @@ Seen in those pictures and not yet acted on:
   frames, was not looked at, on screen or on video: only the clock's rate was measured (9.1). A simulation that
   falls behind the speed it is set to, which slows the motion with it, was not seen: the launcher kept up at
   1000x. Why `mods-menu` failed in half its runs on that build is not known (9.1).
+- The look values above the old maximums (intensity and trail length above 3, hull glow and debris above 2) were
+  looked at in still pictures of the launcher only. What four spark draws of up to 256 instances each cost the
+  frame was not measured, nor what a trail of 10 looks like behind a large craft. The preview's speed and density
+  fields were not worked in the game, by drag or by typing, and the preview was not run with a chosen gas.
 - A failure latched while creating pipelines is not retried when the shaders change, although section 6 says it
   is: the frame hook returns on `PlasmaRenderer.Failed` before it reaches `BeginFrame`, which is where the retry
   is. Found by reading during the performance work, not provoked in the game, and not changed.
