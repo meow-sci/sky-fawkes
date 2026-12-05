@@ -1,6 +1,6 @@
 # Sky Fawkes
 
-A Kitten Spacy Agency mod to add re-entry VFX
+A Kitten Space Agency mod to add re-entry VFX
 
 # media
 
