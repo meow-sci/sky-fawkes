@@ -219,7 +219,10 @@ Every number is a named constant at the top of `PlasmaStreamers.glsl`, except th
 rules, which are in `LookTuning` and `PlasmaPushBuilder`, and the wall rule's, which are in `StreamerRoots`.
 
 **Motion.** Everything that moves is a function of one clock, the *phase*: body radii of gas travel, which the
-CPU advances at the scroll rate (4.4) in real time and stops while the simulation is paused. The recordings in
+CPU advances at the scroll rate (4.4) at the speed the simulation runs (`AnimationClock`): slower than real time
+in slow motion, faster under time warp up to ten times real time, held at ten times for any faster warp, and
+stopped while the simulation is paused. The cap is where the motion stops reading as motion: at ten times the
+sparks' flicker (8 to 25 cycles a second at 1x) is already faster than most frames. The recordings in
 `docs/reference` show a smooth, steady glow at onset and, at full heating, detail that is new in every 30 fps
 frame while the outline stays put. So nothing here drifts slowly:
 
@@ -317,8 +320,9 @@ file includes a sibling by its bare name. Every file with an include needs
   1/255; 0 at a setting of 1 or more), 24-31 seed. The sparks use the seed. A word of zeros but for the layer count
   is a trail of full length.
 - The **phase** is the time integral of the scroll rate (4.4; body radii per second), wrapped at 32768 by the
-  CPU (once in some minutes at full rate: every pattern jumps once, which the motion hides). It advances with
-  real (player) time so the motion does not race under time warp.
+  CPU (once in some minutes at full rate, once in some tens of seconds at ten times: every pattern jumps once,
+  which the motion hides). It advances with real (player) time times the speed the simulation reaches, capped at
+  10 (2, Motion; 5.2).
 - Rarefaction is folded in by the CPU: it thickens the standoff and lowers the streak contrast.
 - `PlasmaPushBuilder.Sheath/Wake/Sparks/Streamers` build the block from `PlasmaFrameParams` (per vehicle and
   frame) plus the per-view matrix, camera position, brightness factor, layer count (sheath and wake), pixel size
@@ -652,9 +656,16 @@ Per `research/atmosphere-data.md`, "Recommended data path":
 - Vehicles in ground contact are skipped.
 - Time bases: the wall temperature advances with the simulation step (`Universe.GetLastSimStep().DeltaTime`,
   counted once per new step, so it is zero while paused and scales with time warp); the streak phase advances
-  with player time and stops while `Universe.IsPaused()`. A test can step it while paused: the agent command
-  `skyfawkes.animate {seconds}` (`src/Runtime/AgentCommands.cs`) queues real seconds that the next frame applies
-  to every vehicle's phase, so pictures a known time apart can be taken with nothing else changing.
+  with player time times the speed the simulation reaches, `Universe.GetSimulationSpeed()` times
+  `Universe.GetAchivedSpeedFraction()` (the share of the set speed that the game's simulation keeps up with, 1
+  unless its steps take longer than a frame), from 0 to 10 (`AnimationClock`, `src/Core/Physics`). Taken once a
+  frame from the speed and not from the simulation step, it moves on evenly in every frame, where a new step is
+  not applied in every frame. The smoothing of the flow direction and the sweeping of effects that are no longer
+  needed stay in player time. A test can step the phase while paused: the agent command
+  `skyfawkes.animate {seconds}` (`src/Runtime/AgentCommands.cs`) queues seconds that the next frame applies to
+  every vehicle's phase as they are, so pictures a known time apart can be taken with nothing else changing.
+  `skyfawkes.state` reports the clock as `animation`: its speed in the last frame, the rate measured over the last
+  second of real time, the cap, and the game's set speed and share reached.
 
 ### 5.3 Settings (`src/Core/Settings`, JSON at `<mod folder>/settings.json`)
 
@@ -774,7 +785,7 @@ src/
     Geometry/                    plasma mesh build, flow exposure bake, footprint, flow frame, vertex packing,
                                  spark emitters, streamer roots
     Gpu/                         PlasmaPush, PlasmaPacking, PlasmaFrameParams, PlasmaPushBuilder
-    Physics/                     species data, shock gas, entry model, palette, look mapping
+    Physics/                     species data, shock gas, entry model, palette, look mapping, animation clock
     Settings/                    settings model and autosaver
   Runtime/                       hooks, per-vehicle state, sampling, mesh lifecycle, UI
     AeroMeshExtractor.cs         the only reader of the game's aero mesh; also compiled into the aero host tool
@@ -1344,6 +1355,19 @@ Seen in those pictures and not yet acted on:
   than a build changes it, which is why the comparisons were made in one session. On that day every hook time
   was about three times what the same build gave the day before (idle 0.007 against 0.002, glowing 0.034 against
   0.011), with both builds: the machine, not the change.
+- **The motion at the game's speed** (2, Motion; `low` profile, the launcher held at 60 km and 7 km/s on the night
+  side; `animation-speed.json`, 78 steps). Set to 1x, 0.25x, 4x, 10x, 50x, 1000x and paused, the clock's rate
+  measured over a second of real time was 1, 0.25, 3.99, 9.96, 10, 10 and 0 seconds of motion per second, the
+  game reached 0.9997 to 1 of the speed it was set to throughout, and the effect was drawn at every speed. The
+  picture at 10x is the effect as at 1x with a hotter hull, which heats in game time. On the same build `smoke`,
+  `hook-cost`, `game-profiler`, `capsule`, `entry-conditions`, `entry-flight`, `entry-motion`, `launched-design`,
+  `trail-length` and `large-craft` pass with their expectations unchanged; `hook-cost` gave the idle frame hook
+  0.0102 and 0.0071 ms in two runs and the glowing one 0.025, 0 bytes, within what the build before gave on a
+  busy machine (0.0045 to 0.0093 idle). `mods-menu` failed in 3 of 6 runs, in different steps (a click on Mods
+  that did not open the menu, a click on Enabled that did not take), where the build before passed 3 runs of 3
+  in the same hour. The change reads two numbers of the game's in the frame hook and nothing on the menu's
+  path; a real pointer over the window spoils that scenario (`harness/docs/HARNESS.md`), and whether one did
+  here is not known.
 - **Tried and left out, because the frame time did not move**: sharing the third lattice coordinate's hashes
   between the two noise lookups of a streamer that use the same one (0.00 ms); fragment stages built for each
   draw, without the branches of the others (0.03 to 0.05 ms, for one more asset a draw); leaving the scene
@@ -1364,6 +1388,10 @@ Seen in those pictures and not yet acted on:
   comparisons in `tests/core`.
 - That a rebake used to leave one frame drawn with the wake column alone (5.1) comes from reading the code. That
   frame was never caught in a picture, before the change or after it.
+- How the motion looks under time warp, from 2x to the cap at 10x, where the sparks' flicker is faster than the
+  frames, was not looked at, on screen or on video: only the clock's rate was measured (9.1). A simulation that
+  falls behind the speed it is set to, which slows the motion with it, was not seen: the launcher kept up at
+  1000x. Why `mods-menu` failed in half its runs on that build is not known (9.1).
 - A failure latched while creating pipelines is not retried when the shaders change, although section 6 says it
   is: the frame hook returns on `PlasmaRenderer.Failed` before it reaches `BeginFrame`, which is where the retry
   is. Found by reading during the performance work, not provoked in the game, and not changed.

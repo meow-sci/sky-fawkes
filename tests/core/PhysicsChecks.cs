@@ -27,6 +27,7 @@ public static class PhysicsChecks
         Blackbodies(checks);
         LookMapping(checks);
         SparkRates(checks);
+        AnimationSpeed(checks);
         Allocations(checks);
     }
 
@@ -800,6 +801,44 @@ public static class PhysicsChecks
         var owned = new PlasmaFrameParams { SparkCount = 64 };
         PlasmaLookSolver.Solve(State(0.5, pink), earth, footprint, stream, 2400, LookSettings.Default, ref owned);
         checks.Check(owned.SparkCount == 64, "Solve leaves the spark count to the caller");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // The animation clock (DESIGN 2, Motion).
+
+    private static void AnimationSpeed(CheckRunner checks)
+    {
+        checks.Group("physics: animation clock follows the simulation's speed, capped (DESIGN 2, Motion)");
+        checks.Check(AnimationClock.SpeedFor(1.0, 1.0) == 1.0, "1x: real time");
+        checks.Check(AnimationClock.SpeedFor(0.0, 1.0) == 0.0, "paused: stands still");
+        checks.Check(AnimationClock.SpeedFor(0.25, 1.0) == 0.25 && AnimationClock.SpeedFor(0.5, 1.0) == 0.5, "slow motion: slower");
+        checks.Check(AnimationClock.SpeedFor(4.0, 1.0) == 4.0 && AnimationClock.SpeedFor(10.0, 1.0) == 10.0, "4x and 10x: as fast");
+        checks.Check(AnimationClock.SpeedFor(50.0, 1.0) == AnimationClock.MaxSpeed && AnimationClock.SpeedFor(1e7, 1.0) == AnimationClock.MaxSpeed,
+            $"50x and 10 000 000x: held at {AnimationClock.MaxSpeed}x");
+        checks.Check(AnimationClock.MaxSpeed == 10.0, "the cap is 10x");
+        checks.Check(AnimationClock.SpeedFor(10.0, 0.5) == 5.0 && AnimationClock.SpeedFor(1.0, 0.8) == 0.8,
+            "a simulation that falls behind slows the motion with it");
+        checks.Check(AnimationClock.SpeedFor(40.0, 0.5) == AnimationClock.MaxSpeed, "the cap applies to the speed reached");
+        checks.Check(AnimationClock.SpeedFor(4.0, double.NaN) == 4.0 && AnimationClock.SpeedFor(4.0, 3.0) == 4.0 && AnimationClock.SpeedFor(4.0, -1.0) == 0.0,
+            "a share reached outside 0..1 is clamped, and a missing one counts as all of it");
+        checks.Check(AnimationClock.SpeedFor(double.NaN, 1.0) == 0.0 && AnimationClock.SpeedFor(-2.0, 1.0) == 0.0
+                     && AnimationClock.SpeedFor(double.PositiveInfinity, 1.0) == AnimationClock.MaxSpeed,
+            "a speed that is not a number or negative stands still; an infinite one is held at the cap");
+
+        // Frames of a quarter of a second, so that four of them make a second exactly.
+        var clock = new AnimationClock();
+        double total = 0.0;
+        for (int i = 0; i < 3; i++) total += clock.Advance(0.25, 4.0, 1.0);
+        checks.Check(clock.MeasuredRate == 0.0, "nothing is measured before a whole second has passed");
+        total += clock.Advance(0.25, 4.0, 1.0);
+        checks.Check(total == 4.0, "one real second at 4x moves the motion on by 4 s");
+        checks.Check(clock.MeasuredRate == 4.0, "and the clock measures 4 animation seconds per real second");
+        total = 0.0;
+        for (int i = 0; i < 4; i++) total += clock.Advance(0.25, 100.0, 1.0);
+        checks.Check(total == 10.0 && clock.MeasuredRate == 10.0, "a second at 100x moves it on by 10 s, and measures 10");
+        checks.Check(clock.Advance(0.016, 0.0, 1.0) == 0.0 && clock.Speed == 0.0, "paused: a frame moves nothing");
+        checks.Check(clock.Advance(double.NaN, 1.0, 1.0) == 0.0 && clock.Advance(-1.0, 1.0, 1.0) == 0.0,
+            "a frame time that is not a number or negative moves nothing");
     }
 
     // ---------------------------------------------------------------------------------------------------------

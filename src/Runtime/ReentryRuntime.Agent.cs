@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using SkyFawkes.Physics;
 using SkyFawkes.Rendering;
 using SkyFawkes.Settings;
 using KSA;
@@ -123,6 +124,16 @@ internal sealed partial class ReentryRuntime
             ["inEditor"] = InEditor,
             // Values of the frame that was last drawn.
             ["drawsSubmitted"] = _submittedThisFrame,
+            // The motion's clock (AnimationClock): its speed in the last frame and measured over the last second of
+            // real time, in multiples of real time, beside the speed the game is set to and the share of it reached.
+            ["animation"] = new JsonObject
+            {
+                ["speed"] = Number(_clock.Speed, 4),
+                ["measuredRate"] = Number(_clock.MeasuredRate, 4),
+                ["maxSpeed"] = AnimationClock.MaxSpeed,
+                ["simulationSpeed"] = Number(Universe.GetSimulationSpeed(), 4),
+                ["achievedFraction"] = Number(Universe.GetAchivedSpeedFraction(), 4),
+            },
             ["controlled"] = controlled,
             ["effects"] = effects,
             ["renderer"] = new JsonObject

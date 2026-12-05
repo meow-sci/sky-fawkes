@@ -54,7 +54,9 @@ measured from recordings, is in `docs/reference/`.
 - How fast something moves is judged from pictures a known time apart: pause (`time.set speed=0`), then
   `skyfawkes.animate seconds=0.0333` before each `shot`. `tests/game/scenarios/entry-motion.json` does this;
   `docs/reference/reentry-footage.md` holds the same kind of strip from recordings of real entries, the measure to
-  compare them with (its section G), and what a look change should be checked against.
+  compare them with (its section G), and what a look change should be checked against. The motion runs at the
+  game's speed, up to ten times real time (`docs/DESIGN.md` 2, Motion), so a look is judged at 1x;
+  `tests/game/scenarios/animation-speed.json` checks the clock at each speed.
 - Motion at the full frame rate: `harness/ksa-agent video start`, run the scenario, `harness/ksa-agent video stop`,
   then `harness/ksa-agent video frames <file> --at <s> --out <strip.png>` to read consecutive frames as one
   picture. OBS records only the game's window, in a profile and scene collection of the harness's own, and is put

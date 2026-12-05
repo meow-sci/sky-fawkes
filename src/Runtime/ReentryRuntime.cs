@@ -70,6 +70,9 @@ internal sealed partial class ReentryRuntime : IDisposable
 
     /// <summary>Seconds of animation a test asked for (<see cref="AgentAnimate"/>), applied by the next frame update.</summary>
     private double _animationStep;
+
+    /// <summary>The motion's clock: real time at the simulation's speed, capped at ten times real time.</summary>
+    private AnimationClock _clock;
     private bool _hasStep;
     private UniverseTime _lastStepTime;
     private object? _system;
@@ -156,7 +159,10 @@ internal sealed partial class ReentryRuntime : IDisposable
             if (_renderer.Failed) return;
 
             _meshes.AdoptUploads(_renderer);
-            UpdateVehicles(dt, simulationDt, Universe.IsPaused());
+            // The motion runs at the speed the simulation reaches, capped (AnimationClock); a test can step it while
+            // paused (skyfawkes.animate), which gives frames a known time apart with nothing else changing.
+            double animationDt = _clock.Advance(dt, Universe.GetSimulationSpeed(), Universe.GetAchivedSpeedFraction()) + _animationStep;
+            UpdateVehicles(dt, simulationDt, animationDt);
             _animationStep = 0.0;
             _meshes.Pump(_renderer);
             Sweep();
@@ -189,7 +195,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         return fresh && double.IsFinite(dt) && dt > 0.0 ? Math.Min(dt, MaxSimulationStep) : 0.0;
     }
 
-    private void UpdateVehicles(double dt, double simulationDt, bool paused)
+    private void UpdateVehicles(double dt, double simulationDt, double animationDt)
     {
         ReadOnlySpan<Vehicle> vehicles = Program.VehiclesInFrame;
         Vehicle? controlled = Program.ControlledVehicle;
@@ -202,7 +208,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             sawControlled |= isControlled;
             try
             {
-                UpdateVehicle(vehicle, isControlled, dt, simulationDt, paused);
+                UpdateVehicle(vehicle, isControlled, dt, simulationDt, animationDt);
             }
             catch (Exception error)
             {
@@ -213,7 +219,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         if (!sawControlled) _diagnostics = default;
     }
 
-    private void UpdateVehicle(Vehicle vehicle, bool controlled, double dt, double simulationDt, bool paused)
+    private void UpdateVehicle(Vehicle vehicle, bool controlled, double dt, double simulationDt, double animationDt)
     {
         // Every vehicle of the star system comes through here in every frame. One that is not flown, has no effect
         // and either stands on something or is above its body's atmosphere (or round a body without one) needs
@@ -336,9 +342,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         };
         var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow, _settings.Debris);
         PlasmaLook result = PlasmaLookSolver.Solve(in state, entry.Model, in footprint, in stream, effect.WallTemperature, in look, ref frame);
-        // The animation follows real time and stops with the simulation. A test can step it while paused
-        // (skyfawkes.animate), which gives frames a known time apart with nothing else changing.
-        effect.AdvancePhase(result.ScrollRate, (paused ? 0.0 : dt) + _animationStep);
+        effect.AdvancePhase(result.ScrollRate, animationDt);
 
         bool submitted = false;
         if (result.Visible)
