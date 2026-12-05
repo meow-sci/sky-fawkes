@@ -409,7 +409,8 @@ internal static class GameCommands
         "ui.pointer",
         "Moves the interface's pointer and presses or releases a mouse button, as events to the game's ImGui only, so "
         + "a menu or a window can be worked with nobody at the mouse. The 3D scene does not see them. A real mouse "
-        + "moving over the window takes the pointer back.",
+        + "moving over the window takes the pointer back; one resting anywhere does not. The reply's 'held' says "
+        + "whether the game takes the pointer to be over its window, sending no position of its own.",
         Params =
         [
             "x:number - pixels from the left edge of the window (with y)",
@@ -459,6 +460,7 @@ internal static class GameCommands
             }
 
             io.AddMousePosEvent(originX + x, originY + y);
+            HoldPointer(window);
         }
 
         // ImGui takes one change of a button per frame from its queue, so the release of a click lands a frame
@@ -496,8 +498,31 @@ internal static class GameCommands
         {
             ["pointer"] = new JsonArray(N(io.MousePos.X - originX, 1), N(io.MousePos.Y - originY, 1)),
             ["overInterface"] = io.WantCaptureMouse,
+            ["held"] = PointerHeld(window),
         };
     }
+
+    // The game's ImGui backend keeps the window the real cursor is in (a weak reference set by a cursor-enter event
+    // and cleared by a cursor-leave). While its window has the focus and that is empty, it sends the real cursor's
+    // position every frame, which would undo every move of ui.pointer a frame later. A cursor that rests where the
+    // window opened, or anywhere outside it, never sends the enter. So a move of ui.pointer sets it to the game's
+    // window, as a hand moving in would: then only the real mouse's own events (a move over the window, an enter, a
+    // leave) take the pointer back. Null where this game build has no such field.
+    private static readonly FieldInfo? MouseWindowField =
+        typeof(ImGuiBackendGlfwImpl).GetField("_mouseWindow", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    private static void HoldPointer(GlfwWindow window)
+    {
+        if (MouseWindowField?.GetValue(ImGuiBackend.Glfw) is WeakReference<GlfwWindow?> mouseWindow)
+        {
+            mouseWindow.SetTarget(window);
+        }
+    }
+
+    // Whether the backend takes the cursor to be over the game's window, so that it sends no position of its own.
+    private static bool PointerHeld(GlfwWindow window) =>
+        MouseWindowField?.GetValue(ImGuiBackend.Glfw) is WeakReference<GlfwWindow?> mouseWindow
+        && mouseWindow.TryGetTarget(out GlfwWindow? target) && ReferenceEquals(target, window);
 
     [BridgeCommand(
         "ui.keys",

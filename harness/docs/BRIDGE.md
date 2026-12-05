@@ -252,7 +252,10 @@ window that can be dragged opens as a text field, its old text selected, when it
   over its window in the frame before, as a hand's always is.
 - A submenu opens after the pointer has rested on its entry for a moment; wait about 30 frames.
 - A real mouse moving over the game's window sends its own position and takes the pointer back. Keep it away
-  while a test runs.
+  while a test runs. One resting anywhere, over the window or not, does not: the game's ImGui backend sends the
+  real cursor's position every frame while its window has the focus and it has not seen the cursor come in,
+  and a move of `ui.pointer` tells it the cursor is in, as a hand's coming in would. The reply's `held` says
+  whether it takes the pointer to be over its window.
 - Positions are found from a picture: take one with `ui`, read the pixel, halve it when `window.get` reports
   `pixelsPerUnit` 2.
 - The game hides its menu bar when its "Auto-Hide Menu Bar" setting is on and the pointer is below the top line.
