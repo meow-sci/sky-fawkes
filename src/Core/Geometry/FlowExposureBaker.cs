@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// Bakes <see cref="FlowExposure"/> for a mesh with three orthographic depth rasterisations, one per axis.

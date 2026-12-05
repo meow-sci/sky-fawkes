@@ -39,9 +39,9 @@
   // in manifest.toml as disabled and is not copied.
   "mods": [
     {
-      "id": "falling-star",
-      "stage": "artifacts/stage/falling-star",
-      "build": ["dotnet", "build", "FallingStar.csproj", "-c", "Release", "-v", "q", "-nologo"],
+      "id": "sky-fawkes",
+      "stage": "artifacts/stage/sky-fawkes",
+      "build": ["dotnet", "build", "SkyFawkes.csproj", "-c", "Release", "-v", "q", "-nologo"],
       "enabled": true
     }
   ],
@@ -125,5 +125,17 @@
     // Bridge calls run once after every launch that waits for ready, before the profile's own:
     // { "call": "<method>", "params": {...}, "timeoutMs": 30000, "optional": false }.
     "startup": []
+  },
+
+  // Recording video with OBS Studio ('ksa-agent video ...'; harness/docs/HARNESS.md, "Video").
+  "video": {
+    // OBS: the program, its folder or (macOS) OBS.app. Empty: the usual install places.
+    "obs": "",
+    // The start of the game window's title; only a window with this title that belongs to the game's
+    // own process is ever recorded.
+    "window": "Kitten Space Agency",
+    // The folder holding ffmpeg and ffprobe ('video frames' needs them). Empty: PATH, then the usual
+    // package manager folders.
+    "ffmpeg": ""
   }
 }

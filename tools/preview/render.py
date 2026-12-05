@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Render look-dev previews of the Falling Star plasma shader without the game.
+"""Render look-dev previews of the Sky Fawkes plasma shader without the game.
 
-The shipped shader core (Assets/Shaders/Content/FallingStar/PlasmaCore.glsl) is injected into a
+The shipped shader core (Assets/Shaders/Content/SkyFawkes/PlasmaCore.glsl) is injected into a
 WebGL2 page, which a headless Chromium-family browser renders to PNG files.
 
     python3 tools/preview/render.py                 # every scenario, one PNG each
     python3 tools/preview/render.py --sheet         # one contact sheet
     python3 tools/preview/render.py --only capsule-side stage-side
 
-Set FALLING_STAR_BROWSER to the browser executable if it is not found.
+Set SKY_FAWKES_BROWSER to the browser executable if it is not found.
 """
 import argparse
 import json
@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-CORE = ROOT / "Assets" / "Shaders" / "Content" / "FallingStar" / "PlasmaCore.glsl"
+CORE = ROOT / "Assets" / "Shaders" / "Content" / "SkyFawkes" / "PlasmaCore.glsl"
 TEMPLATE = HERE / "preview_template.html"
 SCENARIOS = HERE / "scenarios.json"
 OUT = ROOT / "artifacts" / "preview"
@@ -40,7 +40,7 @@ BROWSERS = [
 
 
 def find_browser():
-    override = os.environ.get("FALLING_STAR_BROWSER")
+    override = os.environ.get("SKY_FAWKES_BROWSER")
     candidates = [override] if override else BROWSERS
     for candidate in candidates:
         if not candidate:
@@ -50,7 +50,7 @@ def find_browser():
         found = shutil.which(candidate)
         if found:
             return found
-    sys.exit("No Chromium-family browser found. Set FALLING_STAR_BROWSER.")
+    sys.exit("No Chromium-family browser found. Set SKY_FAWKES_BROWSER.")
 
 
 def load_scenarios(path):
@@ -129,7 +129,7 @@ def main():
 
     browser = find_browser()
     args.out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="falling-star-preview-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="sky-fawkes-preview-") as tmp:
         workdir = Path(tmp)
         if args.sheet:
             sheet_options = dict(options, cols=args.cols)

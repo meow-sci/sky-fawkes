@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace FallingStar.Settings;
+namespace SkyFawkes.Settings;
 
 /// <summary>Detail level of the plasma draws and of the flow-exposure bake.</summary>
 public enum PlasmaQuality
@@ -26,14 +26,17 @@ public enum PreviewFlow
     BellyFirst = 3,
 }
 
-/// <summary>Layer, tube and bake sizes of one <see cref="PlasmaQuality"/>.</summary>
-public readonly record struct QualityProfile(int SheathLayers, int WakeTubes, int BakeResolution)
+/// <summary>Layer, tube, bake, spark and streamer sizes of one <see cref="PlasmaQuality"/>.</summary>
+/// <param name="SparkCount">Spark instances drawn per vehicle and view, at most (a mesh has up to 256 emitters).</param>
+/// <param name="StreamerCount">Streamer instances drawn per vehicle and view, at most (a mesh has up to 384 roots;
+/// with fewer drawn, each is wider).</param>
+public readonly record struct QualityProfile(int SheathLayers, int WakeTubes, int BakeResolution, int SparkCount, int StreamerCount)
 {
     public static QualityProfile For(PlasmaQuality quality) => quality switch
     {
-        PlasmaQuality.Low => new QualityProfile(4, 3, 64),
-        PlasmaQuality.High => new QualityProfile(8, 5, 128),
-        _ => new QualityProfile(6, 4, 96),
+        PlasmaQuality.Low => new QualityProfile(4, 3, 64, 48, 128),
+        PlasmaQuality.High => new QualityProfile(8, 5, 128, 192, 384),
+        _ => new QualityProfile(6, 4, 96, 96, 256),
     };
 }
 
@@ -41,11 +44,16 @@ public readonly record struct QualityProfile(int SheathLayers, int WakeTubes, in
 /// User settings (DESIGN 5.3). Plain .NET: no game types. Every property has a default; <see cref="Validate"/>
 /// clamps ranges, repairs non-finite values and maps unknown enum values to their defaults.
 /// </summary>
-public sealed class FallingStarSettings
+public sealed class SkyFawkesSettings
 {
-    public const float MaxIntensity = 3f;
-    public const float MaxTrailLength = 3f;
-    public const float MaxHullGlow = 2f;
+    /// <summary>The most any of the four look multipliers (intensity, trail length, hull glow, debris) can be set
+    /// to. <c>PlasmaLookSolver</c> accepts as much.</summary>
+    public const float MaxLookMultiplier = 10f;
+
+    public const float MaxIntensity = MaxLookMultiplier;
+    public const float MaxTrailLength = MaxLookMultiplier;
+    public const float MaxHullGlow = MaxLookMultiplier;
+    public const float MaxDebris = MaxLookMultiplier;
     public const float MinPreviewSpeedKms = 0.5f;
     public const float MaxPreviewSpeedKms = 50f;
     public const float MinPreviewDensity = 1e-7f;
@@ -55,6 +63,7 @@ public sealed class FallingStarSettings
     public const float DefaultIntensity = 1f;
     public const float DefaultTrailLength = 1f;
     public const float DefaultHullGlow = 1f;
+    public const float DefaultDebris = 1f;
     public const PlasmaQuality DefaultQuality = PlasmaQuality.Medium;
     public const bool DefaultCastLight = true;
     public const bool DefaultDebugTimings = false;
@@ -64,14 +73,17 @@ public sealed class FallingStarSettings
 
     public bool Enabled { get; set; } = DefaultEnabled;
 
-    /// <summary>Brightness multiplier of the shock layer and wake, 0..3.</summary>
+    /// <summary>Brightness multiplier of the shock layer and wake, 0..10.</summary>
     public float Intensity { get; set; } = DefaultIntensity;
 
-    /// <summary>Wake length multiplier, 0..3.</summary>
+    /// <summary>Wake length multiplier, 0..10.</summary>
     public float TrailLength { get; set; } = DefaultTrailLength;
 
-    /// <summary>Hull incandescence multiplier, 0..2.</summary>
+    /// <summary>Hull incandescence multiplier, 0..10.</summary>
     public float HullGlow { get; set; } = DefaultHullGlow;
+
+    /// <summary>Debris streaks multiplier (how many bits break off a hot hull), 0..10.</summary>
+    public float Debris { get; set; } = DefaultDebris;
 
     public PlasmaQuality Quality { get; set; } = DefaultQuality;
 
@@ -93,7 +105,14 @@ public sealed class FallingStarSettings
 
     public PreviewFlow PreviewFlow { get; set; } = DefaultPreviewFlow;
 
-    /// <summary>The layer, tube and bake sizes of the current quality.</summary>
+    /// <summary>A diagnostic: the id of the body whose atmosphere gives every effect its gas (composition, colour,
+    /// heating constant) in place of the body each vehicle flies through; the flight itself (speed, density,
+    /// temperature) stays the vehicle's own. Null for each vehicle's own body. Session only: never written to
+    /// disk.</summary>
+    [JsonIgnore]
+    public string? GasBody { get; set; }
+
+    /// <summary>The layer, tube, bake and spark sizes of the current quality.</summary>
     [JsonIgnore]
     public QualityProfile QualityProfile => QualityProfile.For(Quality);
 
@@ -104,23 +123,27 @@ public sealed class FallingStarSettings
         Intensity = Clamp(Intensity, 0f, MaxIntensity, DefaultIntensity);
         TrailLength = Clamp(TrailLength, 0f, MaxTrailLength, DefaultTrailLength);
         HullGlow = Clamp(HullGlow, 0f, MaxHullGlow, DefaultHullGlow);
+        Debris = Clamp(Debris, 0f, MaxDebris, DefaultDebris);
         PreviewSpeedKms = Clamp(PreviewSpeedKms, MinPreviewSpeedKms, MaxPreviewSpeedKms, DefaultPreviewSpeedKms);
         PreviewDensity = Clamp(PreviewDensity, MinPreviewDensity, MaxPreviewDensity, DefaultPreviewDensity);
         if (!Enum.IsDefined(Quality)) Quality = DefaultQuality;
         if (!Enum.IsDefined(PreviewFlow)) PreviewFlow = DefaultPreviewFlow;
+        if (string.IsNullOrWhiteSpace(GasBody)) GasBody = null;
+        else if (GasBody.Length != GasBody.Trim().Length) GasBody = GasBody.Trim();
     }
 
-    /// <summary>Restores every value, including the session-only preview switch, to its default.</summary>
-    public void ResetToDefaults() => CopyFrom(new FallingStarSettings());
+    /// <summary>Restores every value, including the session-only preview switch and gas body, to its default.</summary>
+    public void ResetToDefaults() => CopyFrom(new SkyFawkesSettings());
 
-    /// <summary>Copies every value, including the session-only preview switch.</summary>
-    public void CopyFrom(FallingStarSettings other)
+    /// <summary>Copies every value, including the session-only preview switch and gas body.</summary>
+    public void CopyFrom(SkyFawkesSettings other)
     {
         ArgumentNullException.ThrowIfNull(other);
         Enabled = other.Enabled;
         Intensity = other.Intensity;
         TrailLength = other.TrailLength;
         HullGlow = other.HullGlow;
+        Debris = other.Debris;
         Quality = other.Quality;
         CastLight = other.CastLight;
         DebugTimings = other.DebugTimings;
@@ -128,23 +151,25 @@ public sealed class FallingStarSettings
         PreviewSpeedKms = other.PreviewSpeedKms;
         PreviewDensity = other.PreviewDensity;
         PreviewFlow = other.PreviewFlow;
+        GasBody = other.GasBody;
     }
 
-    public FallingStarSettings Clone()
+    public SkyFawkesSettings Clone()
     {
-        var copy = new FallingStarSettings();
+        var copy = new SkyFawkesSettings();
         copy.CopyFrom(this);
         return copy;
     }
 
     /// <summary>True when every value that is written to disk is equal (bitwise for floats). Allocation free.</summary>
-    public bool PersistedEquals(FallingStarSettings other)
+    public bool PersistedEquals(SkyFawkesSettings other)
     {
         ArgumentNullException.ThrowIfNull(other);
         return Enabled == other.Enabled
             && Same(Intensity, other.Intensity)
             && Same(TrailLength, other.TrailLength)
             && Same(HullGlow, other.HullGlow)
+            && Same(Debris, other.Debris)
             && Quality == other.Quality
             && CastLight == other.CastLight
             && DebugTimings == other.DebugTimings

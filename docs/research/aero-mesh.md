@@ -1,4 +1,4 @@
-# KSA aero mesh: a source-based deep dive for falling-star
+# KSA aero mesh: a source-based deep dive for sky-fawkes
 
 - **Build analysed:** `2026.11.25.5949` (`repos/ksa-game-assemblies/current/version.json`).
 - **Paths:** source paths are relative to `repos/ksa-game-assemblies/current/decomp/` unless they start with `Content/`. Line numbers refer to that snapshot.
@@ -693,7 +693,7 @@ For reference length, use the bounding-box extent along the flow, or `ComputeBou
 
 ---
 
-## 8. Recommended approach for falling-star
+## 8. Recommended approach for sky-fawkes
 
 ### 8.1 Obtaining the mesh (main thread, once per frame per vehicle)
 

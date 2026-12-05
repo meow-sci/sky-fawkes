@@ -1,15 +1,16 @@
 using System.Numerics;
-using FallingStar.Geometry;
-using FallingStar.Rendering;
+using SkyFawkes.Geometry;
+using SkyFawkes.Rendering;
 using KSA;
 using KSA.Aero;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// Keeps every vehicle's plasma mesh current (DESIGN 5.1): polls the aero mesh by reference, copies and triangulates
-/// it on the main thread, bakes on at most <see cref="MaxConcurrentBakes"/> workers, uploads finished bakes on the main
-/// thread (at most <see cref="MaxUploadsPerFrame"/> per frame) and retires replaced GPU meshes.
+/// it on the main thread, bakes on at most <see cref="MaxConcurrentBakes"/> workers, starts the upload of finished
+/// bakes on the main thread (at most <see cref="MaxUploadsPerFrame"/> per frame), hands each mesh to its effect once
+/// the GPU has copied it, and retires replaced GPU meshes. Nothing here waits for a worker or for the GPU.
 /// </summary>
 /// <remarks>
 /// The aero mesh is reached through <c>PartTree.Aerodynamics</c> (KSA/PartTree.cs:231, Volatile.Read, never blocks)
@@ -26,9 +27,23 @@ internal sealed class PlasmaMeshes
     private readonly List<PlasmaBakeJob> _running = new(MaxConcurrentBakes);
     private readonly List<PlasmaBakeJob> _ready = new(8);
 
+    /// <summary>Bakes whose upload has been started and whose mesh the GPU has not finished copying.</summary>
+    private readonly List<(PlasmaBakeJob Job, PlasmaGpuMesh Gpu, long Started)> _uploading = new(4);
+
+    /// <summary>Frames counted by <see cref="AdoptUploads"/>.</summary>
+    private long _frame;
+
     internal int Waiting => _waiting.Count;
     internal int Running => _running.Count;
-    internal int AwaitingUpload => _ready.Count;
+
+    /// <summary>Finished bakes not yet with their effect: waiting for their upload to start, or for it to be done.</summary>
+    internal int AwaitingUpload => _ready.Count + _uploading.Count;
+
+    /// <summary>How many frames after its upload was started the last mesh was handed to its effect, and the most
+    /// so far: 1 when the GPU had copied it by the next frame.</summary>
+    internal int LastUploadFrames { get; private set; }
+
+    internal int LongestUploadFrames { get; private set; }
     internal int Uploaded { get; private set; }
 
     /// <summary>Polls the vehicle's aero mesh and queues a bake when it changed (main thread, every frame).</summary>
@@ -65,7 +80,58 @@ internal sealed class PlasmaMeshes
         Queue(effect, mesh, resolution, renderer);
     }
 
-    /// <summary>Collects finished bakes, starts queued ones and uploads up to two (main thread, outside recording).</summary>
+    /// <summary>
+    /// Hands every mesh whose copy the GPU has finished to its effect (main thread, outside recording, before the
+    /// frame's vehicles are updated, so the frame that finds the copy done already draws the mesh). As a rule that
+    /// is the frame after <see cref="Pump"/> started the upload, which is the frame a mesh was first drawn in when
+    /// the upload was waited for; it is a later one only when the GPU was busy for longer than a frame. The mesh it
+    /// replaces is retired here too, before the draw list is made, so no frame is drawn with neither.
+    /// </summary>
+    internal void AdoptUploads(PlasmaRenderer renderer)
+    {
+        _frame++;
+        for (int i = 0; i < _uploading.Count; i++)
+        {
+            (PlasmaBakeJob job, PlasmaGpuMesh gpu, long started) = _uploading[i];
+            VehicleEffect effect = job.Owner;
+            if (job.IsCancelled || !ReferenceEquals(effect.PendingBake, job))
+            {
+                // Replaced by a newer bake, or its effect was dropped, while the copy was under way.
+                _uploading.RemoveAt(i--);
+                renderer.RetireMesh(gpu);
+                continue;
+            }
+
+            bool done;
+            try
+            {
+                done = gpu.PollUpload();
+            }
+            catch (Exception error)
+            {
+                _uploading.RemoveAt(i--);
+                renderer.RetireMesh(gpu);
+                Fail(effect, "Plasma mesh upload", error, renderer);
+                continue;
+            }
+
+            if (!done) continue;
+            _uploading.RemoveAt(i--);
+            effect.PendingBake = null;
+            renderer.RetireMesh(effect.GpuMesh);
+            effect.GpuMesh = gpu;
+            effect.Mesh = job.Mesh;
+            effect.Exposure = job.Exposure;
+            effect.StreamerWalled = job.StreamerWalled;
+            effect.MeshState = PlasmaMeshState.Ready;
+            Uploaded++;
+            LastUploadFrames = (int)Math.Min(_frame - started, int.MaxValue);
+            LongestUploadFrames = Math.Max(LongestUploadFrames, LastUploadFrames);
+        }
+    }
+
+    /// <summary>Collects finished bakes, starts queued ones and starts the upload of up to two (main thread, outside
+    /// recording).</summary>
     internal void Pump(PlasmaRenderer renderer)
     {
         for (int i = _running.Count - 1; i >= 0; i--)
@@ -118,12 +184,19 @@ internal sealed class PlasmaMeshes
         effect.MeshState = PlasmaMeshState.None;
     }
 
-    /// <summary>Cancels every bake; running workers finish on their own and are discarded.</summary>
+    /// <summary>Cancels every bake; running workers finish on their own and are discarded. An upload under way
+    /// cannot be taken back: its mesh is disowned here, so <see cref="AdoptUploads"/> retires it when it next runs,
+    /// and the renderer releases it with its others if that never happens.</summary>
     internal void CancelAll()
     {
         foreach (PlasmaBakeJob job in _waiting) { job.Cancel(); job.Finish(); }
         foreach (PlasmaBakeJob job in _running) job.Cancel();
         foreach (PlasmaBakeJob job in _ready) job.Finish();
+        foreach ((PlasmaBakeJob job, _, _) in _uploading)
+        {
+            if (ReferenceEquals(job.Owner.PendingBake, job)) job.Owner.PendingBake = null;
+        }
+
         _waiting.Clear();
         _ready.Clear();
         // Running jobs stay listed until they stop, so their cancellation sources are released by Pump.
@@ -174,26 +247,23 @@ internal sealed class PlasmaMeshes
         _ready.Add(job);
     }
 
+    /// <summary>Starts the upload of a finished bake. The effect keeps what it draws now, and the bake stays its
+    /// pending one, until <see cref="AdoptUploads"/> finds the copy done.</summary>
     private void Upload(PlasmaBakeJob job, PlasmaRenderer renderer)
     {
         VehicleEffect effect = job.Owner;
-        effect.PendingBake = null;
-        PlasmaMeshData mesh = job.Mesh!;
-        PlasmaGpuMesh? gpu = renderer.CreateMesh(job.Vertices, mesh.Indices);
+        PlasmaGpuMesh? gpu = renderer.CreateMesh(job.Vertices, job.Mesh!.Indices, job.EmitterStart, job.EmitterCount, job.StreamerCount,
+            job.StreamerSpacing);
         if (gpu is null)
         {
+            effect.PendingBake = null;
             Retire(effect, renderer);
             effect.MeshState = PlasmaMeshState.Failed;
             effect.MeshError = renderer.LastError ?? "mesh upload failed";
             return;
         }
 
-        renderer.RetireMesh(effect.GpuMesh);
-        effect.GpuMesh = gpu;
-        effect.Mesh = mesh;
-        effect.Exposure = job.Exposure;
-        effect.MeshState = PlasmaMeshState.Ready;
-        Uploaded++;
+        _uploading.Add((job, gpu, _frame));
     }
 
     private static void Empty(VehicleEffect effect, PlasmaRenderer renderer)
@@ -226,5 +296,6 @@ internal sealed class PlasmaMeshes
         effect.GpuMesh = null;
         effect.Mesh = null;
         effect.Exposure = null;
+        effect.StreamerWalled = 0;
     }
 }

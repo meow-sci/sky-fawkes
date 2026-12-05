@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// Deterministic position welder backed by a spatial hash.

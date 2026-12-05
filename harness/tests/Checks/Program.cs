@@ -22,4 +22,5 @@ checks.Run("contact sheet", ContactSheetChecks.Run);
 checks.Run("scenarios and the bridge client", ScenarioChecks.Run);
 checks.Run("process launch", LauncherChecks.Run);
 checks.Run("cli and mcp", McpChecks.Run);
+checks.Run("video", VideoChecks.Run);
 return checks.Summarize();

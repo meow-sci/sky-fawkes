@@ -11,6 +11,8 @@ namespace KsaAgent.Configuration;
 /// &lt;home&gt;/runs/&lt;instance&gt;.json             the current or last run of the instance
 /// &lt;home&gt;/runs/&lt;instance&gt;.stdout.log       standard output and error of the launched process
 /// &lt;home&gt;/out/                             screenshots and scenario output
+/// &lt;home&gt;/out/video/                       recordings
+/// &lt;home&gt;/video/session.json               the OBS process and settings the video commands left for the next one
 /// </code>
 /// </summary>
 internal sealed class AgentLayout
@@ -63,6 +65,18 @@ internal sealed class AgentLayout
 
     /// <summary>The macOS port's launcher writes the process's own output here when it is not attached to a terminal.</summary>
     public string ConsoleLog => Path.Combine(GameLogsDir, "console.log");
+
+    /// <summary>The video commands' state: <c>session.json</c>, a lock, and OBS's output when the harness starts it.</summary>
+    public string VideoStateDir => Path.Combine(Home, "video");
+
+    public string VideoSessionFile => Path.Combine(VideoStateDir, "session.json");
+
+    public string VideoLockFile => Path.Combine(VideoStateDir, "video.lock");
+
+    public string VideoObsLog => Path.Combine(VideoStateDir, "obs.stdout.log");
+
+    /// <summary>Where OBS writes recordings.</summary>
+    public string VideoOutDir => Path.Combine(OutDir, "video");
 
     public string StarMapDir(string version) => Path.Combine(StarMapRoot, version);
 

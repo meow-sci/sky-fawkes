@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// A welded hull mesh prepared for plasma shell rendering: unique positions, smooth outward unit normals,
@@ -52,6 +52,13 @@ public sealed class PlasmaMeshData
     public int VertexCount => Positions.Length;
 
     public int TriangleCount => Indices.Length / 3;
+
+    /// <summary>How wide the input's panels were, m: the mean edge of its triangles, weighted by their area,
+    /// before refinement. 0 for an empty mesh.</summary>
+    public float InputPanel { get; internal init; }
+
+    /// <summary>How strongly the mesh was rounded (<see cref="PlasmaMeshOptions.RoundFromPanel"/>), 0 to 1.</summary>
+    public float Rounding { get; internal init; }
 
     internal static PlasmaMeshData CreateEmpty() => new([], [], [], [], []);
 

@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>Small shared geometry helpers for the mesh preparation code.</summary>
 internal static class MeshMath

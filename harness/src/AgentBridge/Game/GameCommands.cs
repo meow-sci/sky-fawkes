@@ -2,6 +2,8 @@ using System.Collections;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using AgentBridge.Core;
+using Brutal.GlfwApi;
+using Brutal.ImGuiApi;
 using Brutal.ImGuiApi.Abstractions;
 using Brutal.Numerics;
 using HarmonyLib;
@@ -401,6 +403,154 @@ internal static class GameCommands
         }
 
         return new JsonObject { ["open"] = names, ["closed"] = closed };
+    }
+
+    [BridgeCommand(
+        "ui.pointer",
+        "Moves the interface's pointer and presses or releases a mouse button, as events to the game's ImGui only, so "
+        + "a menu or a window can be worked with nobody at the mouse. The 3D scene does not see them. A real mouse "
+        + "moving over the window takes the pointer back.",
+        Params =
+        [
+            "x:number - pixels from the left edge of the window (with y)",
+            "y:number - pixels from the top edge of the window (with x)",
+            "button:int - 0 left (default), 1 right, 2 middle",
+            "down:bool - press (true) or release (false) the button",
+            "click:bool - press the button and release it on the next frame",
+            "doubleClick:bool - press and release it twice, one change a frame, which ImGui takes as a double-click",
+            "wheel:number - turn the mouse wheel by this many notches: positive scrolls up, negative down",
+        ])]
+    public static object UiPointer(CommandContext context)
+    {
+        bool move = context.Has("x") || context.Has("y");
+        bool click = context.Flag("click", false);
+        bool doubleClick = context.Flag("doubleClick", false);
+        if ((click ? 1 : 0) + (doubleClick ? 1 : 0) + (context.Has("down") ? 1 : 0) > 1)
+        {
+            throw new BridgeException(BridgeProtocol.Errors.InvalidParams, "Give one of 'down', 'click' and 'doubleClick'.");
+        }
+
+        bool wheel = context.Has("wheel");
+        if (!move && !click && !doubleClick && !wheel && !context.Has("down"))
+        {
+            throw new BridgeException(BridgeProtocol.Errors.InvalidParams, "Give a position ('x' and 'y'), 'down', 'click', 'doubleClick' or 'wheel'.");
+        }
+
+        int button = context.Int("button", 0);
+        if (button is < 0 or > 4)
+        {
+            throw CommandContext.Invalid("button", "0 to 4");
+        }
+
+        // The window's place on the desktop, which is what ImGui counts from when it draws into more than one OS
+        // window; the game's own input backend adds it the same way.
+        ImGuiIOPtr io = ImGui.GetIO();
+        GlfwWindow window = Program.GetWindow();
+        bool desktop = (io.ConfigFlags & ImGuiConfigFlags.ViewportsEnable) != 0;
+        float originX = desktop ? window.X : 0f;
+        float originY = desktop ? window.Y : 0f;
+        if (move)
+        {
+            float x = (float)context.RequireNum("x");
+            float y = (float)context.RequireNum("y");
+            if (!float.IsFinite(x) || !float.IsFinite(y))
+            {
+                throw CommandContext.Invalid("x", "a finite number, like 'y'");
+            }
+
+            io.AddMousePosEvent(originX + x, originY + y);
+        }
+
+        // ImGui takes one change of a button per frame from its queue, so the release of a click lands a frame
+        // after the press, as a hand's would.
+        if (click || doubleClick)
+        {
+            io.AddMouseButtonEvent(button, down: true);
+            io.AddMouseButtonEvent(button, down: false);
+        }
+
+        if (wheel)
+        {
+            float notches = (float)context.RequireNum("wheel");
+            if (!float.IsFinite(notches) || Math.Abs(notches) > 100f)
+            {
+                throw CommandContext.Invalid("wheel", "a number of notches from -100 to 100");
+            }
+
+            io.AddMouseWheelEvent(0f, notches);
+        }
+
+        // Four frames apart at most, well inside ImGui's double-click time (0.3 s) at any usable frame rate.
+        if (doubleClick)
+        {
+            io.AddMouseButtonEvent(button, down: true);
+            io.AddMouseButtonEvent(button, down: false);
+        }
+        else if (context.Has("down"))
+        {
+            io.AddMouseButtonEvent(button, context.Flag("down", false));
+        }
+
+        // What ImGui had at the start of this frame: the events above are applied when the next one begins.
+        return new JsonObject
+        {
+            ["pointer"] = new JsonArray(N(io.MousePos.X - originX, 1), N(io.MousePos.Y - originY, 1)),
+            ["overInterface"] = io.WantCaptureMouse,
+        };
+    }
+
+    [BridgeCommand(
+        "ui.keys",
+        "Types characters and presses a key, as events to the game's ImGui only, for a text field that is open: a "
+        + "value double-clicked in a window (ui.pointer doubleClick), a text box clicked into. The characters are "
+        + "typed first, then the key is pressed and released; ImGui takes one change of a key a frame, so give the "
+        + "events a few frames (bridge.wait) before reading the result. A real keyboard is not involved.",
+        Params =
+        [
+            "text:string - characters to type",
+            "key:string - a key to press and release after the text, by its ImGuiKey name: Enter, Escape, Tab, Backspace, Delete, ...",
+        ])]
+    public static object UiKeys(CommandContext context)
+    {
+        string? text = context.Str("text");
+        string? keyName = context.Str("key");
+        if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(keyName))
+        {
+            throw new BridgeException(BridgeProtocol.Errors.InvalidParams, "Give 'text', 'key' or both.");
+        }
+
+        ImGuiKey key = ImGuiKey.None;
+        if (!string.IsNullOrEmpty(keyName)
+            && (!Enum.TryParse(keyName, ignoreCase: true, out key) || key == ImGuiKey.None || !Enum.IsDefined(key)))
+        {
+            throw CommandContext.Invalid("key", "an ImGuiKey name, such as Enter, Escape, Tab or Backspace");
+        }
+
+        ImGuiIOPtr io = ImGui.GetIO();
+        bool editing = io.WantTextInput;
+        int typed = 0;
+        if (!string.IsNullOrEmpty(text))
+        {
+            foreach (char c in text)
+            {
+                io.AddInputCharacter(c);
+                typed++;
+            }
+        }
+
+        if (key != ImGuiKey.None)
+        {
+            io.AddKeyEvent(key, down: true);
+            io.AddKeyEvent(key, down: false);
+        }
+
+        // What ImGui had at the start of this frame: whether a text field was taking keys.
+        return new JsonObject
+        {
+            ["typed"] = typed,
+            ["key"] = key == ImGuiKey.None ? null : key.ToString(),
+            ["textFieldOpen"] = editing,
+        };
     }
 
     internal static void SetSpeed(double speed)

@@ -1,4 +1,4 @@
-using FallingStar.CoreChecks;
+using SkyFawkes.CoreChecks;
 
 var checks = new CheckRunner();
 
@@ -6,7 +6,7 @@ var checks = new CheckRunner();
 checks.Run(GeometryChecks.Run);
 checks.Run(GpuChecks.Run);
 checks.Run(PhysicsChecks.Run);
-checks.Run(FallingStar.Checks.SettingsChecks.Run);
+checks.Run(SkyFawkes.Checks.SettingsChecks.Run);
 checks.Run(AeroObjChecks.Run);
 
 return checks.Summarize();

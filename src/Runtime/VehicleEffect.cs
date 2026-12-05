@@ -1,12 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using FallingStar.Geometry;
-using FallingStar.Rendering;
+using SkyFawkes.Geometry;
+using SkyFawkes.Rendering;
 using KSA;
 using KSA.Aero;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 internal enum PlasmaMeshState
 {
@@ -78,6 +78,9 @@ internal sealed class VehicleEffect
     internal PlasmaMeshData? Mesh;
     internal FlowExposure? Exposure;
     internal PlasmaGpuMesh? GpuMesh;
+
+    /// <summary>How many of the mesh's streamer roots lie on a wall the hull carries on beside (StreamerRoots).</summary>
+    internal int StreamerWalled;
     internal double BakeMilliseconds;
     internal string? MeshError;
 

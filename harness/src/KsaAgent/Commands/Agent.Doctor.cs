@@ -89,6 +89,7 @@ internal sealed partial class Agent
                 ? "no profiles are defined"
                 : $"selected: {(string?)profile["selected"] ?? "none"}; {ConfigLoader.DescribeProfiles(Config.Profiles)}",
             extra: profile);
+        CheckVideo(Add);
         JsonObject status = Status();
         Add("running", true, $"instance '{Config.Instance}' is {(string?)status["state"]}" +
             ((string?)status["profile"] is { Length: > 0 } running ? $" (profile {running})" : string.Empty));

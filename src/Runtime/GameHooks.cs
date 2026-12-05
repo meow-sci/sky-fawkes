@@ -3,7 +3,7 @@ using Brutal.VulkanApi;
 using HarmonyLib;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// Harmony prefixes and postfixes on the game (no transpilers). Every target is resolved before anything is
@@ -18,7 +18,6 @@ namespace FallingStar.Runtime;
 /// Prefix: point lights.</item>
 /// <item><c>SuperMeshRenderSystem.RenderTranslucencyPass(IViewport viewport, CommandBuffer commandBuffer, bool
 /// useCustomRenderPass)</c>, public instance, KSA/SuperMeshRenderSystem.cs:456. Postfix: plasma draws.</item>
-/// <item><c>Program.DrawProgramMenusHook()</c>, public instance, :4479. Postfix: menu.</item>
 /// <item><c>Program.OnGameLoaded()</c>, public static, :2970 (called from UncompressedSave.ApplyLoaded). Postfix:
 /// forget per-world state.</item>
 /// <item><c>Program.Dispose()</c>, public override, :1475. Prefix: GPU teardown while the device still lives.</item>
@@ -36,7 +35,6 @@ internal static class GameHooks
         MethodInfo resources = Require(typeof(Program), nameof(Program.UpdateRenderingResources), isStatic: false, typeof(int));
         MethodInfo translucency = Require(typeof(SuperMeshRenderSystem), nameof(SuperMeshRenderSystem.RenderTranslucencyPass),
             isStatic: false, typeof(IViewport), typeof(CommandBuffer), typeof(bool));
-        MethodInfo menu = Require(typeof(Program), nameof(Program.DrawProgramMenusHook), isStatic: false);
         MethodInfo loaded = Require(typeof(Program), nameof(Program.OnGameLoaded), isStatic: true);
         MethodInfo dispose = Require(typeof(Program), nameof(Program.Dispose), isStatic: false);
         MethodInfo restart = Require(typeof(SaveSystemRestart), nameof(SaveSystemRestart.RestartInto), isStatic: true,
@@ -45,7 +43,6 @@ internal static class GameHooks
         harmony.Patch(frame, postfix: Hook(nameof(AfterFrame)));
         harmony.Patch(resources, prefix: Hook(nameof(BeforeRenderingResources)));
         harmony.Patch(translucency, postfix: Hook(nameof(AfterTranslucencyPass)));
-        harmony.Patch(menu, postfix: Hook(nameof(AfterProgramMenus)));
         harmony.Patch(loaded, postfix: Hook(nameof(AfterGameLoaded)));
         harmony.Patch(dispose, prefix: Hook(nameof(BeforeProgramDispose)));
         harmony.Patch(restart, prefix: Hook(nameof(BeforeProcessRestart)));
@@ -59,7 +56,7 @@ internal static class GameHooks
         if (method is null || method.DeclaringType != type || method.IsStatic != isStatic)
         {
             string signature = $"{(isStatic ? "static " : "")}{type.FullName}.{name}({string.Join(", ", parameters.Select(p => p.Name))})";
-            throw new MissingMethodException($"falling-star needs {signature}, which this game build does not provide.");
+            throw new MissingMethodException($"sky-fawkes needs {signature}, which this game build does not provide.");
         }
 
         return method;
@@ -98,18 +95,6 @@ internal static class GameHooks
         catch (Exception error)
         {
             RuntimeLog.ReportOnce("Draw hook", error);
-        }
-    }
-
-    private static void AfterProgramMenus()
-    {
-        try
-        {
-            Runtime?.DrawMenu();
-        }
-        catch (Exception error)
-        {
-            RuntimeLog.ReportOnce("Menu hook", error);
         }
     }
 

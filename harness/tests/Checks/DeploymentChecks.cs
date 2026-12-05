@@ -31,8 +31,8 @@ public static class DeploymentChecks
         checks.Check(ModFiles.ReadManifest("[[mods]]\r\nid = 'x' # comment\r\n[[mods]]\r\nenabled = false\r\nid = \"y\"\r\n").SequenceEqual([new("x", true), new("y", false)]),
             "a manifest written by the game or by hand reads too (CRLF, literal strings, any key order)");
 
-        ModInfo declared = ModFiles.ReadModToml("name = \"falling\"\nversion = \"1\"\n\n[StarMap]\nEntryAssembly = \"FallingStar\"\n", "falling");
-        checks.Check(declared.EntryAssembly == "FallingStar" && declared.Declared && declared.Name == "falling", "mod.toml: [StarMap] EntryAssembly names the dll");
+        ModInfo declared = ModFiles.ReadModToml("name = \"falling\"\nversion = \"1\"\n\n[StarMap]\nEntryAssembly = \"SkyFawkes\"\n", "falling");
+        checks.Check(declared.EntryAssembly == "SkyFawkes" && declared.Declared && declared.Name == "falling", "mod.toml: [StarMap] EntryAssembly names the dll");
         ModInfo plain = ModFiles.ReadModToml("name = \"assets\"\n[other]\nEntryAssembly = \"Nope\"\n", "assets-only");
         checks.Check(plain.EntryAssembly == "assets-only" && !plain.Declared, "without [StarMap] the entry assembly is the mod id, and an EntryAssembly elsewhere does not count");
     }

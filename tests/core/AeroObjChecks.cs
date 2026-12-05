@@ -1,7 +1,7 @@
 using System.Numerics;
-using FallingStar.TestSupport;
+using SkyFawkes.TestSupport;
 
-namespace FallingStar.CoreChecks;
+namespace SkyFawkes.CoreChecks;
 
 /// <summary>The reader for the game's aero mesh export (<see cref="AeroObjFile"/>).</summary>
 public static class AeroObjChecks
@@ -9,7 +9,7 @@ public static class AeroObjChecks
     public static void Run(CheckRunner checks)
     {
         checks.Group("aero export reader");
-        string directory = Path.Combine(Path.GetTempPath(), "falling-star-aero-" + Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(Path.GetTempPath(), "sky-fawkes-aero-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {

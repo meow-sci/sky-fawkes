@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Numerics;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
-using FallingStar.Physics;
-using FallingStar.TestSupport;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
+using SkyFawkes.Physics;
+using SkyFawkes.TestSupport;
 
-namespace FallingStar.CoreChecks;
+namespace SkyFawkes.CoreChecks;
 
 /// <summary>
 /// Checks for src/Core/Physics against docs/DESIGN.md section 4 and docs/research/entry-physics.md (sections 1.1,
@@ -26,6 +26,8 @@ public static class PhysicsChecks
         WallLag(checks);
         Blackbodies(checks);
         LookMapping(checks);
+        SparkRates(checks);
+        AnimationSpeed(checks);
         Allocations(checks);
     }
 
@@ -482,7 +484,7 @@ public static class PhysicsChecks
         evaluations++;
         EntryState state = EntryModel.Evaluate(stream, model, model.Staircase, noseRadius, wall);
         PlasmaFrameParams frame = default;
-        PlasmaLook look = PlasmaLookSolver.Solve(state, model, Footprint(), stream, wall, new LookSettings((float)noseRadius, (float)wall, (float)noseRadius), ref frame);
+        PlasmaLook look = PlasmaLookSolver.Solve(state, model, Footprint(), stream, wall, new LookSettings((float)noseRadius, (float)wall, (float)noseRadius, (float)wall), ref frame);
         double steady = EntryModel.SteadyWallTemperature(stream, model, model.Staircase, noseRadius);
         return AllFinite(state) && FrameFinite(frame) && float.IsFinite(look.ScrollRate) && float.IsFinite(look.LightIntensity) &&
                Finite(look.LightColor) && double.IsFinite(steady) && double.IsFinite(PlasmaLookSolver.NoseRadius(Footprint((float)noseRadius, (float)wall)));
@@ -570,8 +572,7 @@ public static class PhysicsChecks
             checks.Near(Peak(frame.WakeRadiance), 16.0 / 12.0 * Peak(frame.ShockRadiance), 1e-4 * expected, $"wake radiance 16 B^1.2 at B {b}");
             checks.Near(look.LightIntensity, Peak(frame.ShockRadiance), 1e-6, $"light follows shock radiance at B {b}");
             checks.Check(Close(look.LightColor, pink) && Close(frame.ShockRadiance / Peak(frame.ShockRadiance), pink), $"shock and light take the tint at B {b}");
-            checks.Near(look.ScrollRate, 4 + 4 * b, 1e-5, $"scroll rate 4 + 4B at B {b}");
-            checks.Near(frame.FlankLength, footprint.BodyRadius * (1 + 1.5 * b), 1e-4, $"flank length at B {b}");
+            checks.Near(look.ScrollRate, PlasmaLookSolver.ScrollRate((float)b), 1e-4, $"scroll rate follows ScrollRate at B {b}");
         }
 
         // The onset stays visible: just above the threshold the shock already draws about 0.02.
@@ -621,6 +622,21 @@ public static class PhysicsChecks
             }
         }
 
+        // The trail setting stretches above 1 and cuts below it.
+        (_, PlasmaFrameParams whole) = Solve(State(0.5, pink), footprint, stream, 300, new LookSettings(1f, 1f, 1f));
+        foreach ((float trail, float cut) in new[] { (0f, 1f), (0.25f, 0.75f), (0.5f, 0.5f), (1f, 0f), (2.5f, 0f) })
+        {
+            (_, PlasmaFrameParams frame) = Solve(State(0.5, pink), footprint, stream, 300, new LookSettings(1f, trail, 1f));
+            checks.Near(frame.TrailCut, cut, 1e-6, $"trail {trail} cuts {cut} of the trail off");
+            checks.Near(frame.StreamerLength, whole.StreamerLength * trail, 1e-4 * Math.Max(whole.StreamerLength, 1), $"streamer length at trail {trail}");
+            // What the shader lays the look out over: the length drawn over the share kept.
+            if (trail > 0f)
+            {
+                double laidOut = frame.WakeLength / (1.0 - frame.TrailCut);
+                checks.Near(laidOut, whole.WakeLength * Math.Max(trail, 1f), 1e-4 * whole.WakeLength, $"the look at trail {trail} is laid out over the length at {Math.Max(trail, 1f)}");
+            }
+        }
+
         // Contrast and raggedness.
         (_, PlasmaFrameParams dense) = Solve(State(0.5, pink, rarefaction: 0.0), footprint, stream with { Density = 1e-2 }, 300, LookSettings.Default);
         checks.Near(dense.StreakContrast, 0.9, 1e-5, "contrast 0.9 in dense flow");
@@ -635,11 +651,11 @@ public static class PhysicsChecks
             {
                 (_, PlasmaFrameParams frame) = Solve(State(0.5, pink, rarefaction: r), footprint, stream with { Density = Math.Pow(10, log) }, 300, LookSettings.Default);
                 limits &= frame.StreakContrast >= 0.45f * 0.3f - 1e-6f && frame.StreakContrast <= 0.9f + 1e-6f &&
-                          frame.Raggedness >= 0.25f - 1e-6f && frame.Raggedness <= 0.45f + 1e-6f && frame.NeckRatio == 0.55f;
+                          frame.Raggedness >= 0.25f - 1e-6f && frame.Raggedness <= 0.45f + 1e-6f && frame.TrailCut == 0f;
             }
         }
 
-        checks.Check(limits, "contrast within 0.135..0.9, raggedness within 0.25..0.45, neck 0.55");
+        checks.Check(limits, "contrast within 0.135..0.9, raggedness within 0.25..0.45, nothing cut off the trail at the default setting");
 
         // Hull: hot-wall behaviour and the hull-glow setting.
         (PlasmaLook hullOnly, PlasmaFrameParams hullFrame) = Solve(State(0.0, pink), footprint, stream, 2400, LookSettings.Default);
@@ -685,6 +701,168 @@ public static class PhysicsChecks
         checks.Near(PlasmaLookSolver.NoseRadius(Footprint(2f, 1f)), 2.0 * Math.Pow(1.5, 2.4), 1e-4, "a flat face");
         checks.Near(PlasmaLookSolver.NoseRadius(Footprint(2f, 0.05f)), 0.16, 1e-5, "a pointed nose is clamped at 0.08 R");
         checks.Check(PlasmaLookSolver.NoseRadius(Footprint(float.NaN, 0.5f)) == 0.0 && PlasmaLookSolver.NoseRadius(default) == 0.0, "no cross radius, no nose");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+
+    private static void SparkRates(CheckRunner checks)
+    {
+        checks.Group("physics: debris streak rate (DESIGN 4.4)");
+        AtmosphereModel earth = AtmosphereFixtures.Model("Earth");
+        FreeStream dense = Stream(earth, 7500, 1e-2, 250);
+        FreeStream thin = Stream(earth, 7500, 1e-7, 250);
+        Vector3 pink = new(1f, 0.25f, 0.45f);
+
+        checks.Check(PlasmaLookSolver.SparkRate(300, dense, 0.0, 1f) == 0f && PlasmaLookSolver.SparkRate(LookTuning.SparkWallOnsetTemperature, dense, 0.0, 1f) == 0f,
+            "a cold wall, and one at the onset temperature, sheds nothing");
+        checks.Check(PlasmaLookSolver.SparkRate(LookTuning.SparkWallFullTemperature, dense, 0.0, 1f) == 1f && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 1f) == 1f,
+            "a hot wall in dense continuum flow sheds at the full rate");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense, LookTuning.SparkRarefactionLimit, 1f) == 0f && PlasmaLookSolver.SparkRate(2400, dense, 1.0, 1f) == 0f,
+            "rarefied flow sheds nothing");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense with { Density = 0.0 }, 0.0, 1f) == 0f && PlasmaLookSolver.SparkRate(2400, dense with { Speed = 0.0 }, 0.0, 1f) == 0f,
+            "no dynamic pressure, no sparks");
+        double q = 0.5 * thin.Density * thin.Speed * thin.Speed;
+        checks.Check(PlasmaLookSolver.SparkRate(2400, thin, 0.0, 1f) < 0.01f, $"almost none at {q:F1} Pa of dynamic pressure");
+
+        float mid = PlasmaLookSolver.SparkRate(1250, dense, 0.0, 1f);
+        checks.Near(mid, 0.5, 1e-4, "half way between onset and full wall temperature: half the rate");
+        checks.Near(PlasmaLookSolver.SparkRate(1250, dense, 0.0, 0.5f), 0.25, 1e-4, "the debris setting scales the rate");
+        checks.Near(PlasmaLookSolver.SparkRate(1250, dense, 0.0, 2f), 1.0, 1e-4, "debris 2 doubles the rate");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense, 0.0, 0f) == 0f, "debris 0 turns sparks off");
+        checks.Check(PlasmaLookSolver.SparkRate(2400, dense, 0.0, 1f) == 1f && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 6.5f) == 6.5f
+                     && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 10f) == LookTuning.MaxSparkRate && PlasmaLookSolver.SparkRate(2400, dense, 0.0, 40f) == LookTuning.MaxSparkRate,
+            "at full heating the rate is the debris setting: 1 at 1, more above it, at most 10");
+
+        checks.Check(PlasmaLookSolver.SparkSlots(96, 1f) == 96 && PlasmaLookSolver.SparkSlots(96, 0.25f) == 96 && PlasmaLookSolver.SparkSlots(96, 0f) == 96,
+            "up to a debris setting of 1 the quality's slot count is drawn");
+        checks.Check(PlasmaLookSolver.SparkSlots(48, 2f) == 96 && PlasmaLookSolver.SparkSlots(96, 1.5f) == 144,
+            "above 1 the slots grow with the setting");
+        checks.Check(PlasmaLookSolver.SparkSlots(96, 10f) == 960 && PlasmaLookSolver.SparkSlots(192, 10f) == SparkEmitters.MaxCount * LookTuning.MaxSparkCopies
+                     && PlasmaLookSolver.SparkSlots(96, float.NaN) == 96 && PlasmaLookSolver.SparkSlots(0, 5f) == 0,
+            $"at most {SparkEmitters.MaxCount * LookTuning.MaxSparkCopies} (the most emitters a mesh has, {LookTuning.MaxSparkCopies} times); nonsense debris draws the quality's count, no slots stay none");
+        checks.Check(PlasmaLookSolver.SparkInstances(96, 256) == 96 && PlasmaLookSolver.SparkInstances(96, 40) == 96 && PlasmaLookSolver.SparkInstances(960, 40) == 160
+                     && PlasmaLookSolver.SparkInstances(960, 256) == 960 && PlasmaLookSolver.SparkInstances(96, 0) == 0 && PlasmaLookSolver.SparkInstances(0, 256) == 0,
+            "instances: the slots, at most the emitters once per copy of the draw");
+        bool seedsDiffer = true;
+        foreach (int seed in new[] { 0, 9, 200, 255 })
+        {
+            var copies = new HashSet<int>();
+            for (int copy = 0; copy < LookTuning.MaxSparkCopies; copy++) copies.Add(PlasmaLookSolver.SparkCopySeed(seed, copy));
+            seedsDiffer &= copies.Count == LookTuning.MaxSparkCopies && PlasmaLookSolver.SparkCopySeed(seed, 0) == seed && copies.All(c => c is >= 0 and <= 255);
+        }
+
+        checks.Check(seedsDiffer, "every copy of the spark draw has its own 8-bit seed, the first the vehicle's");
+
+        bool monotonic = true;
+        float last = -1f;
+        for (double wall = 300; wall <= 2600; wall += 25)
+        {
+            float rate = PlasmaLookSolver.SparkRate(wall, Stream(earth, 7500, 2e-5, 250), 0.0, 1f);
+            monotonic &= rate >= last;
+            last = rate;
+        }
+
+        last = -1f;
+        for (double log = -8; log <= 0; log += 0.1)
+        {
+            float rate = PlasmaLookSolver.SparkRate(1500, Stream(earth, 7500, Math.Pow(10, log), 250), 0.0, 1f);
+            monotonic &= rate >= last;
+            last = rate;
+        }
+
+        last = 2f;
+        for (double r = 0; r <= 1.0; r += 0.02)
+        {
+            float rate = PlasmaLookSolver.SparkRate(1500, dense, r, 1f);
+            monotonic &= rate <= last;
+            last = rate;
+        }
+
+        checks.Check(monotonic, "rises with wall temperature and density, falls with rarefaction");
+
+        bool safe = true;
+        double[] bad = [double.NaN, double.PositiveInfinity, double.NegativeInfinity, -1.0, 1e300];
+        foreach (double value in bad)
+        {
+            foreach (float debris in new[] { float.NaN, float.PositiveInfinity, -1f, 1f, 25f })
+            {
+                float a = PlasmaLookSolver.SparkRate(value, dense, 0.0, debris);
+                float b = PlasmaLookSolver.SparkRate(2000, new FreeStream(value, value, value, value, value), value, debris);
+                float most = debris == 1f ? 1f : LookTuning.MaxSparkRate;
+                safe &= a >= 0f && a <= most && b >= 0f && b <= most;
+            }
+        }
+
+        checks.Check(safe && PlasmaLookSolver.SparkRate(2000, dense, 0.0, float.NaN) == 0f, "nonsense input gives a rate in 0..1 at debris 1 and in 0..10 above (NaN debris gives 0)");
+
+        FlowFootprint footprint = Footprint();
+        FreeStream stream = AtmosphereFixtures.Flight("earth-70km").Stream;
+        (_, PlasmaFrameParams hot) = Solve(State(0.5, pink), footprint, stream, 2400, LookSettings.Default);
+        checks.Check(hot.SparkRate > 0.5f && hot.SparkRate == PlasmaLookSolver.SparkRate(2400, stream, 0.05, 1f),
+            $"Solve sets the rate of a hot entry ({hot.SparkRate:F2} at {0.5 * stream.Density * stream.Speed * stream.Speed:F0} Pa)");
+        (_, PlasmaFrameParams cold) = Solve(State(0.5, pink), footprint, stream, 300, LookSettings.Default);
+        checks.Check(cold.SparkRate == 0f, "Solve: a cold wall under a bright shock sheds nothing");
+        (_, PlasmaFrameParams hullOnly) = Solve(State(0.0, pink), footprint, stream, 2400, LookSettings.Default);
+        checks.Check(hullOnly.SparkRate == 0f, "Solve: no plasma drawn, no sparks (they take the shock and wake colours)");
+        // As the glow goes out with the wall still hot, the sparks go with it: no step where the plasma stops being drawn.
+        float full = PlasmaLookSolver.SparkRate(2400, stream, 0.05, 1f);
+        float lastRate = 0f, largestStep = 0f;
+        bool rising = true;
+        for (int i = 0; i <= 100; i++)
+        {
+            double b = LookTuning.SparkFullBrightness * 1.2 * i / 100.0;
+            (_, PlasmaFrameParams faint) = Solve(State(b, pink), footprint, stream, 2400, LookSettings.Default);
+            rising &= faint.SparkRate >= lastRate - 1e-6f;
+            largestStep = MathF.Max(largestStep, faint.SparkRate - lastRate);
+            lastRate = faint.SparkRate;
+        }
+
+        (_, PlasmaFrameParams justDrawn) = Solve(State(LookTuning.VisibleBrightness * 1.5, pink), footprint, stream, 2400, LookSettings.Default);
+        checks.Check(rising && largestStep < 0.03f * full && lastRate == full && justDrawn.SparkRate < 0.01f * full,
+            $"Solve: the sparks come in with the plasma (rate {justDrawn.SparkRate:F4} just above the drawing line, full rate {full:F2} from B = {LookTuning.SparkFullBrightness}; largest step {largestStep:F4} per 0.0012 of B)");
+        (_, PlasmaFrameParams off) = Solve(State(0.5, pink), footprint, stream, 2400, LookSettings.Default with { Debris = 0f });
+        checks.Check(off.SparkRate == 0f, "Solve: debris 0 turns sparks off");
+        var owned = new PlasmaFrameParams { SparkCount = 64 };
+        PlasmaLookSolver.Solve(State(0.5, pink), earth, footprint, stream, 2400, LookSettings.Default, ref owned);
+        checks.Check(owned.SparkCount == 64, "Solve leaves the spark count to the caller");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // The animation clock (DESIGN 2, Motion).
+
+    private static void AnimationSpeed(CheckRunner checks)
+    {
+        checks.Group("physics: animation clock follows the simulation's speed, capped (DESIGN 2, Motion)");
+        checks.Check(AnimationClock.SpeedFor(1.0, 1.0) == 1.0, "1x: real time");
+        checks.Check(AnimationClock.SpeedFor(0.0, 1.0) == 0.0, "paused: stands still");
+        checks.Check(AnimationClock.SpeedFor(0.25, 1.0) == 0.25 && AnimationClock.SpeedFor(0.5, 1.0) == 0.5, "slow motion: slower");
+        checks.Check(AnimationClock.SpeedFor(4.0, 1.0) == 4.0 && AnimationClock.SpeedFor(10.0, 1.0) == 10.0, "4x and 10x: as fast");
+        checks.Check(AnimationClock.SpeedFor(50.0, 1.0) == AnimationClock.MaxSpeed && AnimationClock.SpeedFor(1e7, 1.0) == AnimationClock.MaxSpeed,
+            $"50x and 10 000 000x: held at {AnimationClock.MaxSpeed}x");
+        checks.Check(AnimationClock.MaxSpeed == 10.0, "the cap is 10x");
+        checks.Check(AnimationClock.SpeedFor(10.0, 0.5) == 5.0 && AnimationClock.SpeedFor(1.0, 0.8) == 0.8,
+            "a simulation that falls behind slows the motion with it");
+        checks.Check(AnimationClock.SpeedFor(40.0, 0.5) == AnimationClock.MaxSpeed, "the cap applies to the speed reached");
+        checks.Check(AnimationClock.SpeedFor(4.0, double.NaN) == 4.0 && AnimationClock.SpeedFor(4.0, 3.0) == 4.0 && AnimationClock.SpeedFor(4.0, -1.0) == 0.0,
+            "a share reached outside 0..1 is clamped, and a missing one counts as all of it");
+        checks.Check(AnimationClock.SpeedFor(double.NaN, 1.0) == 0.0 && AnimationClock.SpeedFor(-2.0, 1.0) == 0.0
+                     && AnimationClock.SpeedFor(double.PositiveInfinity, 1.0) == AnimationClock.MaxSpeed,
+            "a speed that is not a number or negative stands still; an infinite one is held at the cap");
+
+        // Frames of a quarter of a second, so that four of them make a second exactly.
+        var clock = new AnimationClock();
+        double total = 0.0;
+        for (int i = 0; i < 3; i++) total += clock.Advance(0.25, 4.0, 1.0);
+        checks.Check(clock.MeasuredRate == 0.0, "nothing is measured before a whole second has passed");
+        total += clock.Advance(0.25, 4.0, 1.0);
+        checks.Check(total == 4.0, "one real second at 4x moves the motion on by 4 s");
+        checks.Check(clock.MeasuredRate == 4.0, "and the clock measures 4 animation seconds per real second");
+        total = 0.0;
+        for (int i = 0; i < 4; i++) total += clock.Advance(0.25, 100.0, 1.0);
+        checks.Check(total == 10.0 && clock.MeasuredRate == 10.0, "a second at 100x moves it on by 10 s, and measures 10");
+        checks.Check(clock.Advance(0.016, 0.0, 1.0) == 0.0 && clock.Speed == 0.0, "paused: a frame moves nothing");
+        checks.Check(clock.Advance(double.NaN, 1.0, 1.0) == 0.0 && clock.Advance(-1.0, 1.0, 1.0) == 0.0,
+            "a frame time that is not a number or negative moves nothing");
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -782,11 +960,11 @@ public static class PhysicsChecks
         s.Rarefaction is >= 0 and <= 1 && s.ConvectiveHeatFlux >= 0 && s.WallEquilibriumTemperature >= 0;
 
     private static bool FrameFinite(in PlasmaFrameParams f) =>
-        float.IsFinite(f.ReferenceRadius) && float.IsFinite(f.FrontExtent) && float.IsFinite(f.Standoff) && float.IsFinite(f.FlankLength) &&
+        float.IsFinite(f.ReferenceRadius) && float.IsFinite(f.FrontExtent) && float.IsFinite(f.Standoff) && float.IsFinite(f.StreamerLength) &&
         float.IsFinite(f.WakeMajor) && float.IsFinite(f.WakeMinor) && float.IsFinite(f.WakeAngle) && float.IsFinite(f.WakeStation) &&
         float.IsFinite(f.WakeLength) && Finite(f.ShockRadiance) && Finite(f.WakeRadiance) && Finite(f.HullRadiance) &&
-        float.IsFinite(f.Raggedness) && float.IsFinite(f.StreakContrast) && float.IsFinite(f.NeckRatio) &&
-        f.Standoff >= 0 && f.WakeLength >= 0 && f.FlankLength >= 0;
+        float.IsFinite(f.Raggedness) && float.IsFinite(f.StreakContrast) && f.TrailCut is >= 0f and <= 1f &&
+        f.Standoff >= 0 && f.WakeLength >= 0 && f.StreamerLength >= 0 && f.SparkRate >= 0f && f.SparkRate <= LookTuning.MaxSparkRate;
 
     /// <summary>A shock gas that returns the same (possibly nonsensical) value for everything.</summary>
     private sealed class BrokenGas(double value) : IShockGas

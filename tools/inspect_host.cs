@@ -1,4 +1,4 @@
-// Run with .NET 10: dotnet run --file tools/inspect_host.cs -- <path/to/KSA.dll> [<path/to/FallingStar.dll>] [--project <FallingStar.csproj>]
+// Run with .NET 10: dotnet run --file tools/inspect_host.cs -- <path/to/KSA.dll> [<path/to/SkyFawkes.dll>] [--project <SkyFawkes.csproj>]
 //
 // Reads PE metadata only (System.Reflection.Metadata); it never loads or executes either assembly. Harmony
 // resolves its targets by name at runtime, so compiling against the game proves nothing about them: this checks
@@ -24,7 +24,7 @@ static class HostInspection
         public string Signature => $"{Type}.{Name}({string.Join(", ", Parameters.Select(p => $"{p.Type} {p.Name}"))})";
     }
 
-    // The game methods falling-star patches (DESIGN.md sections 3 and 5.5), as they are in KSA 2026.11.25.5949.
+    // The game methods sky-fawkes patches (DESIGN.md sections 3 and 5.5), as they are in KSA 2026.11.25.5949.
     private static readonly Target[] Targets =
     [
         new("KSA.ModLibrary", "LoadAll", true, MethodAttributes.Public, "System.Void",
@@ -42,7 +42,7 @@ static class HostInspection
             ("System.Boolean", "useCustomRenderPass")),
     ];
 
-    private const string EntryType = "FallingStar.Mod";
+    private const string EntryType = "SkyFawkes.Mod";
     private const string AttributeNamespace = "StarMap.API.";
     private static readonly (string Attribute, string[] Parameters)[] Lifecycle =
     [
@@ -51,6 +51,12 @@ static class HostInspection
         ("StarMapUnloadAttribute", []),
     ];
     private static readonly string[] Forbidden = ["StarMapImmediateLoadAttribute", "StarMapAllModsLoadedAttribute"];
+    // What StarMap 0.5 can put in the entry's constructor (it creates the entry with ActivatorUtilities).
+    private static readonly string[] InjectedServices =
+    [
+        "StarMap.API.Services.IModMenuService", "StarMap.API.Services.IEventBus", "StarMap.API.Services.IPatchService",
+        "StarMap.API.Registries.IModServiceRegistry",
+    ];
     private static readonly string[] LoaderAssemblies = ["StarMap.API", "0Harmony"];
 
     public static int Run(string[] arguments)
@@ -80,8 +86,8 @@ static class HostInspection
             {
                 using var mod = new Image(positional[1]);
                 Console.WriteLine($"Mod: {mod.Path}");
-                Check(mod.AssemblyName == "FallingStar", $"mod is the FallingStar assembly ({mod.AssemblyName} {mod.AssemblyVersion})",
-                    "pass the built FallingStar.dll as the second argument");
+                Check(mod.AssemblyName == "SkyFawkes", $"mod is the SkyFawkes assembly ({mod.AssemblyName} {mod.AssemblyVersion})",
+                    "pass the built SkyFawkes.dll as the second argument");
                 CheckEntry(mod);
                 CheckReferences(host, mod, project);
             }
@@ -105,7 +111,7 @@ static class HostInspection
     private static int Usage(string problem)
     {
         Console.Error.WriteLine($"FAIL: {problem}");
-        Console.Error.WriteLine("Usage: dotnet run --file tools/inspect_host.cs -- <path/to/KSA.dll> [<path/to/FallingStar.dll>] [--project <FallingStar.csproj>]");
+        Console.Error.WriteLine("Usage: dotnet run --file tools/inspect_host.cs -- <path/to/KSA.dll> [<path/to/SkyFawkes.dll>] [--project <SkyFawkes.csproj>]");
         return 2;
     }
 
@@ -200,9 +206,11 @@ static class HostInspection
               && (flags & TypeAttributes.Abstract) == 0,
             $"the [StarMapMod] type is the public, concrete class {EntryType}", $"found {name} ({flags})");
         var constructors = image.Methods(entry, ".ctor").Where(h =>
-            image.Signature(h).ParameterTypes.Length == 0
-            && (image.Reader.GetMethodDefinition(h).Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public).ToArray();
-        Check(constructors.Length == 1, $"{name} has a public parameterless constructor", "StarMap must be able to create it");
+            (image.Reader.GetMethodDefinition(h).Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public).ToArray();
+        var injected = constructors.Length == 1 ? image.Signature(constructors[0]).ParameterTypes : ImmutableArray<string>.Empty;
+        Check(constructors.Length == 1 && injected.All(InjectedServices.Contains),
+            $"{name} has one public constructor, taking only StarMap services ({(injected.Length == 0 ? "none" : string.Join(", ", injected))})",
+            $"found {string.Join("; ", constructors.Select(image.Describe).DefaultIfEmpty("none"))}; StarMap must be able to create it");
 
         var methods = type.GetMethods().ToArray();
         var attributed = methods.ToDictionary(h => h, h => image.Attributes(image.Reader.GetMethodDefinition(h).GetCustomAttributes())
@@ -229,7 +237,7 @@ static class HostInspection
             var carriers = methods.Where(h => attributed[h].Contains(AttributeNamespace + attribute)).ToArray();
             Check(carriers.Length == 0, $"no method carries [{attribute.Replace("Attribute", "")}]",
                 $"found on {string.Join(", ", carriers.Select(image.Describe))}; StarMap <= 0.5.2 cannot forward it on KSA 5801+, "
-                + "so falling-star takes 'all mods loaded' from its own ModLibrary.LoadAll postfix");
+                + "so sky-fawkes takes 'all mods loaded' from its own ModLibrary.LoadAll postfix");
         }
         var allowed = Lifecycle.Select(l => AttributeNamespace + l.Attribute).ToHashSet();
         var others = methods.SelectMany(h => attributed[h].Where(a => !allowed.Contains(a)).Select(a => $"{image.Describe(h)} [{a}]")).ToArray();
@@ -246,7 +254,7 @@ static class HostInspection
         projectPath ??= FindProject(mod.Path);
         if (projectPath == null || !File.Exists(projectPath))
         {
-            Fail("read the HostAssembly list from FallingStar.csproj", "not found near the mod DLL or the current directory; pass --project <FallingStar.csproj>");
+            Fail("read the HostAssembly list from SkyFawkes.csproj", "not found near the mod DLL or the current directory; pass --project <SkyFawkes.csproj>");
             return;
         }
         var hostAssemblies = XDocument.Load(projectPath).Descendants()
@@ -288,7 +296,7 @@ static class HostInspection
         {
             for (var directory = start; directory != null; directory = System.IO.Path.GetDirectoryName(directory))
             {
-                var candidate = System.IO.Path.Combine(directory, "FallingStar.csproj");
+                var candidate = System.IO.Path.Combine(directory, "SkyFawkes.csproj");
                 if (File.Exists(candidate)) return candidate;
             }
         }

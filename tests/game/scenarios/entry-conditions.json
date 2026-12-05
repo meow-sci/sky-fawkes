@@ -1,9 +1,9 @@
 {
   "name": "entry-conditions",
-  "description": "Holds the controlled vehicle engines-first at four fixed entry conditions over Earth and checks what falling-star computes and draws at each: three hypersonic points where the plasma must be drawn, and one slow point where it must not. In daylight (local solar time 10); change it to 0 for the night side. The pictures are for looking at; the expectations are what make it a check.",
+  "description": "Holds the controlled vehicle engines-first at four fixed entry conditions over Earth and checks what sky-fawkes computes and draws at each: three hypersonic points where the plasma must be drawn, and one slow point where it must not. In daylight (local solar time 10); change it to 0 for the night side. The pictures are for looking at; the expectations are what make it a check.",
   "steps": [
     { "call": "vehicle.protect", "params": { "enabled": true, "clear": true } },
-    { "call": "fallingstar.settings", "params": { "reset": true } },
+    { "call": "skyfawkes.settings", "params": { "reset": true } },
     { "call": "time.set", "params": { "speed": 1 } },
     { "call": "camera.orbit", "params": { "frame": "Chase", "azimuth": 40, "elevation": 12, "distanceRadii": 5 } },
 
@@ -11,7 +11,7 @@
     { "call": "vehicle.place", "params": { "body": "Earth", "latitude": 0, "localSolarTime": 10, "altitude": 80000, "speed": 7800, "flightPathAngle": -1.5, "attitude": "retrograde", "hold": "state" }, "save": "placed" },
     { "expect": { "path": "placed.vehicle.attitude.noseToVelocityAngle", "min": 179.9 } },
     { "sleep": 4 },
-    { "call": "fallingstar.state", "save": "high" },
+    { "call": "skyfawkes.state", "save": "high" },
     { "expect": { "path": "high.controlled.flight", "equals": "InAtmosphere" } },
     { "expect": { "path": "high.controlled.mach", "min": 26, "max": 29 } },
     { "expect": { "path": "high.controlled.meshState", "equals": "Ready" } },
@@ -22,7 +22,7 @@
     { "log": "60 km, 7.0 km/s: near peak heating" },
     { "call": "vehicle.place", "params": { "altitude": 60000, "speed": 7000, "flightPathAngle": -2, "attitude": "retrograde", "hold": "state" } },
     { "sleep": 4 },
-    { "call": "fallingstar.state", "save": "peak" },
+    { "call": "skyfawkes.state", "save": "peak" },
     { "expect": { "path": "peak.controlled.mach", "min": 21, "max": 24 } },
     { "expect": { "path": "peak.controlled.shockTemperature", "min": 5000, "max": 8500 } },
     { "expect": { "path": "peak.controlled.brightness", "min": 0.3 } },
@@ -32,7 +32,7 @@
     { "log": "45 km, 5.0 km/s: dense air, still hypersonic" },
     { "call": "vehicle.place", "params": { "altitude": 45000, "speed": 5000, "flightPathAngle": -4, "attitude": "retrograde", "hold": "state" } },
     { "sleep": 4 },
-    { "call": "fallingstar.state", "save": "dense" },
+    { "call": "skyfawkes.state", "save": "dense" },
     { "expect": { "path": "dense.controlled.mach", "min": 14, "max": 17 } },
     { "expect": { "path": "dense.controlled.submitted", "equals": true } },
     { "shot": "045km-5000" },
@@ -40,13 +40,13 @@
     { "log": "20 km, 600 m/s: supersonic, no plasma" },
     { "call": "vehicle.place", "params": { "altitude": 20000, "speed": 600, "flightPathAngle": -20, "attitude": "retrograde", "hold": "state" } },
     { "sleep": 20 },
-    { "call": "fallingstar.state", "save": "slow" },
+    { "call": "skyfawkes.state", "save": "slow" },
     { "expect": { "path": "slow.controlled.mach", "min": 1.5, "max": 2.5 } },
     { "expect": { "path": "slow.controlled.brightness", "max": 0.001 } },
     { "expect": { "path": "slow.controlled.submitted", "equals": false } },
     { "shot": "020km-0600" },
 
-    { "call": "fallingstar.state", "save": "end" },
+    { "call": "skyfawkes.state", "save": "end" },
     { "expect": { "path": "end.renderer.failed", "equals": false } },
     { "call": "vehicle.release", "params": { "all": true } }
   ]

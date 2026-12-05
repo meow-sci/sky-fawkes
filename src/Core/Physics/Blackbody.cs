@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>Blackbody colour and the hull's visible radiance (entry-physics 6, DESIGN 4.4 "Hull radiance").</summary>
 public static class Blackbody

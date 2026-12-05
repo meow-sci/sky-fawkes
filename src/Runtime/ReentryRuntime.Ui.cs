@@ -1,19 +1,25 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
-using FallingStar.Settings;
+using SkyFawkes.Settings;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 internal sealed partial class ReentryRuntime
 {
-    private const string WindowTitle = "falling-star | Settings";
+    private const string WindowTitle = "Sky Fawkes | Settings";
+
+    /// <summary>The label of the menu StarMap draws for the entries mods register with its menu service.</summary>
+    private const string ModsMenuLabel = "Mods";
+    private const string MenuLabel = "Sky Fawkes";
 
     private static readonly float4 ErrorColor = new(1f, 0.3f, 0.3f, 1f);
 
     private bool _windowVisible;
+    private bool _diagnosticsOpen;
 
     /// <summary>What the controlled vehicle saw this frame, for the diagnostics section. Plain values and references
     /// to existing strings only: filling it never allocates.</summary>
@@ -25,6 +31,9 @@ internal sealed partial class ReentryRuntime
         public bool FromPhysics;
         public IParentBody? Body;
         public string? MixtureId;
+
+        /// <summary>The body the gas was taken from in place of the vehicle's own (the gas-body diagnostic), or null.</summary>
+        public string? GasBody;
         public string? GasSource;
         public string? GasFault;
         public double Altitude;
@@ -38,12 +47,29 @@ internal sealed partial class ReentryRuntime
         public double WallTemperature;
         public double Standoff;
         public double DrawnStandoff;
+        public double Gather;
+        public double WakeMajor;
+        public double WakeMinor;
+        public double WakeStation;
+        public double WakeSlopeMajor;
+        public double WakeSlopeMinor;
+        public double WakeRise;
+        public double WakeLength;
+        public double TrailCut;
         public double NoseRadius;
         public bool Submitted;
         public bool WakeOnly;
+        public double SparkRate;
+        public int Sparks;
+        public double StreamerLength;
+        public double StreamerSpacing;
+        public int Streamers;
+        public int StreamerWalled;
         public PlasmaMeshState MeshState;
         public int MeshVertices;
         public int MeshTriangles;
+        public float MeshPanel;
+        public float MeshRounding;
         public double BakeMilliseconds;
         public string? MeshError;
     }
@@ -66,6 +92,54 @@ internal sealed partial class ReentryRuntime
             PeakLastSecond = Peak;
             Peak = 0.0;
             WindowStart = nowSeconds;
+        }
+    }
+
+    /// <summary>
+    /// What the hooks that run every frame cost while "Debug timings" is on, beyond the frame hook's time: the time
+    /// of the render hooks (the light hook and every view's draw hook, added up over a frame) and the memory all of
+    /// them allocate on the main thread. A frame is closed by the next frame hook.
+    /// </summary>
+    private struct HookCosts
+    {
+        /// <summary>Render hooks of the last whole frame, ms.</summary>
+        public FrameTimings Render;
+
+        /// <summary>Bytes the frame, light and draw hooks allocated in the last whole frame.</summary>
+        public long AllocatedLastFrame;
+
+        /// <summary>The same, added up since the timings were switched on, and the frames it was added up over.</summary>
+        public long AllocatedTotal;
+
+        public long Frames;
+        private long _renderTicks;
+        private long _allocated;
+        private bool _open;
+
+        /// <summary>The memory this thread has allocated so far and the time now: what <see cref="Add"/> measures from.</summary>
+        public static (long Ticks, long Bytes) Mark() => (Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread());
+
+        /// <summary>Closes the frame before, at the start of a frame hook.</summary>
+        public void NextFrame(double nowSeconds)
+        {
+            if (_open)
+            {
+                Render.Record(_renderTicks * 1000.0 / Stopwatch.Frequency, nowSeconds);
+                AllocatedLastFrame = _allocated;
+                AllocatedTotal += _allocated;
+                Frames++;
+            }
+
+            _open = true;
+            _renderTicks = 0;
+            _allocated = 0;
+        }
+
+        /// <summary>Adds one hook's cost since <paramref name="mark"/> to the frame.</summary>
+        public void Add((long Ticks, long Bytes) mark, bool render)
+        {
+            _allocated += GC.GetAllocatedBytesForCurrentThread() - mark.Bytes;
+            if (render) _renderTicks += Stopwatch.GetTimestamp() - mark.Ticks;
         }
     }
 
@@ -92,20 +166,52 @@ internal sealed partial class ReentryRuntime
         _diagnostics.MeshState = effect.MeshState;
         _diagnostics.MeshVertices = effect.Mesh?.VertexCount ?? 0;
         _diagnostics.MeshTriangles = effect.Mesh?.TriangleCount ?? 0;
+        _diagnostics.MeshPanel = effect.Mesh?.InputPanel ?? 0f;
+        _diagnostics.MeshRounding = effect.Mesh?.Rounding ?? 0f;
         _diagnostics.BakeMilliseconds = effect.BakeMilliseconds;
         _diagnostics.MeshError = effect.MeshError;
     }
 
     // ------------------------------------------------------------------ menu (Program.DrawProgramMenusHook postfix)
 
+    /// <summary>Whether the menu hook is installed. Reported by <c>skyfawkes.state</c> with the two flags below:
+    /// nothing else can tell a hidden menu bar from a missing hook.</summary>
+    internal bool MenuInstalled { get; set; }
+
+    // Whether the hook ran (the game drew its menu bar) and whether the mod's submenu was open, in the interface
+    // pass that has just finished; the "drawn" pair is the pass in progress. DrawUi moves one to the other.
+    private bool _menuBarShown;
+    private bool _menuOpen;
+    private bool _menuBarDrawn;
+    private bool _menuOpenDrawn;
+
+    /// <summary>
+    /// Mods > Sky Fawkes > Enabled, Settings. StarMap's menu service can only add a plain item to its Mods menu (no
+    /// submenu, no check mark), so the submenu is drawn here instead. Dear ImGui appends to a menu that was already
+    /// begun this frame under the same label, so it lands in the Mods menu StarMap has drawn for the entries other
+    /// mods registered with it, and makes that menu when StarMap has drawn none.
+    /// </summary>
     internal void DrawMenu()
     {
-        if (_disposed || !ImGuiHelper.BeginMenu("falling-star")) return;
+        if (_disposed) return;
+        _menuBarDrawn = true;
+        if (!ImGuiHelper.BeginMenu(ModsMenuLabel)) return;
         try
         {
-            ((IGameViewportLifecycle)Program.HoveredViewport).SetMenuBarInUse(true);
-            if (ImGui.MenuItem("Enabled", default(ImString), _settings.Enabled, _ready)) SetEnabled(!_settings.Enabled);
-            if (ImGui.MenuItem("Settings", default(ImString), _windowVisible)) _windowVisible = !_windowVisible;
+            // What each of the game's own menus does while it is open: without it a menu bar set to hide itself
+            // goes away, and the menu with it, as soon as the pointer moves down onto the entries.
+            if (Program.HoveredViewport is IGameViewportLifecycle viewport) viewport.SetMenuBarInUse(true);
+            if (!ImGuiHelper.BeginMenu(MenuLabel)) return;
+            try
+            {
+                _menuOpenDrawn = true;
+                if (ImGui.MenuItem("Enabled", default(ImString), _settings.Enabled, _ready)) SetEnabled(!_settings.Enabled);
+                if (ImGui.MenuItem("Settings", default(ImString), _windowVisible)) _windowVisible = !_windowVisible;
+            }
+            finally
+            {
+                ImGui.EndMenu();
+            }
         }
         finally
         {
@@ -123,6 +229,11 @@ internal sealed partial class ReentryRuntime
 
     internal void DrawUi()
     {
+        // StarMap calls this once a frame after the game has drawn its interface, the menu bar included.
+        _menuBarShown = _menuBarDrawn;
+        _menuOpen = _menuOpenDrawn;
+        _menuBarDrawn = false;
+        _menuOpenDrawn = false;
         if (_disposed || !_windowVisible || !Program.DrawUI) return;
         try
         {
@@ -165,12 +276,13 @@ internal sealed partial class ReentryRuntime
 
         ImGui.Separator();
         if (ImGui.Button("  Reset to defaults  ")) ResetSettings();
-        ImGui.SetItemTooltip("Restores every falling-star setting to its default; saved automatically.");
+        ImGui.SetItemTooltip("Restores every Sky Fawkes setting to its default; saved automatically.");
     }
 
     private void DrawEffectSettings()
     {
         ImGui.SeparatorText("Effect");
+        ImGui.TextDisabled("Drag a value, or double-click it to type one.");
         if (!BeginSettingsTable("##effect")) return;
         try
         {
@@ -178,6 +290,7 @@ internal sealed partial class ReentryRuntime
             float intensity = _settings.Intensity;
             float trail = _settings.TrailLength;
             float hullGlow = _settings.HullGlow;
+            float debris = _settings.Debris;
             int quality = (int)_settings.Quality;
             bool castLight = _settings.CastLight;
             bool changed = false;
@@ -185,16 +298,19 @@ internal sealed partial class ReentryRuntime
             Row("Enabled", "Draw re-entry plasma on vehicles flying through an atmosphere.");
             if (ImGui.Checkbox("##Enabled", ref enabled)) { SetEnabled(enabled); }
 
-            Row("Intensity", "Brightness of the shock layer and trail. 1 is the calibrated look.");
-            changed |= ImGui.SliderFloat("##Intensity", ref intensity, 0f, FallingStarSettings.MaxIntensity, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            Row("Intensity", "Brightness of the shock layer and trail. 1 is the calibrated look; 0 to 10.");
+            changed |= LookDrag("##Intensity", ref intensity, SkyFawkesSettings.MaxIntensity);
 
-            Row("Trail length", "Length of the glowing wake behind the vehicle. 1 is the calibrated look.");
-            changed |= ImGui.SliderFloat("##TrailLength", ref trail, 0f, FallingStarSettings.MaxTrailLength, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            Row("Trail length", "Length of the glowing wake behind the vehicle. 1 is the calibrated look; 0 to 10.");
+            changed |= LookDrag("##TrailLength", ref trail, SkyFawkesSettings.MaxTrailLength);
 
-            Row("Hull glow", "Incandescence of the heated hull. 0 turns it off.");
-            changed |= ImGui.SliderFloat("##HullGlow", ref hullGlow, 0f, FallingStarSettings.MaxHullGlow, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+            Row("Hull glow", "Incandescence of the heated hull. 0 turns it off; 1 is the calibrated look; up to 10.");
+            changed |= LookDrag("##HullGlow", ref hullGlow, SkyFawkesSettings.MaxHullGlow);
 
-            Row("Quality", "Sheath layers, wake tubes and the resolution of the flow-exposure bake. Changing it rebakes vehicle shapes.");
+            Row("Debris streaks", "Bits breaking off the hot windward surfaces and streaking away. 0 turns them off; 1 is the calibrated look; above 1 cooler places shed too and more streaks are drawn, up to 10.");
+            changed |= LookDrag("##Debris", ref debris, SkyFawkesSettings.MaxDebris);
+
+            Row("Quality", "Sheath layers, wake tubes, debris streaks and the resolution of the flow-exposure bake. Changing it rebakes vehicle shapes.");
             changed |= ImGui.Combo("##Quality", ref quality, "Low\0Medium\0High\0\0");
 
             Row("Cast light", "Lets the plasma light up the vehicle and its surroundings.");
@@ -205,6 +321,7 @@ internal sealed partial class ReentryRuntime
                 _settings.Intensity = intensity;
                 _settings.TrailLength = trail;
                 _settings.HullGlow = hullGlow;
+                _settings.Debris = debris;
                 _settings.Quality = (PlasmaQuality)quality;
                 _settings.CastLight = castLight;
                 _settings.Validate();
@@ -235,12 +352,10 @@ internal sealed partial class ReentryRuntime
             ImGui.EndDisabled();
 
             Row("Speed", "Air speed, km/s (LEO return about 7.8, lunar return about 11, Galileo at Jupiter about 47).");
-            changed |= ImGui.SliderFloat("##PreviewSpeed", ref speed, FallingStarSettings.MinPreviewSpeedKms,
-                FallingStarSettings.MaxPreviewSpeedKms, "%.1f km/s", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+            changed |= LogDrag("##PreviewSpeed", ref speed, SkyFawkesSettings.MinPreviewSpeedKms, SkyFawkesSettings.MaxPreviewSpeedKms, "%.1f km/s");
 
             Row("Air density", "Free-stream density, kg/m^3 (Earth: about 1e-6 at 100 km, 1e-4 at 65 km, 1.2 at sea level).");
-            changed |= ImGui.SliderFloat("##PreviewDensity", ref density, FallingStarSettings.MinPreviewDensity,
-                FallingStarSettings.MaxPreviewDensity, "%.2e kg/m^3", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+            changed |= LogDrag("##PreviewDensity", ref density, SkyFawkesSettings.MinPreviewDensity, SkyFawkesSettings.MaxPreviewDensity, "%.2e kg/m^3");
 
             Row("Direction", "Where the air comes from. The vehicle's +X axis is taken as its nose and +Z as its belly. Along velocity falls back to nose first below 5 m/s.");
             changed |= ImGui.Combo("##PreviewFlow", ref flow, "Along velocity\0Tail first\0Nose first\0Belly first\0\0");
@@ -263,9 +378,10 @@ internal sealed partial class ReentryRuntime
     private void DrawDiagnostics()
     {
         bool open = ImGui.CollapsingHeader("Diagnostics");
+        _diagnosticsOpen = open;
         ImGui.SameLine();
         ImGui.TextDisabled("(?)");
-        ImGui.SetItemTooltip("The controlled vehicle's entry state as falling-star computes it, plus renderer counters.");
+        ImGui.SetItemTooltip("The controlled vehicle's entry state as Sky Fawkes computes it, plus renderer counters.");
         if (!open) return;
 
         bool timings = _settings.DebugTimings;
@@ -273,11 +389,18 @@ internal sealed partial class ReentryRuntime
         {
             _settings.DebugTimings = timings;
             _timings = default;
+            _hookCosts = default;
         }
 
-        ImGui.SetItemTooltip("Measures the per-frame update (sampling, physics, mesh upkeep).");
+        ImGui.SetItemTooltip("Measures the per-frame update (sampling, physics, mesh upkeep), the hooks that record lights and draws, and what they allocate.");
         if (_settings.DebugTimings)
+        {
             ImGui.Text($"Frame hook: {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak (1 s)");
+            ImGui.Text($"Render hooks: {_hookCosts.Render.Last:F3} ms last, {_hookCosts.Render.Average:F3} ms average, {_hookCosts.Render.PeakLastSecond:F3} ms peak (1 s)");
+            ImGui.Text($"Allocated by the hooks: {_hookCosts.AllocatedLastFrame} bytes last frame, {_hookCosts.AllocatedTotal} over {_hookCosts.Frames} frames");
+        }
+
+        DrawGasBody();
 
         if (!BeginSettingsTable("##diagnostics")) return;
         try
@@ -306,6 +429,7 @@ internal sealed partial class ReentryRuntime
                     Row("Standoff", "Physical shock standoff, and as drawn."); ImGui.Text($"{d.Standoff:G3} m (drawn {d.DrawnStandoff:G3} m)");
                     Row("Nose radius", null); ImGui.Text($"{d.NoseRadius:F2} m");
                     Value("Drawn", d.Submitted ? (d.WakeOnly ? "wake only (no shape yet)" : "sheath and wake") : "nothing (too faint)");
+                    Row("Debris streaks", "Share of spark slots alive, and spark instances submitted."); ImGui.Text($"rate {d.SparkRate:F2}, {d.Sparks} sparks");
                 }
 
                 Row("Wall temperature", null); ImGui.Text($"{d.WallTemperature:F0} K");
@@ -328,6 +452,58 @@ internal sealed partial class ReentryRuntime
 
         if (ImGui.Button("  Copy diagnostics  ")) ImGui.SetClipboardText(DiagnosticsText());
     }
+
+    /// <summary>The gas-body diagnostic: which body's atmosphere every effect takes its gas from. Session only.</summary>
+    private void DrawGasBody()
+    {
+        if (!BeginSettingsTable("##gas")) return;
+        try
+        {
+            Row("Gas from", "Takes the gas (composition, colour, heating) of every effect from this body's atmosphere instead of the one each vehicle flies through; speed, density and temperature stay the vehicle's own. For trying the looks of other atmospheres. Not saved.");
+            string? chosen = _settings.GasBody;
+            if (ImGui.BeginCombo("##GasBody", chosen ?? OwnGasLabel))
+            {
+                try
+                {
+                    if (ImGui.Selectable(OwnGasLabel, chosen is null)) SetGasBody(null);
+                    foreach (string id in GasBodies())
+                    {
+                        if (ImGui.Selectable(id, id == chosen)) SetGasBody(id);
+                    }
+                }
+                finally
+                {
+                    ImGui.EndCombo();
+                }
+            }
+        }
+        finally
+        {
+            ImGui.EndTable();
+        }
+
+        if (_settings.GasBody is not null && _gasBodyFault is not null) ImGui.TextColored(ErrorColor, "Gas from: " + _gasBodyFault);
+    }
+
+    private const string OwnGasLabel = "Each vehicle's own body";
+
+    private void SetGasBody(string? id)
+    {
+        _settings.GasBody = id;
+        _settings.Validate();
+    }
+
+    /// <summary>A look multiplier: drag it, or double-click (or Ctrl+click) it to type a value, 0 to
+    /// <paramref name="max"/>.</summary>
+    private static bool LookDrag(string id, ref float value, float max) =>
+        ImGui.DragFloat(id, ref value, LookDragSpeed, 0f, max, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+
+    /// <summary>Change of a look multiplier per pixel dragged: 0 to 10 over a thousand pixels.</summary>
+    private const float LookDragSpeed = 0.01f;
+
+    /// <summary>A value over several decades, dragged along a logarithmic scale (500 pixels end to end) or typed.</summary>
+    private static bool LogDrag(string id, ref float value, float min, float max, string format) =>
+        ImGui.DragFloat(id, ref value, (max - min) / 500f, min, max, format, ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
 
     private static bool BeginSettingsTable(string id)
     {
@@ -378,6 +554,7 @@ internal sealed partial class ReentryRuntime
         _settings.PreviewEnabled = false;
         _settings.Validate();
         _timings = default;
+        _hookCosts = default;
     }
 
     /// <summary>Plain-text diagnostics for the clipboard (allocates; only on request).</summary>
@@ -386,18 +563,19 @@ internal sealed partial class ReentryRuntime
         CultureInfo c = CultureInfo.InvariantCulture;
         ref readonly ControlledDiagnostics d = ref _diagnostics;
         var text = new StringBuilder(1024);
-        text.Append(c, $"falling-star {typeof(ReentryRuntime).Assembly.GetName().Version}; KSA {typeof(Vehicle).Assembly.GetName().Version}\n");
+        text.Append(c, $"Sky Fawkes {typeof(ReentryRuntime).Assembly.GetName().Version}; KSA {typeof(Vehicle).Assembly.GetName().Version}\n");
         text.Append(c, $"Settings: {SettingsFile.Serialize(_settings).ReplaceLineEndings(" ")}\n");
         if (d.Valid)
         {
-            text.Append(c, $"Body {d.Body?.Id ?? "none"}, atmosphere {d.MixtureId ?? "none"}, state {d.Status}{(d.Preview ? " (preview)" : "")}, ")
+            text.Append(c, $"Body {d.Body?.Id ?? "none"}, atmosphere {d.MixtureId ?? "none"}{(d.GasBody is null ? "" : " (gas from " + d.GasBody + ")")}, state {d.Status}{(d.Preview ? " (preview)" : "")}, ")
                 .Append(c, $"values from {(d.FromPhysics ? "flight solver" : "atmosphere model")}\n");
             text.Append(c, $"Altitude {d.Altitude:F0} m, speed {d.Speed:F1} m/s, Mach {d.Mach:F3}, density {d.Density:G4} kg/m^3\n");
             if (d.Evaluated)
             {
                 text.Append(c, $"Heating {d.HeatFlux * 1e-4:F2} W/cm^2, shock {d.ShockTemperature:F0} K, B {d.Brightness:F4}, ")
                     .Append(c, $"standoff {d.Standoff:G4} m (drawn {d.DrawnStandoff:G4} m), nose radius {d.NoseRadius:F3} m, ")
-                    .Append(c, $"drawn {(d.Submitted ? d.WakeOnly ? "wake only" : "sheath and wake" : "nothing")}\n");
+                    .Append(c, $"drawn {(d.Submitted ? d.WakeOnly ? "wake only" : "sheath and wake" : "nothing")}, ")
+                    .Append(c, $"spark rate {d.SparkRate:F3}, {d.Sparks} sparks\n");
             }
 
             text.Append(c, $"Wall {d.WallTemperature:F0} K; shock gas: {d.GasSource ?? "-"}{(d.GasFault is null ? "" : " (" + d.GasFault + ")")}\n");
@@ -413,7 +591,11 @@ internal sealed partial class ReentryRuntime
             .Append(c, $"draws last frame {_renderer.DrawsLastFrame}, submitted {_submittedThisFrame}, pipelines {_renderer.PipelineCount}; ")
             .Append(c, $"atmospheres cached {_atmospheres.Count}\n");
         if (_settings.DebugTimings)
-            text.Append(c, $"Frame hook {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak\n");
+        {
+            text.Append(c, $"Frame hook {_timings.Last:F3} ms last, {_timings.Average:F3} ms average, {_timings.PeakLastSecond:F3} ms peak\n")
+                .Append(c, $"Render hooks {_hookCosts.Render.Last:F3} ms last, {_hookCosts.Render.Average:F3} ms average, {_hookCosts.Render.PeakLastSecond:F3} ms peak; ")
+                .Append(c, $"hooks allocated {_hookCosts.AllocatedLastFrame} bytes last frame, {_hookCosts.AllocatedTotal} over {_hookCosts.Frames} frames\n");
+        }
         text.Append("Renderer: ").Append(_renderer.Failed ? "failed" : "ok").Append(", last error: ").Append(_renderer.LastError ?? "none").Append('\n');
         text.Append("Last error: ").Append(RuntimeLog.LastError ?? "none").Append('\n');
         if (_fault is not null) text.Append(_fault).Append('\n');

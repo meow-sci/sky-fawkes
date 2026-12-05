@@ -1,15 +1,15 @@
 using System.Diagnostics;
 using System.Numerics;
 using Brutal.VulkanApi;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
-using FallingStar.Physics;
-using FallingStar.Rendering;
-using FallingStar.Settings;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
+using SkyFawkes.Physics;
+using SkyFawkes.Rendering;
+using SkyFawkes.Settings;
 using HarmonyLib;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// The game-facing runtime (DESIGN sections 3 and 5): per-frame sampling, entry evaluation, effect state, plasma mesh
@@ -54,7 +54,7 @@ internal sealed partial class ReentryRuntime : IDisposable
     ];
 
     private readonly string _settingsPath;
-    private readonly FallingStarSettings _settings;
+    private readonly SkyFawkesSettings _settings;
     private readonly SettingsAutosaver _autosaver;
     private readonly PlasmaRenderer _renderer = new();
     private readonly AtmosphereCache _atmospheres = new();
@@ -67,17 +67,24 @@ internal sealed partial class ReentryRuntime : IDisposable
     private bool _drawListDirty;
     private string? _fault;
     private double _realTime;
+
+    /// <summary>Seconds of animation a test asked for (<see cref="AgentAnimate"/>), applied by the next frame update.</summary>
+    private double _animationStep;
+
+    /// <summary>The motion's clock: real time at the simulation's speed, capped at ten times real time.</summary>
+    private AnimationClock _clock;
     private bool _hasStep;
     private UniverseTime _lastStepTime;
     private object? _system;
     private int _submittedThisFrame;
     private ControlledDiagnostics _diagnostics;
     private FrameTimings _timings;
+    private HookCosts _hookCosts;
 
     internal ReentryRuntime(string directory)
     {
         _settingsPath = Path.Combine(directory, SettingsFile.FileName);
-        FallingStarSettings settings;
+        SkyFawkesSettings settings;
         try
         {
             settings = SettingsFile.Load(_settingsPath, out string? notice);
@@ -85,7 +92,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         }
         catch (Exception error)
         {
-            settings = new FallingStarSettings();
+            settings = new SkyFawkesSettings();
             RuntimeLog.Report("Loading settings failed; using defaults", error);
         }
 
@@ -99,6 +106,8 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal void Initialize(Harmony harmony)
     {
         GameHooks.Install(harmony);
+        GameProfiler.Register();
+        if (GameProfiler.Error is { } refused) RuntimeLog.Info("The game's profiler will not show the mod's rows: " + refused);
         GameHooks.Runtime = this;
         _ready = true;
     }
@@ -116,7 +125,10 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal void Frame(double dtPlayer)
     {
         if (!_ready || _shutDown || _disposed) return;
-        long started = _settings.DebugTimings ? Stopwatch.GetTimestamp() : 0;
+        bool timed = _settings.DebugTimings;
+        (long Ticks, long Bytes) mark = timed ? HookCosts.Mark() : default;
+        if (timed) _hookCosts.NextFrame(mark.Ticks / (double)Stopwatch.Frequency);
+        bool zone = GameProfiler.BeginFrame();
         try
         {
             _autosaver.Observe(_settings, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
@@ -139,12 +151,19 @@ internal sealed partial class ReentryRuntime : IDisposable
                 return;
             }
 
-            _renderer.BeginFrame();
+            // What the last frame submitted is the best guess at this one. A hull that only cools keeps its effect
+            // for minutes and submits nothing; the first submission after such frames makes the check itself.
+            _renderer.BeginFrame(mayDraw: _submittedThisFrame > 0);
             _drawListDirty = false;
             _submittedThisFrame = 0;
             if (_renderer.Failed) return;
 
-            UpdateVehicles(dt, simulationDt, Universe.IsPaused());
+            _meshes.AdoptUploads(_renderer);
+            // The motion runs at the speed the simulation reaches, capped (AnimationClock); a test can step it while
+            // paused (skyfawkes.animate), which gives frames a known time apart with nothing else changing.
+            double animationDt = _clock.Advance(dt, Universe.GetSimulationSpeed(), Universe.GetAchivedSpeedFraction()) + _animationStep;
+            UpdateVehicles(dt, simulationDt, animationDt);
+            _animationStep = 0.0;
             _meshes.Pump(_renderer);
             Sweep();
         }
@@ -154,7 +173,12 @@ internal sealed partial class ReentryRuntime : IDisposable
         }
         finally
         {
-            if (started != 0) _timings.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+            GameProfiler.EndCpu(zone);
+            if (timed)
+            {
+                _timings.Record(Stopwatch.GetElapsedTime(mark.Ticks).TotalMilliseconds, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+                _hookCosts.Add(mark, render: false);
+            }
         }
     }
 
@@ -171,7 +195,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         return fresh && double.IsFinite(dt) && dt > 0.0 ? Math.Min(dt, MaxSimulationStep) : 0.0;
     }
 
-    private void UpdateVehicles(double dt, double simulationDt, bool paused)
+    private void UpdateVehicles(double dt, double simulationDt, double animationDt)
     {
         ReadOnlySpan<Vehicle> vehicles = Program.VehiclesInFrame;
         Vehicle? controlled = Program.ControlledVehicle;
@@ -184,7 +208,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             sawControlled |= isControlled;
             try
             {
-                UpdateVehicle(vehicle, isControlled, dt, simulationDt, paused);
+                UpdateVehicle(vehicle, isControlled, dt, simulationDt, animationDt);
             }
             catch (Exception error)
             {
@@ -195,11 +219,17 @@ internal sealed partial class ReentryRuntime : IDisposable
         if (!sawControlled) _diagnostics = default;
     }
 
-    private void UpdateVehicle(Vehicle vehicle, bool controlled, double dt, double simulationDt, bool paused)
+    private void UpdateVehicle(Vehicle vehicle, bool controlled, double dt, double simulationDt, double animationDt)
     {
+        // Every vehicle of the star system comes through here in every frame. One that is not flown, has no effect
+        // and either stands on something or is above its body's atmosphere (or round a body without one) needs
+        // nothing: Sample would answer GroundContact or NoAtmosphere and the next test would return.
+        VehicleEffect? effect = null;
+        if (_effects.Count > 0) _effects.TryGet(vehicle, out effect);
+        if (!controlled && effect is null && FlightSampler.NotFlyingInAir(vehicle)) return;
+
         bool preview = controlled && _settings.PreviewEnabled;
         FlightStatus status = FlightSampler.Sample(vehicle, out FlightSample sample);
-        _effects.TryGet(vehicle, out VehicleEffect? effect);
         if (controlled) BeginDiagnostics(vehicle, status, in sample, preview);
         if (effect is not null && effect.WasPreview && !preview)
         {
@@ -220,19 +250,20 @@ internal sealed partial class ReentryRuntime : IDisposable
             return;
         }
 
-        // Atmosphere and free stream.
+        // Atmosphere and free stream. The gas-body diagnostic swaps the gas and keeps the flight.
+        AtmosphereEntry? gas = GasOverride();
         AtmosphereEntry? entry;
         FreeStream stream;
         if (preview)
         {
             PhysicalAtmosphere? atmosphere = sample.Atmosphere;
-            entry = atmosphere is not null ? _atmospheres.Get(atmosphere.Mixture) : null;
+            entry = gas ?? (atmosphere is not null ? _atmospheres.Get(atmosphere.Mixture) : null);
             entry ??= _atmospheres.EarthAir;
             stream = PreviewStream(entry);
         }
         else
         {
-            entry = _atmospheres.Get(sample.Atmosphere!.Mixture);
+            entry = gas ?? _atmospheres.Get(sample.Atmosphere!.Mixture);
             stream = sample.Stream;
         }
 
@@ -240,6 +271,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         if (controlled)
         {
             _diagnostics.MixtureId = entry?.Model.Id;
+            _diagnostics.GasBody = gas is not null ? _settings.GasBody : null;
             _diagnostics.GasSource = entry?.GasSource;
             _diagnostics.GasFault = entry?.GameGas?.FaultReason;
             _diagnostics.Speed = stream.Speed;
@@ -267,7 +299,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         QualityProfile quality = _settings.QualityProfile;
         _meshes.Track(effect, vehicle, quality.BakeResolution, _renderer);
 
-        Vector3 target = preview ? PreviewFlowDirection(in sample) : Downstream(sample.AirVelocityAsmb);
+        Vector3 target = preview ? PreviewFlowDirection(vehicle, in sample) : Downstream(FlightSampler.AirVelocityAsmb(vehicle, in sample));
         effect.SmoothFlow(target, dt);
 
         // Geometry: the baked plasma mesh (sheath and wake) or the bounding box (wake only).
@@ -304,11 +336,15 @@ internal sealed partial class ReentryRuntime : IDisposable
             Phase = effect.Phase,
             SheathLayers = gpuMesh is not null ? quality.SheathLayers : 0,
             WakeTubes = quality.WakeTubes,
+            // The sparks read their emitters from the baked mesh; the bounding-box stand-in has none.
+            SparkCount = gpuMesh is not null ? PlasmaLookSolver.SparkSlots(quality.SparkCount, _settings.Debris) : 0,
+            // So do the streamers their roots.
+            StreamerCount = gpuMesh is not null ? quality.StreamerCount : 0,
             Seed = effect.Seed,
         };
-        var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow);
+        var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow, _settings.Debris);
         PlasmaLook result = PlasmaLookSolver.Solve(in state, entry.Model, in footprint, in stream, effect.WallTemperature, in look, ref frame);
-        if (!paused) effect.AdvancePhase(result.ScrollRate, dt);
+        effect.AdvancePhase(result.ScrollRate, animationDt);
 
         bool submitted = false;
         if (result.Visible)
@@ -344,9 +380,28 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.Brightness = state.Brightness;
             _diagnostics.Standoff = state.Standoff;
             _diagnostics.DrawnStandoff = frame.Standoff;
+            _diagnostics.Gather = frame.Gather;
+            _diagnostics.WakeMajor = frame.WakeMajor;
+            _diagnostics.WakeMinor = frame.WakeMinor;
+            _diagnostics.WakeStation = frame.WakeStation;
+            _diagnostics.WakeSlopeMajor = frame.WakeSlopeMajor;
+            _diagnostics.WakeSlopeMinor = frame.WakeSlopeMinor;
+            _diagnostics.WakeRise = frame.WakeRise;
+            _diagnostics.WakeLength = frame.WakeLength;
+            _diagnostics.TrailCut = frame.TrailCut;
             _diagnostics.NoseRadius = noseRadius;
             _diagnostics.Submitted = submitted;
             _diagnostics.WakeOnly = gpuMesh is null;
+            _diagnostics.StreamerLength = frame.StreamerLength;
+            // Instances submitted at most; which of them shed depends on the attitude, and a view may draw fewer.
+            _diagnostics.Streamers = submitted && gpuMesh is not null ? Math.Min(frame.StreamerCount, gpuMesh.StreamerCount) : 0;
+            _diagnostics.StreamerSpacing = gpuMesh?.StreamerSpacing ?? 0f;
+            _diagnostics.StreamerWalled = gpuMesh is not null ? effect.StreamerWalled : 0;
+            _diagnostics.SparkRate = frame.SparkRate;
+            // Instances submitted; a view draws fewer or none when the vehicle is small on screen.
+            _diagnostics.Sparks = submitted && frame.SparkRate > 0f && gpuMesh is not null
+                ? PlasmaLookSolver.SparkInstances(frame.SparkCount, gpuMesh.EmitterCount)
+                : 0;
             EndDiagnostics(effect);
         }
     }
@@ -376,9 +431,9 @@ internal sealed partial class ReentryRuntime : IDisposable
     /// ENU body frame, KSA/VehicleReferenceFrameEx.cs:57-87 with Vehicle.BODY2UPFRAME = diag(1,-1,-1)): +X is the nose,
     /// +Z the belly (down in level flight). Air moves past a vehicle opposite to the way it travels.
     /// </summary>
-    private Vector3 PreviewFlowDirection(in FlightSample sample) => _settings.PreviewFlow switch
+    private Vector3 PreviewFlowDirection(Vehicle vehicle, in FlightSample sample) => _settings.PreviewFlow switch
     {
-        PreviewFlow.Velocity when sample.AirSpeed > MinPreviewVelocity => Downstream(sample.AirVelocityAsmb),
+        PreviewFlow.Velocity when sample.AirSpeed > MinPreviewVelocity => Downstream(FlightSampler.AirVelocityAsmb(vehicle, in sample)),
         PreviewFlow.TailFirst => Vector3.UnitX,
         PreviewFlow.BellyFirst => -Vector3.UnitZ,
         _ => -Vector3.UnitX,
@@ -435,12 +490,13 @@ internal sealed partial class ReentryRuntime : IDisposable
         float sum = item.MeshCenterAsmb.X + item.MeshCenterAsmb.Y + item.MeshCenterAsmb.Z + item.BoundRadius
             + item.LightColor.X + item.LightColor.Y + item.LightColor.Z + item.LightIntensity
             + f.FlowDirection.X + f.FlowDirection.Y + f.FlowDirection.Z + f.Phase
-            + f.ReferenceRadius + f.FrontExtent + f.Standoff + f.FlankLength
+            + f.ReferenceRadius + f.FrontExtent + f.Standoff
             + f.WakeMajor + f.WakeMinor + f.WakeAngle + f.WakeStation + f.WakeLength
+            + f.WakeSlopeMajor + f.WakeSlopeMinor + f.WakeRise + f.Gather
             + f.ShockRadiance.X + f.ShockRadiance.Y + f.ShockRadiance.Z
             + f.WakeRadiance.X + f.WakeRadiance.Y + f.WakeRadiance.Z
             + f.HullRadiance.X + f.HullRadiance.Y + f.HullRadiance.Z
-            + f.Raggedness + f.StreakContrast + f.NeckRatio;
+            + f.Raggedness + f.StreakContrast + f.TrailCut + f.SparkRate + f.StreamerLength;
         // A sum of finite floats can overflow only for absurd magnitudes, which are rejected as well.
         return float.IsFinite(sum) && item.BoundRadius > 0f;
     }
@@ -471,14 +527,47 @@ internal sealed partial class ReentryRuntime : IDisposable
     internal void SubmitLights()
     {
         if (!_ready || _shutDown || !_settings.Enabled || !_settings.CastLight || _submittedThisFrame == 0 || InEditor) return;
-        _renderer.SubmitLights();
+        bool zone = GameProfiler.BeginLights();
+        try
+        {
+            if (!_settings.DebugTimings)
+            {
+                _renderer.SubmitLights();
+                return;
+            }
+
+            (long Ticks, long Bytes) mark = HookCosts.Mark();
+            _renderer.SubmitLights();
+            _hookCosts.Add(mark, render: true);
+        }
+        finally
+        {
+            GameProfiler.EndCpu(zone);
+        }
     }
 
     /// <summary><c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix.</summary>
     internal void Draw(IViewport viewport, CommandBuffer commandBuffer, bool useCustomRenderPass)
     {
-        if (!_ready || _shutDown || !_settings.Enabled) return;
-        _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
+        // Nothing was submitted in most frames of a game: this is all the hook then does, once for every view.
+        if (!_ready || _shutDown || !_settings.Enabled || _submittedThisFrame == 0) return;
+        bool zone = GameProfiler.BeginDraw();
+        try
+        {
+            if (!_settings.DebugTimings)
+            {
+                _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
+                return;
+            }
+
+            (long Ticks, long Bytes) mark = HookCosts.Mark();
+            _renderer.Draw(viewport, commandBuffer, useCustomRenderPass);
+            _hookCosts.Add(mark, render: true);
+        }
+        finally
+        {
+            GameProfiler.EndCpu(zone);
+        }
     }
 
     /// <summary>Forgets everything tied to the current world (<c>Program.OnGameLoaded</c> postfix, system change).
@@ -490,6 +579,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         for (int i = 0; i < _effects.Count; i++) _renderer.RetireMesh(_effects[i].GpuMesh);
         _effects.Clear();
         _atmospheres.Clear();
+        ForgetGasBody();
         _diagnostics = default;
         _hasStep = false;
         _system = null;

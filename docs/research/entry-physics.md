@@ -1,6 +1,6 @@
-# Entry plasma physics for falling-star: a real-time model
+# Entry plasma physics for sky-fawkes: a real-time model
 
-This document covers when entry plasma appears, how bright it is, what shape it takes and what colour it is, for any atmosphere, computed from gas composition and state. It is written for the falling-star KSA mod. The budget is a few dozen flops per vehicle per frame, with all heavy work done once per atmosphere at load time.
+This document covers when entry plasma appears, how bright it is, what shape it takes and what colour it is, for any atmosphere, computed from gas composition and state. It is written for the sky-fawkes KSA mod. The budget is a few dozen flops per vehicle per frame, with all heavy work done once per atmosphere at load time.
 
 Units are SI unless stated: ρ in kg/m³, V in m/s, R_n in m, q in W/m² (W/cm² = 1e4 W/m²), T in K, p in Pa (atm = 101325 Pa), M̄ in kg/mol.
 

@@ -1,8 +1,10 @@
 using System.Text.Json.Nodes;
-using FallingStar.Settings;
+using SkyFawkes.Physics;
+using SkyFawkes.Rendering;
+using SkyFawkes.Settings;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>The runtime's answers to <see cref="AgentCommands"/>. Main thread, like everything else here.</summary>
 internal sealed partial class ReentryRuntime
@@ -21,6 +23,10 @@ internal sealed partial class ReentryRuntime
                 ["meshState"] = effect.MeshState.ToString(),
                 ["meshVertices"] = effect.Mesh?.VertexCount ?? 0,
                 ["meshTriangles"] = effect.Mesh?.TriangleCount ?? 0,
+                // Spark emitters appended to the uploaded mesh (0 without a baked mesh).
+                ["emitters"] = effect.GpuMesh?.EmitterCount ?? 0,
+                // Streamer roots appended after them (0 without a baked mesh).
+                ["streamerRoots"] = effect.GpuMesh?.StreamerCount ?? 0,
                 ["bakeMilliseconds"] = Number(effect.BakeMilliseconds, 1),
                 ["meshError"] = effect.MeshError,
                 ["secondsSinceNeeded"] = Number(_realTime - effect.LastSeen, 2),
@@ -39,6 +45,7 @@ internal sealed partial class ReentryRuntime
                 ["airFromPhysics"] = d.FromPhysics,
                 ["body"] = d.Body?.Id,
                 ["mixture"] = d.MixtureId,
+                ["gasBody"] = d.GasBody,
                 ["gasSource"] = d.GasSource,
                 ["gasFault"] = d.GasFault,
                 ["altitude"] = Number(d.Altitude, 1),
@@ -54,11 +61,47 @@ internal sealed partial class ReentryRuntime
                 ["standoff"] = Number(d.Standoff, 4),
                 ["drawnStandoff"] = Number(d.DrawnStandoff, 4),
                 ["noseRadius"] = Number(d.NoseRadius, 4),
+                // The wake column: its cross-section's semi-axes (m), where along the flow no wake starts behind (m
+                // from the mesh's centre, downstream positive), the tilt of the plane it leaves the body on (metres
+                // along the flow per metre across, along each axis; 0 flying along an axis of symmetry), how far
+                // upstream of that station the plane passes the centre (m), how strongly the sheltered side's
+                // streamers are drawn together (1 for a compact hull, 0 for a sprawling craft), the length of the
+                // longest wisps as drawn (m) and the share of the trail that a trail-length setting below 1 cuts
+                // off (0 at 1 or more; the streamers' length below is cut by the same share).
+                ["wake"] = new JsonObject
+                {
+                    ["major"] = Number(d.WakeMajor, 3),
+                    ["minor"] = Number(d.WakeMinor, 3),
+                    ["station"] = Number(d.WakeStation, 3),
+                    ["slopeMajor"] = Number(d.WakeSlopeMajor, 4),
+                    ["slopeMinor"] = Number(d.WakeSlopeMinor, 4),
+                    ["rise"] = Number(d.WakeRise, 3),
+                    ["gather"] = Number(d.Gather, 4),
+                    ["length"] = Number(d.WakeLength, 2),
+                    ["cut"] = Number(d.TrailCut, 4),
+                },
+                // The streamers: roots submitted at most (those on surfaces facing upstream shed nothing), their mean
+                // spacing on the hull (m), how many of the mesh's roots lie on a wall that the hull carries on beside
+                // (they shed nothing in a flow along that wall: StreamerRoots) and the length of the longest (m).
+                ["streamers"] = new JsonObject
+                {
+                    ["roots"] = d.Streamers,
+                    ["spacing"] = Number(d.StreamerSpacing, 3),
+                    ["walled"] = d.StreamerWalled,
+                    ["length"] = Number(d.StreamerLength, 2),
+                },
                 ["submitted"] = d.Submitted,
                 ["wakeOnly"] = d.WakeOnly,
+                // Share of spark slots alive (0..1), and spark instances submitted (a view may draw fewer).
+                ["sparkRate"] = Number(d.SparkRate, 4),
+                ["sparks"] = d.Sparks,
                 ["meshState"] = d.MeshState.ToString(),
                 ["meshVertices"] = d.MeshVertices,
                 ["meshTriangles"] = d.MeshTriangles,
+                // How wide the aero mesh's panels were before refinement (m), and how strongly the mesh was rounded
+                // for it (0: it stands for the hull as it is; 1: wide panels, a rounded envelope).
+                ["meshPanel"] = Number(d.MeshPanel, 3),
+                ["meshRounding"] = Number(d.MeshRounding, 3),
                 ["bakeMilliseconds"] = Number(d.BakeMilliseconds, 1),
                 ["meshError"] = d.MeshError,
             };
@@ -70,9 +113,38 @@ internal sealed partial class ReentryRuntime
             ["fault"] = _fault,
             ["lastError"] = RuntimeLog.LastError,
             ["enabled"] = _settings.Enabled,
+            // The Mods > Sky Fawkes menu: whether its hook is installed, and in the last frame whether the hook ran
+            // (the game drew its menu bar) and whether the submenu was open; then whether the settings window is open.
+            ["menu"] = new JsonObject
+            {
+                ["installed"] = MenuInstalled,
+                ["barShown"] = _menuBarShown,
+                ["open"] = _menuOpen,
+            },
+            ["settingsWindow"] = _windowVisible,
+            // Whether the window's Diagnostics section was open when the window was last drawn.
+            ["diagnosticsOpen"] = _diagnosticsOpen,
             ["inEditor"] = InEditor,
             // Values of the frame that was last drawn.
             ["drawsSubmitted"] = _submittedThisFrame,
+            // The motion's clock (AnimationClock): its speed in the last frame and measured over the last second of
+            // real time, in multiples of real time, beside the speed the game is set to and the share of it reached.
+            ["animation"] = new JsonObject
+            {
+                ["speed"] = Number(_clock.Speed, 4),
+                ["measuredRate"] = Number(_clock.MeasuredRate, 4),
+                ["maxSpeed"] = AnimationClock.MaxSpeed,
+                ["simulationSpeed"] = Number(Universe.GetSimulationSpeed(), 4),
+                ["achievedFraction"] = Number(Universe.GetAchivedSpeedFraction(), 4),
+            },
+            // The gas-body diagnostic: the body chosen (null: each vehicle's own), why it gives no gas if it does not,
+            // and the bodies of this star system that have an atmosphere.
+            ["gas"] = new JsonObject
+            {
+                ["body"] = _settings.GasBody,
+                ["fault"] = _settings.GasBody is not null ? _gasBodyFault : null,
+                ["bodies"] = new JsonArray(GasBodies().Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()),
+            },
             ["controlled"] = controlled,
             ["effects"] = effects,
             ["renderer"] = new JsonObject
@@ -82,6 +154,12 @@ internal sealed partial class ReentryRuntime
                 ["drawsLastFrame"] = _renderer.DrawsLastFrame,
                 ["pipelines"] = _renderer.PipelineCount,
                 ["shaderReloads"] = _renderer.ShaderReloads,
+                // The main thread's wait for a mesh to be copied to the GPU: once per bake, a hitch if it is long.
+                ["uploadMilliseconds"] = new JsonObject
+                {
+                    ["last"] = Number(_renderer.LastUploadMilliseconds, 3),
+                    ["longest"] = Number(_renderer.LongestUploadMilliseconds, 3),
+                },
             },
             ["meshBakes"] = new JsonObject
             {
@@ -89,6 +167,11 @@ internal sealed partial class ReentryRuntime
                 ["running"] = _meshes.Running,
                 ["awaitingUpload"] = _meshes.AwaitingUpload,
                 ["uploaded"] = _meshes.Uploaded,
+                ["uploadFrames"] = new JsonObject
+                {
+                    ["last"] = _meshes.LastUploadFrames,
+                    ["longest"] = _meshes.LongestUploadFrames,
+                },
             },
             ["frameHookMilliseconds"] = _settings.DebugTimings
                 ? new JsonObject
@@ -98,7 +181,80 @@ internal sealed partial class ReentryRuntime
                     ["peakLastSecond"] = Number(_timings.PeakLastSecond, 4),
                 }
                 : null,
+            // The light hook and every view's draw hook, added up over a frame.
+            ["renderHooksMilliseconds"] = _settings.DebugTimings
+                ? new JsonObject
+                {
+                    ["last"] = Number(_hookCosts.Render.Last, 4),
+                    ["average"] = Number(_hookCosts.Render.Average, 4),
+                    ["peakLastSecond"] = Number(_hookCosts.Render.PeakLastSecond, 4),
+                }
+                : null,
+            // What the frame, light and draw hooks allocated on the main thread: none of them should allocate in
+            // a frame in which no mesh is baked or uploaded.
+            ["hooksAllocatedBytes"] = _settings.DebugTimings
+                ? new JsonObject
+                {
+                    ["lastFrame"] = _hookCosts.AllocatedLastFrame,
+                    ["total"] = _hookCosts.AllocatedTotal,
+                    ["frames"] = _hookCosts.Frames,
+                }
+                : null,
+            ["gameProfiler"] = GameProfilerReport(),
         }.ToJsonString();
+    }
+
+    /// <summary>
+    /// The mod's rows in the game's profiler (View &gt; Profiler): whether they are registered, whether the main thread
+    /// and the GPU are being recorded (while the window is open), and what the profiler holds for each row (ms: the
+    /// last complete frame, the average over the frames it keeps, and that average for the whole frame of the source).
+    /// </summary>
+    private static JsonObject GameProfilerReport()
+    {
+        CpuProfiler cpu = Profiler.MainThread;
+        GpuProfiler gpu = Profiler.Gpu;
+        return new JsonObject
+        {
+            ["registered"] = GameProfiler.Registered,
+            ["error"] = GameProfiler.Error,
+            ["recordingMainThread"] = cpu.IsActive,
+            ["recordingGpu"] = gpu.IsActive && gpu.IsSupported,
+            ["frame"] = Row(cpu, GameProfiler.FrameTag),
+            ["lights"] = Row(cpu, GameProfiler.LightsTag),
+            ["draw"] = Row(cpu, GameProfiler.DrawTag),
+            ["gpu"] = Row(gpu, GameProfiler.GpuTag),
+        };
+
+        static JsonObject Row(IProfilerSource source, ProfilerTag? tag)
+        {
+            (double last, double average, double frameAverage, int frames) = GameProfiler.Read(source, tag);
+            return new JsonObject
+            {
+                ["name"] = tag is null ? null : System.Text.Encoding.UTF8.GetString(tag.RawBytes),
+                ["last"] = Number(last, 4),
+                ["average"] = Number(average, 4),
+                ["frameAverage"] = Number(frameAverage, 3),
+                ["frames"] = frames,
+            };
+        }
+    }
+
+    /// <summary>Queues a step of the effect's animation clock; the next frame update applies it, paused or not.</summary>
+    internal string AgentAnimate(string? parameters)
+    {
+        double seconds = 0.0;
+        if (!string.IsNullOrWhiteSpace(parameters) && JsonNode.Parse(parameters) is JsonObject given && given["seconds"] is { } value)
+        {
+            seconds = value.GetValue<double>();
+        }
+
+        if (!double.IsFinite(seconds) || seconds < 0.0 || seconds > 60.0)
+        {
+            throw new ArgumentException("'seconds' must be between 0 and 60.");
+        }
+
+        _animationStep += seconds;
+        return new JsonObject { ["queuedSeconds"] = _animationStep, ["paused"] = Universe.IsPaused() }.ToJsonString();
     }
 
     internal string AgentSettings(string? parameters)
@@ -106,7 +262,8 @@ internal sealed partial class ReentryRuntime
         if (!string.IsNullOrWhiteSpace(parameters) && JsonNode.Parse(parameters) is JsonObject changes)
         {
             // Read everything first, so a bad value changes nothing.
-            FallingStarSettings next = _settings.Clone();
+            SkyFawkesSettings next = _settings.Clone();
+            bool? window = null;
             if (changes["reset"] is { } reset && reset.GetValue<bool>()) next.ResetToDefaults();
             foreach ((string key, JsonNode? value) in changes)
             {
@@ -114,10 +271,12 @@ internal sealed partial class ReentryRuntime
                 switch (key)
                 {
                     case "reset": break;
+                    case "window": window = value.GetValue<bool>(); break;
                     case "enabled": next.Enabled = value.GetValue<bool>(); break;
                     case "intensity": next.Intensity = value.GetValue<float>(); break;
                     case "trailLength": next.TrailLength = value.GetValue<float>(); break;
                     case "hullGlow": next.HullGlow = value.GetValue<float>(); break;
+                    case "debris": next.Debris = value.GetValue<float>(); break;
                     case "quality": next.Quality = ParseEnum<PlasmaQuality>(key, value); break;
                     case "castLight": next.CastLight = value.GetValue<bool>(); break;
                     case "debugTimings": next.DebugTimings = value.GetValue<bool>(); break;
@@ -125,13 +284,22 @@ internal sealed partial class ReentryRuntime
                     case "previewSpeedKms": next.PreviewSpeedKms = value.GetValue<float>(); break;
                     case "previewDensity": next.PreviewDensity = value.GetValue<float>(); break;
                     case "previewFlow": next.PreviewFlow = ParseEnum<PreviewFlow>(key, value); break;
-                    default: throw new ArgumentException($"falling-star has no setting '{key}'.");
+                    case "gasBody": next.GasBody = GasBodyParameter(value); break;
+                    default: throw new ArgumentException($"sky-fawkes has no setting '{key}'.");
                 }
             }
 
             if (!next.Enabled) next.PreviewEnabled = false;
             next.Validate();
+            if (next.DebugTimings != _settings.DebugTimings)
+            {
+                // Switching the timings on starts them, and what the hooks allocated, from nothing.
+                _timings = default;
+                _hookCosts = default;
+            }
+
             _settings.CopyFrom(next);
+            if (window is { } visible) _windowVisible = visible;
         }
 
         return new JsonObject
@@ -140,6 +308,7 @@ internal sealed partial class ReentryRuntime
             ["intensity"] = _settings.Intensity,
             ["trailLength"] = _settings.TrailLength,
             ["hullGlow"] = _settings.HullGlow,
+            ["debris"] = _settings.Debris,
             ["quality"] = _settings.Quality.ToString(),
             ["castLight"] = _settings.CastLight,
             ["debugTimings"] = _settings.DebugTimings,
@@ -147,8 +316,18 @@ internal sealed partial class ReentryRuntime
             ["previewSpeedKms"] = _settings.PreviewSpeedKms,
             ["previewDensity"] = _settings.PreviewDensity,
             ["previewFlow"] = _settings.PreviewFlow.ToString(),
+            ["gasBody"] = _settings.GasBody,
             ["file"] = _settingsPath,
         }.ToJsonString();
+    }
+
+    /// <summary>A body of the current star system that has an atmosphere, or "" for each vehicle's own.</summary>
+    private static string? GasBodyParameter(JsonNode value)
+    {
+        string id = value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>().Trim() : throw new ArgumentException("'gasBody' must be a body's id, or \"\" for each vehicle's own.");
+        if (id.Length == 0) return null;
+        List<string> bodies = GasBodies();
+        return bodies.Contains(id) ? id : throw new ArgumentException($"'gasBody' must be one of {string.Join(", ", bodies)}, or \"\".");
     }
 
     private static T ParseEnum<T>(string key, JsonNode value)

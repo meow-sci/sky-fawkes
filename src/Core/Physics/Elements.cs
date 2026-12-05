@@ -1,4 +1,4 @@
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>
 /// Element data for formula parsing and ionization sinks: standard atomic weights and first ionization energies.

@@ -2,8 +2,8 @@
   <!-- Exports looks computed by the real entry model for the look-dev harness; optional argument: output path. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <AssemblyName>FallingStar.PreviewScenarios</AssemblyName>
-    <RootNamespace>FallingStar.PreviewScenarios</RootNamespace>
+    <AssemblyName>SkyFawkes.PreviewScenarios</AssemblyName>
+    <RootNamespace>SkyFawkes.PreviewScenarios</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <IsPackable>false</IsPackable>
   </PropertyGroup>

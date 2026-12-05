@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Physics;
+namespace SkyFawkes.Physics;
 
 /// <summary>Which share of a parent species an emission mode needs (entry-physics 5.4).</summary>
 internal enum EmissionGate : byte

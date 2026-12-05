@@ -1,4 +1,4 @@
-namespace FallingStar.CoreChecks;
+namespace SkyFawkes.CoreChecks;
 
 /// <summary>
 /// Minimal check runner: prints "PASS: name" or "FAIL: name" per check, keeps going after failures and

@@ -3,12 +3,12 @@ using System.Globalization;
 using System.Numerics;
 using BepuPhysics.Collidables;
 using BepuUtilities.Memory;
-using FallingStar.Geometry;
-using FallingStar.Runtime;
-using FallingStar.TestSupport;
+using SkyFawkes.Geometry;
+using SkyFawkes.Runtime;
+using SkyFawkes.TestSupport;
 using KSA.Aero;
 
-namespace FallingStar.AeroHost;
+namespace SkyFawkes.AeroHost;
 
 /// <summary>
 /// Runs the game's own aero mesher (KSA.Aero, loaded from the game DLLs, no game process and no GPU) on vehicle

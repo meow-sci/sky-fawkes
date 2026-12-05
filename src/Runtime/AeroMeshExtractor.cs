@@ -1,8 +1,8 @@
 using System.Numerics;
-using FallingStar.Geometry;
+using SkyFawkes.Geometry;
 using KSA.Aero;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>Plain arrays copied out of one aero mesh, ready for <see cref="PlasmaMeshBuilder"/> on any thread.</summary>
 internal readonly record struct AeroMeshExtract(Vector3[] Positions, int[] SolidIndices, int[] SheetIndices, PlasmaMeshOptions Options);

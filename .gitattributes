@@ -1,0 +1,2 @@
+# Vehicle designs are large generated XML: stored byte for byte and kept out of textual diffs.
+tests/game/vehicles/**/vehicle.xml -text -diff

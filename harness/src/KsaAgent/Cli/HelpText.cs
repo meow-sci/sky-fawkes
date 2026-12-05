@@ -6,7 +6,7 @@ namespace KsaAgent.Cli;
 internal static class HelpText
 {
     /// <summary>Words that only group sub-commands ("image stats", "image diff", ...).</summary>
-    public static readonly string[] Groups = ["image"];
+    public static readonly string[] Groups = ["image", "video"];
 
     private const string ProfileOption = "  --profile <name>      the launch profile whose settings (and, for launch, environment and startup calls) apply;\n" +
                                          "                        default: KSA_AGENT_PROFILE, then \"profile\" in ksa-agent.json\n";
@@ -31,8 +31,9 @@ internal static class HelpText
             [], []),
         new("doctor", "ksa-agent doctor", "check everything a launch needs, changing nothing",
             "Checks dotnet, the game folder, its version, StarMap, the host program, the instance, settings.toml,\n" +
-            "manifest.toml, each mod's stage and installed copy, content and vehicle folders, profiles and the running\n" +
-            "state. Every check has name, ok, detail and, when it fails, a fix. Exit 1 when a check fails.\n",
+            "manifest.toml, each mod's stage and installed copy, content and vehicle folders, profiles, what recording\n" +
+            "video needs (OBS, its WebSocket server, ffmpeg; only ever warnings) and the running state. Every check has name,\n" +
+            "ok, detail and, when it fails, a fix. Exit 1 when a check fails.\n",
             [], []),
         new("setup", "ksa-agent setup [--force] [--profile <name>]", "install StarMap, create the instance, build what is missing, deploy",
             "Downloads StarMap (verifying its SHA-256) when it is not installed, creates the instance folder, builds\n" +
@@ -128,11 +129,62 @@ internal static class HelpText
             "  --continue-on-error   run the remaining steps after a failed one\n" +
             "  --check               only read and validate the file; needs no game\n",
             ["out"], ["continue-on-error", "check"], MinWords: 1, MaxWords: 1),
+        new("video setup", "ksa-agent video setup [--enable-websocket]", "what recording needs: OBS, its WebSocket server, ffmpeg",
+            "Reports whether OBS Studio is installed (where, which version) and running, its WebSocket server settings\n" +
+            "(enabled, port, whether a password is required; never the password) and whether ffmpeg and ffprobe were found.\n" +
+            "  --enable-websocket    switch OBS's WebSocket server on in its configuration file (the only change the harness\n" +
+            "                        makes to the user's OBS setup); refused while OBS runs\n",
+            [], ["enable-websocket"]),
+        new("video start", "ksa-agent video start [--fps <n>] [--out <file>] [--empty] [--size WxH]", "start recording the game window with OBS",
+            VideoStartText, ["fps", "out", "size"], ["empty"]),
+        new("video stop", "ksa-agent video stop [--keep-obs]", "stop recording, finish the file, switch OBS back",
+            "Stops the recording, waits until OBS has finished the file, moves it to start's --out, switches OBS back to the\n" +
+            "profile and scene collection it had before, and quits OBS if the harness started it. Prints the file's path,\n" +
+            "size and duration and, when ffprobe is found, its width, height and average frame rate.\n" +
+            "  --keep-obs            leave an OBS the harness started running, for the next recording\n",
+            [], ["keep-obs"]),
+        new("video record", "ksa-agent video record --seconds <n> [--fps <n>] [--out <file>] [--empty] [--size WxH] [--keep-obs]", "start, wait, stop in one command",
+            "video start, a wait of --seconds in this process, then video stop. The game keeps its own frame rate: 30 fps\n" +
+            "while commands run and 4 fps when idle in the low profile, so a wait here shows little motion. To judge motion,\n" +
+            "use video start and stop around a scenario or a bridge.wait, and for a new picture in every frame of a 60 fps\n" +
+            "video raise the caps first ('call bridge.pacing fps=60 idleFps=60'; put them back afterwards).\n" +
+            "  --seconds <n>         how long to record\n" + VideoStartOptions +
+            "  --keep-obs            leave an OBS the harness started running\n",
+            ["seconds", "fps", "out", "size"], ["empty", "keep-obs"]),
+        new("video frames", "ksa-agent video frames <file> --at <s> --out <strip.png> [--count <n>] [--every <n>] [--rect x,y,w,h] [--columns <n>] [--max-width <px>]",
+            "consecutive frames of a video as one labelled sheet (needs ffmpeg)",
+            "Cuts frames out of a video with ffmpeg, from --at seconds on, and lays them out as one labelled grid (like\n" +
+            "image sheet). Each label is the frame's time in the file; \" =\" after it marks a frame that differs from the one\n" +
+            "before only by the encoder's noise (no pixel by more than 64 levels): no new picture was drawn in between.\n" +
+            "The single frames stay in <out>-frames/.\n" +
+            "  --at <s>              the time of the first frame, in seconds\n" +
+            "  --out <strip.png>     where to write the sheet\n" +
+            "  --count <n>           how many frames (default 8, at most 64)\n" +
+            "  --every <n>           take every n-th frame (default 1: consecutive frames)\n" +
+            "  --rect x,y,w,h        only this part of each frame, in the video's pixels\n" +
+            "  --columns <n>         frames per row (default: the most nearly square grid)\n" +
+            "  --max-width <px>      width of the sheet at most (default 1600)\n",
+            ["at", "out", "count", "every", "rect", "columns", "max-width"], [], MinWords: 1, MaxWords: 1),
         new("mcp", "ksa-agent mcp", "serve the same commands as MCP tools over standard input and output",
             "A Model Context Protocol server (JSON-RPC 2.0, one message per line). The configuration is read again for\n" +
             "every tool call. Progress goes to stderr.\n",
             [], []),
     ];
+
+    private const string VideoStartOptions =
+        "  --fps <n>             frames per second of the video (default 60)\n" +
+        "  --out <file>          where the finished file goes (.mkv, .mp4 or .mov; default: OBS's name under <home>/out/video)\n" +
+        "  --empty               record an empty scene instead of the game: checks the OBS setup without a game\n" +
+        "  --size WxH            the empty scene's size (default 1280x720)\n";
+
+    private const string VideoStartText =
+        "Starts OBS when it is not running (hidden; the harness remembers that it started it), connects to its WebSocket\n" +
+        "server with the password from OBS's own configuration, switches to the profile and scene collection \"ksa-agent\"\n" +
+        "(created when missing; the current ones are remembered and restored by video stop), makes the scene hold exactly\n" +
+        "one source capturing the game's window (title bar cropped, cursor hidden), sets the canvas to the game's picture\n" +
+        "size and the frame rate, and starts recording to <home>/out/video. Fails when the game is not running, its window\n" +
+        "is not found, the WebSocket server is off, the password is refused, or OBS refuses a step; a failure half-way\n" +
+        "switches OBS back and quits it if the harness started it.\n" + VideoStartOptions;
 
     public static CommandSpec? Find(string name) => Commands.FirstOrDefault(c => c.Name == name);
 

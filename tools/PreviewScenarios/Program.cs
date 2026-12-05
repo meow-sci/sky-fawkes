@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
-using FallingStar.Physics;
-using FallingStar.TestSupport;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
+using SkyFawkes.Physics;
+using SkyFawkes.TestSupport;
 
-namespace FallingStar.PreviewScenarios;
+namespace SkyFawkes.PreviewScenarios;
 
 /// <summary>
 /// Evaluates the real entry model (staircase shock gas, wall at its steady hot-wall temperature) and look mapping
@@ -202,7 +202,6 @@ internal static class Program
         writer.WriteNumber("wakeLayers", WakeTubes);
         writer.WriteNumber("rarefied", 0);
         writer.WriteNumber("standoff", Round(frame.Standoff));
-        writer.WriteNumber("flank", Round(frame.FlankLength));
         writer.WriteNumber("trail", Round(frame.WakeLength));
         writer.WriteNumber("reference", Round(frame.ReferenceRadius));
         writer.WriteNumber("front", Round(frame.FrontExtent));
@@ -215,7 +214,7 @@ internal static class Program
         WriteVector(writer, "hull", frame.HullRadiance);
         writer.WriteNumber("ragged", Round(frame.Raggedness));
         writer.WriteNumber("contrast", Round(frame.StreakContrast));
-        writer.WriteNumber("neck", Round(frame.NeckRatio));
+        writer.WriteNumber("cut", Round(frame.TrailCut));
         writer.WriteNumber("seed", frame.Seed);
         writer.WriteNumber("scroll", Round(look.ScrollRate));
         writer.WriteEndObject();
@@ -260,13 +259,13 @@ internal static class Program
         {
             for (DirectoryInfo? dir = new(start); dir is not null; dir = dir.Parent)
             {
-                if (File.Exists(Path.Combine(dir.FullName, "FallingStar.slnx")))
+                if (File.Exists(Path.Combine(dir.FullName, "SkyFawkes.slnx")))
                 {
                     return dir.FullName;
                 }
             }
         }
 
-        throw new InvalidOperationException("Repository root (FallingStar.slnx) not found; pass an output path.");
+        throw new InvalidOperationException("Repository root (SkyFawkes.slnx) not found; pass an output path.");
     }
 }

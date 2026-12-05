@@ -100,7 +100,7 @@ type marks it required. This is the map.
 | Capture | `capture.screenshot` | A PNG of the frame. |
 | Window | `window.get`, `window.set` | Window and framebuffer size. |
 | Shaders | `shader.list`, `shader.reload` | Recompiling shader assets from disk while the game runs. |
-| Interface | `ui.set`, `ui.popups`, `console.run`, `console.tail`, `console.commands` | Hiding the interface, closing popups, the game's own terminal. |
+| Interface | `ui.set`, `ui.popups`, `ui.pointer`, `ui.keys`, `console.run`, `console.tail`, `console.commands` | Hiding the interface, closing popups, a pointer and typing for menus and windows, the game's own terminal. |
 | Reflection | `reflect.get`, `reflect.set`, `reflect.call`, `reflect.members`, `reflect.types` | Anything else in the process, by path. |
 
 `reflect.*` is the escape hatch and the discovery tool: `reflect.members {"path": "KSA.Vehicle", "filter": "Thrust"}`
@@ -235,6 +235,30 @@ without running the game at that size. `warmFrames` renders extra frames first; 
 after a camera cut. The reply has `path`, `width`, `height` and `bytes`. The picture is of the simulation at the
 moment of capture: pause first (`time.set {"speed": 0}`) when the exact instant matters.
 
+### Menus and windows without a mouse
+
+`ui.pointer` sends pointer events to the game's ImGui: `x` and `y` move the pointer (pixels from the window's top
+left corner, in the window's own units, which are half the framebuffer's on a Retina display), `down` presses or
+releases a button, `click` presses it and releases it on the next frame, `doubleClick` does that twice, and
+`wheel` turns the mouse wheel by a number of notches (negative scrolls a window's contents down). That
+is enough to open a menu, walk into a submenu and choose an entry, or to press a button in a window, and a
+`capture.screenshot` with `ui` shows the result. No real pointer moves and the 3D scene sees nothing, so this
+does not orbit the camera or pick a part. `ui.keys` types into a text field that is open: `text` types characters,
+then `key` presses and releases one key by its ImGui name (`Enter`, `Escape`, `Tab`, `Backspace`). A value in a
+window that can be dragged opens as a text field, its old text selected, when it is double-clicked, so
+`doubleClick` on it, a few frames, `ui.keys` with the new value and `Enter`, and a few frames more set it.
+
+- Move first, wait a few frames (`bridge.wait`), then click: an item is clicked only if the pointer was already
+  over its window in the frame before, as a hand's always is.
+- A submenu opens after the pointer has rested on its entry for a moment; wait about 30 frames.
+- A real mouse moving over the game's window sends its own position and takes the pointer back. Keep it away
+  while a test runs.
+- Positions are found from a picture: take one with `ui`, read the pixel, halve it when `window.get` reports
+  `pixelsPerUnit` 2.
+- The game hides its menu bar when its "Auto-Hide Menu Bar" setting is on and the pointer is below the top line.
+  `reflect.set {"path": "KSA.GameSettings.Current.Interface.AutoHideMenuBar", "value": false}` turns it off for
+  the session.
+
 ### Shaders without a restart
 
 The game compiles a mod's shaders once, when it loads the mod's assets, so normally every shader change costs a
@@ -242,7 +266,7 @@ restart. `shader.reload` recompiles shader assets from their files while the gam
 `prefix` or `ids`:
 
 ```json
-{"method": "shader.reload", "params": {"mod": "falling-star"}}
+{"method": "shader.reload", "params": {"mod": "sky-fawkes"}}
 ```
 
 Each shader comes back with `ok`, `changed` and, when it did not compile, the compiler's message with file and
@@ -255,7 +279,7 @@ the asset's module and destroys the old one. The game's passes pick the new modu
 pipeline. **A mod that builds its own pipelines has to cooperate**: read the module from the shader asset every
 frame, and when it differs from the one the pipelines were built with, retire the pipelines and build new ones.
 That is a few lines and is correct behaviour in any case, since the game can replace the module on its own.
-falling-star's `PlasmaRenderer.EnsurePipelines` is the example.
+sky-fawkes's `PlasmaRenderer.EnsurePipelines` is the example.
 
 *Run in the game:* with the simulation paused and the vehicle held, a reload of three shaders took 0.13 s; an
 edited fragment shader changed the picture; a deliberate syntax error came back as
@@ -333,7 +357,7 @@ passed through as JSON, other values are serialised. They run on the main thread
 bridge installed the methods are simply never called, so they can ship in the mod.
 
 This is how a mod under test exposes what cannot be seen from outside: what it computed this frame, why it drew or
-did not draw, its settings. falling-star's are in `src/Runtime/AgentCommands.cs`.
+did not draw, its settings. sky-fawkes's are in `src/Runtime/AgentCommands.cs`.
 
 ## Patches into the game
 

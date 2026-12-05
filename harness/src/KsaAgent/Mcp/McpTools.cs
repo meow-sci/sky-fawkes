@@ -175,8 +175,55 @@ internal static class McpTools
                     JsonObject run = agent.RunScenario(a.Str("path")!, a.Str("out"), a.Bool("continueOnError"));
                     return new(run, a.Bool("includeImage", true) && (string?)run["sheet"] is { } sheet ? agent.ScaledForModel(sheet) : null);
                 }),
+            new("ksa_video_setup",
+                "What recording video needs: whether OBS Studio is installed and running, its WebSocket server settings (enabled, port, password required; never the password), and whether ffmpeg/ffprobe were found. enableWebsocket switches OBS's WebSocket server on in its configuration (refused while OBS runs).",
+                Schema(new() { ["enableWebsocket"] = Flag("Switch OBS's WebSocket server on in its configuration file. Refused while OBS is running.") }),
+                (agent, a) => new(agent.VideoSetup(a.Bool("enableWebsocket")))),
+            new("ksa_video_start",
+                "Starts recording the game window with OBS (started hidden when not running) in the harness's own OBS profile and scene collection: one source capturing the game window, title bar cropped, cursor hidden, canvas = the game's picture size. The user's OBS profile and scene collection are restored by ksa_video_stop. Fails when the game is not running or its window is not found. Agents cannot watch video: stop, then read it with ksa_video_frames.",
+                Schema(VideoStartSchema()),
+                (agent, a) => new(agent.VideoStart(VideoStartFrom(a)))),
+            new("ksa_video_stop",
+                "Stops the recording, waits until OBS has finished the file, moves it to start's out, switches OBS back to the user's profile and scene collection and quits OBS if the harness started it. Returns the file's path, size, duration and (with ffprobe) width, height and frame rate.",
+                Schema(new() { ["keepObs"] = Flag("Leave an OBS the harness started running, for the next recording.") }),
+                (agent, a) => new(agent.VideoStop(a.Bool("keepObs")))),
+            new("ksa_video_record",
+                "ksa_video_start, a wait of seconds, then ksa_video_stop, in one call. The game draws at its own capped frame rate (4 fps when no command runs), so to judge motion use start/stop around a scenario or bridge.wait, and raise the caps with bridge.pacing (fps=60, idleFps=60) for a new picture in every frame at 60 fps.",
+                Schema(new(VideoStartSchema()) { ["seconds"] = Number("How long to record, in seconds."), ["keepObs"] = Flag("Leave an OBS the harness started running.") }, "seconds"),
+                (agent, a) => new(agent.VideoRecord(a.Num("seconds")!.Value, VideoStartFrom(a), a.Bool("keepObs")))),
+            new("ksa_video_frames",
+                "Consecutive frames of a video (or every n-th) from a time on, cut out with ffmpeg and returned as one labelled sheet image: the way to look at fast motion. Labels are the frames' times; \" =\" marks a frame identical to the one before (no new picture was drawn). Needs ffmpeg.",
+                Schema(new()
+                {
+                    ["file"] = Text("The video file (.mkv, .mp4, .mov)."),
+                    ["at"] = Number("Time of the first frame, in seconds."),
+                    ["count"] = Integer("How many frames (default 8, at most 64)."),
+                    ["every"] = Integer("Take every n-th frame (default 1: consecutive)."),
+                    ["rect"] = Text("Only this part of each frame: \"x,y,width,height\" in the video's pixels."),
+                    ["columns"] = Integer("Frames per row (default: the most nearly square grid)."),
+                    ["maxWidth"] = Integer("Width of the sheet at most (default 1600)."),
+                    ["out"] = Text("Where to write the sheet PNG (default under the home's out/ folder)."),
+                    ["includeImage"] = Flag("Return the sheet to the model. Default true."),
+                }, "file", "at"),
+                (agent, a) =>
+                {
+                    JsonObject strip = agent.VideoFrames(new VideoFramesOptions(
+                        a.Str("file")!, a.Num("at")!.Value, a.Str("out") ?? agent.DefaultOutFile("frames"), a.Int("count") ?? 8, a.Int("every") ?? 1,
+                        a.Str("rect"), a.Int("columns") ?? 0, a.Int("maxWidth") ?? ContactSheet.DefaultMaxWidth));
+                    return new(strip, a.Bool("includeImage", true) ? agent.ScaledForModel((string)strip["out"]!) : null);
+                }),
         ];
     }
+
+    private static Dictionary<string, JsonObject> VideoStartSchema() => new()
+    {
+        ["fps"] = Integer("Frames per second of the video (default 60)."),
+        ["out"] = Text("Where the finished file goes: .mkv, .mp4 or .mov (default: OBS's name under the home's out/video folder)."),
+        ["empty"] = Flag("Record an empty scene instead of the game: checks the OBS setup without a game."),
+        ["size"] = Text("The empty scene's size, WIDTHxHEIGHT (default 1280x720)."),
+    };
+
+    private static VideoStartOptions VideoStartFrom(ToolArguments a) => new(a.Int("fps") ?? Agent.DefaultVideoFps, a.Str("out"), a.Bool("empty"), a.Str("size"));
 
     private static LaunchOptions LaunchOptionsFrom(ToolArguments a) => new(
         Profile: a.Str("profile"),

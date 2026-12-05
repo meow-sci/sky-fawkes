@@ -81,8 +81,8 @@ def write_project(host):
     properties = ET.SubElement(project, "PropertyGroup")
     for key, value in {
         "OutputType": "Exe",
-        "AssemblyName": "FallingStar.AeroHost",
-        "RootNamespace": "FallingStar.AeroHost",
+        "AssemblyName": "SkyFawkes.AeroHost",
+        "RootNamespace": "SkyFawkes.AeroHost",
         "EnableDefaultCompileItems": "false",
         "IsPackable": "false",
         "ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch": "None",

@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace FallingStar.Settings;
+namespace SkyFawkes.Settings;
 
 /// <summary>
-/// Reads and writes <see cref="FallingStarSettings"/> as JSON. Loading tolerates missing and unknown fields,
+/// Reads and writes <see cref="SkyFawkesSettings"/> as JSON. Loading tolerates missing and unknown fields,
 /// unknown enum names and a corrupt file (kept aside as <c>&lt;file&gt;.corrupt</c> and replaced by defaults).
 /// Saving is atomic: a temporary file is written completely, then moved over the target.
 /// </summary>
@@ -22,11 +22,11 @@ public static class SettingsFile
     /// moved to <c>path + ".corrupt"</c> (replacing an older one) and a defaults file is written in its place.
     /// </summary>
     /// <param name="notice">A one-line description of anything unusual, for the log; null when all went well.</param>
-    public static FallingStarSettings Load(string path, out string? notice)
+    public static SkyFawkesSettings Load(string path, out string? notice)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         notice = null;
-        if (!File.Exists(path)) return new FallingStarSettings();
+        if (!File.Exists(path)) return new SkyFawkesSettings();
 
         string text;
         try
@@ -36,14 +36,14 @@ public static class SettingsFile
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             notice = $"Could not read {Path.GetFileName(path)} ({error.Message}); using defaults for this session.";
-            return new FallingStarSettings();
+            return new SkyFawkesSettings();
         }
 
-        FallingStarSettings? loaded = null;
+        SkyFawkesSettings? loaded = null;
         string? problem = null;
         try
         {
-            loaded = JsonSerializer.Deserialize<FallingStarSettings>(text, Options);
+            loaded = JsonSerializer.Deserialize<SkyFawkesSettings>(text, Options);
             if (loaded is null) problem = "the file holds no settings object";
         }
         catch (JsonException error)
@@ -62,7 +62,7 @@ public static class SettingsFile
             return loaded;
         }
 
-        var defaults = new FallingStarSettings();
+        var defaults = new SkyFawkesSettings();
         string aside = path + CorruptSuffix;
         try
         {
@@ -80,7 +80,7 @@ public static class SettingsFile
 
     /// <summary>Validates <paramref name="settings"/> and writes it atomically (temporary file, then replace).
     /// Throws on I/O failure; the temporary file is removed when the write fails.</summary>
-    public static void Save(FallingStarSettings settings, string path)
+    public static void Save(SkyFawkesSettings settings, string path)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -107,7 +107,7 @@ public static class SettingsFile
     }
 
     /// <summary>The JSON that <see cref="Save"/> would write.</summary>
-    public static string Serialize(FallingStarSettings settings)
+    public static string Serialize(SkyFawkesSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         settings.Validate();
@@ -145,7 +145,7 @@ public static class SettingsFile
 
     /// <summary>
     /// Writes enum names; reads names (any case) or numbers. Anything else reads as an undefined value, which
-    /// <see cref="FallingStarSettings.Validate"/> replaces with the default, so one bad field never discards the file.
+    /// <see cref="SkyFawkesSettings.Validate"/> replaces with the default, so one bad field never discards the file.
     /// </summary>
     private sealed class TolerantEnumConverter<TEnum> : JsonConverter<TEnum>
         where TEnum : struct, Enum

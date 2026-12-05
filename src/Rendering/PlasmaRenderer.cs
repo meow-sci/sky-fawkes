@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Brutal;
@@ -5,20 +6,21 @@ using Brutal.Numerics;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using Core;
-using FallingStar.Geometry;
-using FallingStar.Gpu;
+using SkyFawkes.Geometry;
+using SkyFawkes.Gpu;
 using KSA;
 using KSA.Rendering;
 using KSA.Rendering.Lighting;
 using RenderCore;
 using RenderCore.Mesh;
 
-namespace FallingStar.Rendering;
+namespace SkyFawkes.Rendering;
 
 /// <summary>
 /// Owns every Vulkan object the mod creates (pipeline layout, per-target pipelines, sheath meshes) and records the
-/// plasma draws into the game's frame. All methods run on the main thread and never throw: the first failure in
-/// pipeline creation, drawing or disposal latches <see cref="Failed"/>, logs once and turns the renderer into a no-op.
+/// plasma draws (sheath, wake, streamers, sparks) into the game's frame. All methods run on the main thread and never throw: the
+/// first failure in pipeline creation, drawing or disposal latches <see cref="Failed"/>, logs once and turns the
+/// renderer into a no-op.
 /// </summary>
 /// <remarks>
 /// Frame contract (DESIGN section 3): <see cref="BeginFrame"/> then <see cref="Submit"/>, <see cref="CreateMesh"/> and
@@ -31,9 +33,13 @@ namespace FallingStar.Rendering;
 /// </remarks>
 internal sealed unsafe partial class PlasmaRenderer
 {
-    private const string SheathVertexShaderId = "FallingStar_Plasma_Vert";
-    private const string WakeVertexShaderId = "FallingStar_PlasmaWake_Vert";
-    private const string FragmentShaderId = "FallingStar_Plasma_Frag";
+    private const string SheathVertexShaderId = "SkyFawkes_Plasma_Vert";
+    private const string WakeVertexShaderId = "SkyFawkes_PlasmaWake_Vert";
+    private const string FragmentShaderId = "SkyFawkes_Plasma_Frag";
+    private const string SparkVertexShaderId = "SkyFawkes_PlasmaSparks_Vert";
+    private const string SparkFragmentShaderId = "SkyFawkes_PlasmaSparks_Frag";
+    private const string StreamerVertexShaderId = "SkyFawkes_PlasmaStreamers_Vert";
+    private const string StreamerFragmentShaderId = "SkyFawkes_PlasmaStreamers_Frag";
     private const VkShaderStageFlags PushStages = VkShaderStageFlags.VertexBit | VkShaderStageFlags.FragmentBit;
 
     // Two unshadowed point lights per glowing vehicle. KSA's punctual lights give an irradiance of
@@ -58,17 +64,50 @@ internal sealed unsafe partial class PlasmaRenderer
 
     private readonly record struct PassKey(VkSampleCountFlags Samples, VkFormat Color, VkFormat Depth);
 
-    private readonly record struct PipelinePair(VkPipeline Sheath, VkPipeline Wake);
+    /// <summary>The four pipelines of one pass key; they share the layout, blend, depth and raster state.</summary>
+    private readonly record struct PipelineSet(VkPipeline Sheath, VkPipeline Wake, VkPipeline Sparks, VkPipeline Streamers);
+
+    /// <summary>Pipelines per pass key.</summary>
+    private const int PipelinesPerSet = 4;
+
+    /// <summary>Which of the four draws a pipeline is for.</summary>
+    private enum DrawKind
+    {
+        /// <summary>Hull mesh, vertex-rate binding, shared fragment stage.</summary>
+        Sheath,
+
+        /// <summary>Generated lattice, no vertex input, shared fragment stage.</summary>
+        Wake,
+
+        /// <summary>Generated streak quads, emitter vertices bound at instance rate, own fragment stage.</summary>
+        Sparks,
+
+        /// <summary>Generated ribbons, root vertices bound at instance rate, own fragment stage.</summary>
+        Streamers,
+    }
 
     private readonly List<PlasmaDrawItem> _items = new(16);
-    private readonly Dictionary<PassKey, PipelinePair> _pipelines = new();
+    private readonly Dictionary<PassKey, PipelineSet> _pipelines = new();
     private readonly HashSet<PlasmaGpuMesh> _meshes = new();
+
+    /// <summary>The index buffer of the wake lattice (<see cref="PlasmaPushBuilder.WakeLatticeIndices"/>), shared by
+    /// every wake draw; null until made and after a failure, and then no wake is drawn.</summary>
+    private PlasmaGpuMesh? _lattice;
+    private bool _latticeFailed;
     private ShaderReference? _sheathVertexAsset;
     private ShaderReference? _wakeVertexAsset;
     private ShaderReference? _fragmentAsset;
+    private ShaderReference? _sparkVertexAsset;
+    private ShaderReference? _sparkFragmentAsset;
+    private ShaderReference? _streamerVertexAsset;
+    private ShaderReference? _streamerFragmentAsset;
     private VkShaderModule _sheathVertex;
     private VkShaderModule _wakeVertex;
     private VkShaderModule _fragment;
+    private VkShaderModule _sparkVertex;
+    private VkShaderModule _sparkFragment;
+    private VkShaderModule _streamerVertex;
+    private VkShaderModule _streamerFragment;
     private bool _hasShaders;
     private VkPipelineLayout _layout;
     private bool _hasLayout;
@@ -76,6 +115,16 @@ internal sealed unsafe partial class PlasmaRenderer
 
     /// <summary>The latched failure came from building pipelines, so new shader modules are worth one more try.</summary>
     private bool _failedInPipelines;
+
+    /// <summary>The most frames in a row that go without the check of the pipelines while nothing can be drawn
+    /// (<see cref="BeginFrame"/>): what the game changes under them, a recompiled shader or a view's target of
+    /// another format, is then taken up that many frames later at most, and before anything is drawn in any case.</summary>
+    private const int IdleCheckInterval = 8;
+
+    /// <summary>True once this frame's check of the pipelines was made.</summary>
+    private bool _pipelinesChecked;
+
+    private int _framesSinceCheck;
     private bool _lightsFailed;
     private bool _disposed;
     private int _drawsThisFrame;
@@ -89,17 +138,30 @@ internal sealed unsafe partial class PlasmaRenderer
     /// <summary>Draw calls recorded during the previous frame, all views.</summary>
     public int DrawsLastFrame { get; private set; }
 
-    /// <summary>Pipelines created so far (two per distinct view target).</summary>
-    public int PipelineCount => _pipelines.Count * 2;
+    /// <summary>Pipelines created so far (four per distinct view target).</summary>
+    public int PipelineCount => _pipelines.Count * PipelinesPerSet;
 
     /// <summary>Times the pipelines were dropped because the game replaced the module of a shader asset.</summary>
     public int ShaderReloads { get; private set; }
 
+    /// <summary>How long the main thread spent starting the last mesh upload and the longest so far, ms: making the
+    /// buffers, filling the staging memory and handing the copy to the GPU. The copy itself is not waited for
+    /// (<see cref="CreateMesh"/>).</summary>
+    public double LastUploadMilliseconds { get; private set; }
+
+    public double LongestUploadMilliseconds { get; private set; }
+
     /// <summary>
     /// Main thread, outside command recording, once per frame before any <see cref="Submit"/>. Clears the draw list
-    /// and makes sure the layout and a sheath/wake pipeline pair exist for every visible plasma view's target.
+    /// and makes sure the layout and the sheath, wake and spark pipelines exist for every visible plasma view's target.
     /// </summary>
-    public void BeginFrame()
+    /// <param name="mayDraw">False when nothing was submitted in the last frame, so nothing is expected to be in
+    /// this one. The check of the shader modules and of the views' targets reads some thirty objects the game has
+    /// long pushed out of the processor's caches, which is most of what a frame with nothing glowing costs; such a
+    /// frame makes it one time in <see cref="IdleCheckInterval"/> once the pipelines exist. A frame that does
+    /// submit something has always made it first (<see cref="Submit"/> makes it when this did not), so no draw is
+    /// ever recorded with pipelines that were not checked in the same frame.</param>
+    public void BeginFrame(bool mayDraw = true)
     {
         if (_disposed)
         {
@@ -110,12 +172,26 @@ internal sealed unsafe partial class PlasmaRenderer
         _drawsThisFrame = 0;
         _items.Clear();
         _viewDraws.Clear();
+        _pipelinesChecked = false;
         if (_failed && !(_failedInPipelines && ShaderAssetsChanged()))
         {
             return;
         }
 
-        // Either nothing has failed, or pipeline creation failed and the game has since recompiled a shader.
+        if (!mayDraw && !_failed && _pipelines.Count > 0 && ++_framesSinceCheck < IdleCheckInterval)
+        {
+            return;
+        }
+
+        CheckPipelines();
+    }
+
+    /// <summary>This frame's check of the pipelines: either nothing has failed, or pipeline creation failed and the
+    /// game has since recompiled a shader.</summary>
+    private void CheckPipelines()
+    {
+        _pipelinesChecked = true;
+        _framesSinceCheck = 0;
         _failed = false;
         _failedInPipelines = false;
         try
@@ -137,6 +213,16 @@ internal sealed unsafe partial class PlasmaRenderer
             return;
         }
 
+        if (!_pipelinesChecked)
+        {
+            // BeginFrame expected nothing to be drawn in this frame and left the check out.
+            CheckPipelines();
+            if (_failed)
+            {
+                return;
+            }
+        }
+
         try
         {
             _items.Add(item);
@@ -148,10 +234,17 @@ internal sealed unsafe partial class PlasmaRenderer
     }
 
     /// <summary>
-    /// Uploads a sheath mesh into device-local memory (main thread, outside command recording; waits for this upload
-    /// only). Returns null on empty or invalid input or on failure, with <see cref="LastError"/> set.
+    /// Starts the upload of a sheath mesh into device-local memory (main thread, outside command recording) and does
+    /// not wait for it: the copy is handed to the GPU, which gets to it after what it already has to do, and the mesh
+    /// is drawable from when <see cref="PlasmaGpuMesh.PollUpload"/> says the copy is done. Waiting here held the
+    /// game's main thread for as long as the GPU was busy: 0.2 to 0.6 ms as a rule and 10 to 17 ms now and then
+    /// (DESIGN 9.1). After the mesh's own vertices come <paramref name="emitterCount"/> spark emitters from
+    /// <paramref name="emitterStart"/> on (<c>SparkEmitters.Append</c>), then <paramref name="streamerCount"/> streamer
+    /// roots (<c>StreamerRoots.Append</c>) <paramref name="streamerSpacing"/> metres apart; no index may refer to
+    /// either. Returns null on empty or invalid input or on failure, with <see cref="LastError"/> set.
     /// </summary>
-    public PlasmaGpuMesh? CreateMesh(ReadOnlySpan<PlasmaVertex> vertices, ReadOnlySpan<int> indices)
+    public PlasmaGpuMesh? CreateMesh(ReadOnlySpan<PlasmaVertex> vertices, ReadOnlySpan<int> indices, int emitterStart, int emitterCount,
+        int streamerCount, float streamerSpacing)
     {
         if (_disposed || _failed)
         {
@@ -170,7 +263,22 @@ internal sealed unsafe partial class PlasmaRenderer
             return null;
         }
 
-        int vertexCount = vertices.Length;
+        if (emitterStart <= 0 || emitterCount < 0 || streamerCount < 0 || emitterStart > vertices.Length
+            || (long)emitterCount + streamerCount != vertices.Length - emitterStart)
+        {
+            Report("mesh upload",
+                $"spark emitters {emitterStart} + {emitterCount} and {streamerCount} streamer roots do not end the {vertices.Length} vertices");
+            return null;
+        }
+
+        if (!(streamerSpacing >= 0f) || !float.IsFinite(streamerSpacing))
+        {
+            streamerCount = 0;
+            streamerSpacing = 0f;
+        }
+
+        // Only the mesh's own vertices are indexed; what follows them belongs to the spark and streamer draws.
+        int vertexCount = emitterStart;
         foreach (int index in indices)
         {
             if ((uint)index >= (uint)vertexCount)
@@ -182,7 +290,7 @@ internal sealed unsafe partial class PlasmaRenderer
 
         try
         {
-            return Upload(vertices, indices);
+            return Upload(vertices, indices, emitterStart, emitterCount, streamerCount, streamerSpacing, wait: false);
         }
         catch (Exception ex)
         {
@@ -286,10 +394,18 @@ internal sealed unsafe partial class PlasmaRenderer
         VkShaderModule sheathVertex = ResolveShader(ref _sheathVertexAsset, SheathVertexShaderId);
         VkShaderModule wakeVertex = ResolveShader(ref _wakeVertexAsset, WakeVertexShaderId);
         VkShaderModule fragment = ResolveShader(ref _fragmentAsset, FragmentShaderId);
+        VkShaderModule sparkVertex = ResolveShader(ref _sparkVertexAsset, SparkVertexShaderId);
+        VkShaderModule sparkFragment = ResolveShader(ref _sparkFragmentAsset, SparkFragmentShaderId);
+        VkShaderModule streamerVertex = ResolveShader(ref _streamerVertexAsset, StreamerVertexShaderId);
+        VkShaderModule streamerFragment = ResolveShader(ref _streamerFragmentAsset, StreamerFragmentShaderId);
         if (_hasShaders
             && (sheathVertex.VkHandle != _sheathVertex.VkHandle
                 || wakeVertex.VkHandle != _wakeVertex.VkHandle
-                || fragment.VkHandle != _fragment.VkHandle))
+                || fragment.VkHandle != _fragment.VkHandle
+                || sparkVertex.VkHandle != _sparkVertex.VkHandle
+                || sparkFragment.VkHandle != _sparkFragment.VkHandle
+                || streamerVertex.VkHandle != _streamerVertex.VkHandle
+                || streamerFragment.VkHandle != _streamerFragment.VkHandle))
         {
             // Pipelines built from the old modules still draw, but the old code; they are rebuilt below.
             RetirePipelines();
@@ -299,6 +415,10 @@ internal sealed unsafe partial class PlasmaRenderer
         _sheathVertex = sheathVertex;
         _wakeVertex = wakeVertex;
         _fragment = fragment;
+        _sparkVertex = sparkVertex;
+        _sparkFragment = sparkFragment;
+        _streamerVertex = streamerVertex;
+        _streamerFragment = streamerFragment;
         _hasShaders = true;
 
         if (!_hasLayout)
@@ -314,6 +434,15 @@ internal sealed unsafe partial class PlasmaRenderer
             _hasLayout = true;
         }
 
+        if (_lattice is null && !_latticeFailed)
+        {
+            // SimpleVkMesh holds vertices too; the wake pipeline has no vertex input, so the one here is never read.
+            Span<PlasmaVertex> unread = stackalloc PlasmaVertex[1];
+            unread.Clear();
+            _lattice = Upload(unread, PlasmaPushBuilder.WakeLatticeIndices(), 1, 0, 0, 0f, wait: true);
+            _latticeFailed = _lattice is null;
+        }
+
         foreach (IViewport viewport in ViewportRegistry.Views)
         {
             if (!IsPlasmaView(viewport) || viewport.OffscreenTarget is not { } target)
@@ -327,15 +456,24 @@ internal sealed unsafe partial class PlasmaRenderer
                 continue;
             }
 
-            VkPipeline sheath = BuildPipeline(renderer, target, sheath: true);
+            VkPipeline sheath = BuildPipeline(renderer, target, DrawKind.Sheath);
+            VkPipeline wake = default;
+            VkPipeline sparks = default;
+            int built = 1;
             try
             {
-                VkPipeline wake = BuildPipeline(renderer, target, sheath: false);
-                _pipelines.Add(key, new PipelinePair(sheath, wake));
+                wake = BuildPipeline(renderer, target, DrawKind.Wake);
+                built = 2;
+                sparks = BuildPipeline(renderer, target, DrawKind.Sparks);
+                built = 3;
+                VkPipeline streamers = BuildPipeline(renderer, target, DrawKind.Streamers);
+                _pipelines.Add(key, new PipelineSet(sheath, wake, sparks, streamers));
             }
             catch
             {
                 renderer.Device.DestroyPipeline(sheath, null);
+                if (built >= 2) renderer.Device.DestroyPipeline(wake, null);
+                if (built >= 3) renderer.Device.DestroyPipeline(sparks, null);
                 throw;
             }
         }
@@ -347,7 +485,7 @@ internal sealed unsafe partial class PlasmaRenderer
         if (asset is null && (!ModLibrary.TryGet(id, out asset) || asset is null))
         {
             throw new InvalidOperationException(
-                $"shader asset '{id}' is not registered (check Assets/falling-star.xml and mod.toml assets)");
+                $"shader asset '{id}' is not registered (check Assets/sky-fawkes.xml and mod.toml assets)");
         }
 
         if (asset.Shader is not { } module)
@@ -366,7 +504,11 @@ internal sealed unsafe partial class PlasmaRenderer
     private bool ShaderAssetsChanged() =>
         ModuleChanged(ref _sheathVertexAsset, SheathVertexShaderId, _sheathVertex)
         || ModuleChanged(ref _wakeVertexAsset, WakeVertexShaderId, _wakeVertex)
-        || ModuleChanged(ref _fragmentAsset, FragmentShaderId, _fragment);
+        || ModuleChanged(ref _fragmentAsset, FragmentShaderId, _fragment)
+        || ModuleChanged(ref _sparkVertexAsset, SparkVertexShaderId, _sparkVertex)
+        || ModuleChanged(ref _sparkFragmentAsset, SparkFragmentShaderId, _sparkFragment)
+        || ModuleChanged(ref _streamerVertexAsset, StreamerVertexShaderId, _streamerVertex)
+        || ModuleChanged(ref _streamerFragmentAsset, StreamerFragmentShaderId, _streamerFragment);
 
     private static bool ModuleChanged(ref ShaderReference? asset, string id, VkShaderModule used)
     {
@@ -401,29 +543,31 @@ internal sealed unsafe partial class PlasmaRenderer
         RetiredResourceQueue.Retire(retired);
     }
 
-    private sealed class RetiredPipelines(PipelinePair[] pairs) : IDisposable
+    private sealed class RetiredPipelines(PipelineSet[] sets) : IDisposable
     {
-        private PipelinePair[]? _pairs = pairs;
+        private PipelineSet[]? _sets = sets;
 
         /// <summary>Called by the game's <c>RetiredResourceQueue</c> once no frame in flight can use the pipelines.</summary>
         public void Dispose()
         {
-            PipelinePair[]? pairs = _pairs;
-            _pairs = null;
-            if (pairs is null || Program.GetRenderer() is not { } renderer)
+            PipelineSet[]? sets = _sets;
+            _sets = null;
+            if (sets is null || Program.GetRenderer() is not { } renderer)
             {
                 return;
             }
 
-            foreach (PipelinePair pair in pairs)
+            foreach (PipelineSet set in sets)
             {
-                renderer.Device.DestroyPipeline(pair.Sheath, null);
-                renderer.Device.DestroyPipeline(pair.Wake, null);
+                renderer.Device.DestroyPipeline(set.Sheath, null);
+                renderer.Device.DestroyPipeline(set.Wake, null);
+                renderer.Device.DestroyPipeline(set.Sparks, null);
+                renderer.Device.DestroyPipeline(set.Streamers, null);
             }
         }
     }
 
-    private VkPipeline BuildPipeline(Renderer renderer, RenderTarget target, bool sheath)
+    private VkPipeline BuildPipeline(Renderer renderer, RenderTarget target, DrawKind kind)
     {
         VkPipelineColorBlendAttachmentState blendAttachment = PlasmaBlendState.CreateAttachment();
         var blendState = new VkPipelineColorBlendStateCreateInfo
@@ -437,29 +581,41 @@ internal sealed unsafe partial class PlasmaRenderer
         {
             Name = Presets.Entrypoint.Main,
             Stage = VkShaderStageFlags.VertexBit,
-            Module = sheath ? _sheathVertex : _wakeVertex,
+            Module = kind switch
+            {
+                DrawKind.Sheath => _sheathVertex,
+                DrawKind.Wake => _wakeVertex,
+                DrawKind.Streamers => _streamerVertex,
+                _ => _sparkVertex,
+            },
         };
         stages[1] = new VkPipelineShaderStageCreateInfo
         {
             Name = Presets.Entrypoint.Main,
             Stage = VkShaderStageFlags.FragmentBit,
-            Module = _fragment,
+            Module = kind switch
+            {
+                DrawKind.Sparks => _sparkFragment,
+                DrawKind.Streamers => _streamerFragment,
+                _ => _fragment,
+            },
         };
 
-        // Stack-local vertex input (as purr2d2 does): one 32-byte interleaved binding for the sheath, none for the
-        // wake, whose lattice is generated from gl_VertexIndex.
+        // Stack-local vertex input (as purr2d2 does): one 32-byte interleaved binding for the sheath, the same binding
+        // at instance rate for the sparks and the streamers (one emitter or root vertex per instance; the quads come
+        // from gl_VertexIndex), none for the wake, whose lattice is generated from gl_VertexIndex.
         var binding = new VkVertexInputBindingDescription
         {
             Binding = 0,
             Stride = (ByteSize32)PlasmaVertex.SizeInBytes,
-            InputRate = VkVertexInputRate.Vertex,
+            InputRate = kind is DrawKind.Sparks or DrawKind.Streamers ? VkVertexInputRate.Instance : VkVertexInputRate.Vertex,
         };
         VkVertexInputAttributeDescription* attributes = stackalloc VkVertexInputAttributeDescription[4];
         attributes[0] = Attribute(0, VkFormat.R32G32B32SFloat, PlasmaVertex.PositionOffset);
         attributes[1] = Attribute(1, VkFormat.R32G32B32SFloat, PlasmaVertex.NormalOffset);
         attributes[2] = Attribute(2, VkFormat.R8G8B8A8UNorm, PlasmaVertex.ExposurePositiveOffset);
         attributes[3] = Attribute(3, VkFormat.R8G8B8A8UNorm, PlasmaVertex.ExposureNegativeOffset);
-        var vertexInput = sheath
+        var vertexInput = kind != DrawKind.Wake
             ? new VkPipelineVertexInputStateCreateInfo
             {
                 VertexBindingDescriptionCount = 1,
@@ -499,7 +655,11 @@ internal sealed unsafe partial class PlasmaRenderer
         Offset = (ByteSize32)offset,
     };
 
-    private PlasmaGpuMesh? Upload(ReadOnlySpan<PlasmaVertex> vertices, ReadOnlySpan<int> indices)
+    /// <param name="wait">True to wait until the copy is done, so the mesh is drawable at once (the wake's lattice,
+    /// once, while the game starts); false to leave the copy to the GPU and the staging memory with the mesh until
+    /// it is done.</param>
+    private PlasmaGpuMesh? Upload(ReadOnlySpan<PlasmaVertex> vertices, ReadOnlySpan<int> indices, int emitterStart, int emitterCount,
+        int streamerCount, float streamerSpacing, bool wait)
     {
         if (Program.GetRenderer() is not { } renderer)
         {
@@ -516,6 +676,7 @@ internal sealed unsafe partial class PlasmaRenderer
         StagingPool? pool = null;
         CommandBuffer commands = default;
         bool recording = false;
+        long started = Stopwatch.GetTimestamp();
         try
         {
             native = new SimpleVkMesh(renderer, vertices.Length, indices.Length, renderer.Allocator);
@@ -546,8 +707,18 @@ internal sealed unsafe partial class PlasmaRenderer
 
         try
         {
-            // Submits on the graphics queue and waits on this pool's own fence only (no device idle).
-            pool.Dispose();
+            // Submits on the graphics queue. The barrier above orders the copy before the vertex input of everything
+            // submitted to that queue afterwards.
+            if (wait)
+            {
+                // Waits on this pool's own fence only (no device idle), then frees the staging memory.
+                pool.Dispose();
+                pool = null;
+            }
+            else
+            {
+                pool.Submit();
+            }
         }
         catch (Exception ex)
         {
@@ -556,7 +727,10 @@ internal sealed unsafe partial class PlasmaRenderer
             return null;
         }
 
-        var mesh = new PlasmaGpuMesh(this, native, vertices.Length, indices.Length);
+        LastUploadMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        LongestUploadMilliseconds = Math.Max(LongestUploadMilliseconds, LastUploadMilliseconds);
+        var mesh = new PlasmaGpuMesh(this, native, pool, vertices.Length, indices.Length, emitterStart, emitterCount, streamerCount,
+            streamerSpacing);
         _meshes.Add(mesh);
         return mesh;
     }
@@ -717,12 +891,14 @@ internal sealed unsafe partial class PlasmaRenderer
             }
         }
 
-        foreach (PipelinePair pair in _pipelines.Values)
+        foreach (PipelineSet set in _pipelines.Values)
         {
             try
             {
-                device.DestroyPipeline(pair.Sheath, null);
-                device.DestroyPipeline(pair.Wake, null);
+                device.DestroyPipeline(set.Sheath, null);
+                device.DestroyPipeline(set.Wake, null);
+                device.DestroyPipeline(set.Sparks, null);
+                device.DestroyPipeline(set.Streamers, null);
             }
             catch (Exception ex)
             {
@@ -758,7 +934,7 @@ internal sealed unsafe partial class PlasmaRenderer
         string message = $"{operation} failed: {detail}";
         if (message != LastError)
         {
-            Console.WriteLine($"[falling-star] {message}");
+            Console.WriteLine($"[sky-fawkes] {message}");
         }
 
         LastError = message;

@@ -1,23 +1,25 @@
-using FallingStar.Runtime;
+using SkyFawkes.Runtime;
 using HarmonyLib;
 using StarMap.API;
 
-namespace FallingStar;
+namespace SkyFawkes;
 
 /// <summary>
 /// StarMap entry point. Hooks the "all mods loaded" moment itself (a postfix on <c>ModLibrary.LoadAll</c>), then
-/// builds the runtime and installs the game hooks. Unload releases hooks and CPU state only: the GPU is torn down
-/// earlier, in the <c>Program.Dispose</c> prefix, while the device still exists.
+/// builds the runtime and installs the game hooks and the menu hook. Unload releases hooks and CPU state only: the
+/// GPU is torn down earlier, in the <c>Program.Dispose</c> prefix, while the device still exists.
 /// </summary>
 [StarMapMod]
 public sealed class Mod
 {
-    private const string ModId = "falling-star";
-    private const string HarmonyId = "meow-sci.falling-star";
-    private const string LoadHarmonyId = "meow-sci.falling-star.load";
+    private const string ModId = "sky-fawkes";
+    private const string HarmonyId = "meow-sci.sky-fawkes";
+    private const string LoadHarmonyId = "meow-sci.sky-fawkes.load";
+    private const string MenuHarmonyId = "meow-sci.sky-fawkes.menu";
 
     private Harmony? _loadHarmony;
     private Harmony? _harmony;
+    private Harmony? _menuHarmony;
     private ReentryRuntime? _runtime;
     private string _directory = Path.GetDirectoryName(typeof(Mod).Assembly.Location) ?? AppContext.BaseDirectory;
 
@@ -32,7 +34,7 @@ public sealed class Mod
         }
         catch (Exception error)
         {
-            RuntimeLog.Report("Could not hook mod loading; falling-star is inactive", error);
+            RuntimeLog.Report("Could not hook mod loading; sky-fawkes is inactive", error);
             _loadHarmony?.UnpatchAll(LoadHarmonyId);
         }
     }
@@ -53,6 +55,27 @@ public sealed class Mod
             RuntimeLog.Report("Initialization failed", error);
             _runtime?.SetInitializationFault(error.Message);
             _harmony?.UnpatchAll(HarmonyId);
+        }
+
+        if (_runtime is not null) InstallMenu(_runtime);
+    }
+
+    /// <summary>Hooks the mod's menu into the game's menu bar. It is installed even when initialization failed, so
+    /// the settings window that shows the fault can be opened again; "Enabled" is then greyed out.</summary>
+    private void InstallMenu(ReentryRuntime runtime)
+    {
+        if (_menuHarmony is not null) return;
+        try
+        {
+            _menuHarmony = new Harmony(MenuHarmonyId);
+            MenuHooks.Install(_menuHarmony);
+            MenuHooks.Runtime = runtime;
+            runtime.MenuInstalled = true;
+        }
+        catch (Exception error)
+        {
+            RuntimeLog.Report("Could not add the Sky Fawkes menu", error);
+            _menuHarmony?.UnpatchAll(MenuHarmonyId);
         }
     }
 
@@ -83,10 +106,13 @@ public sealed class Mod
         finally
         {
             GameHooks.Runtime = null;
+            MenuHooks.Runtime = null;
             _harmony?.UnpatchAll(HarmonyId);
+            _menuHarmony?.UnpatchAll(MenuHarmonyId);
             _loadHarmony?.UnpatchAll(LoadHarmonyId);
             _runtime = null;
             _harmony = null;
+            _menuHarmony = null;
             _loadHarmony = null;
         }
     }

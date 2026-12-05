@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// Converts two-sided, zero-thickness sheet triangles (fins, thin plates) into thin closed slabs, so every

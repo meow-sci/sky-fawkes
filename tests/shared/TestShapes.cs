@@ -1,7 +1,7 @@
 using System.Numerics;
 using Mesh = (System.Numerics.Vector3[] Positions, int[] Indices);
 
-namespace FallingStar.TestSupport;
+namespace SkyFawkes.TestSupport;
 
 /// <summary>
 /// Procedural test and preview shapes. Every generator returns outward-facing, counter-clockwise triangles.

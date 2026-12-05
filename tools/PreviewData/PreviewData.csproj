@@ -2,8 +2,8 @@
   <!-- Exports prepared preview meshes for the look-dev harness; optional argument: output path. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <AssemblyName>FallingStar.PreviewData</AssemblyName>
-    <RootNamespace>FallingStar.PreviewData</RootNamespace>
+    <AssemblyName>SkyFawkes.PreviewData</AssemblyName>
+    <RootNamespace>SkyFawkes.PreviewData</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <IsPackable>false</IsPackable>
   </PropertyGroup>

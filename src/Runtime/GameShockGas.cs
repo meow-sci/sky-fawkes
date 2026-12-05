@@ -1,7 +1,7 @@
-using FallingStar.Physics;
+using SkyFawkes.Physics;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// <see cref="IShockGas"/> backed by the game's own per-atmosphere tables (DESIGN 4.1). Falls back to the pure

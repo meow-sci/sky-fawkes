@@ -133,6 +133,19 @@ internal static class CliApp
             "logs" => agent.Logs(new LogsOptions(args.Value("source") ?? "all", args.Int("tail") ?? 60, args.Value("grep"), args.Has("since-launch"))),
             "image sheet" => agent.ImageSheet(words, Required(args, "out"), args.Int("columns") ?? 0, args.Int("max-width") ?? ContactSheet.DefaultMaxWidth, args.List("labels")),
             "run" => args.Has("check") ? agent.CheckScenario(words[0]) : agent.RunScenario(words[0], args.Value("out"), args.Has("continue-on-error")),
+            "video setup" => agent.VideoSetup(args.Has("enable-websocket")),
+            "video start" => agent.VideoStart(VideoStartFrom(args)),
+            "video stop" => agent.VideoStop(args.Has("keep-obs")),
+            "video record" => agent.VideoRecord(args.Number("seconds") ?? throw CliArgs.Usage("--seconds is required."), VideoStartFrom(args), args.Has("keep-obs")),
+            "video frames" => agent.VideoFrames(new VideoFramesOptions(
+                words[0],
+                args.Number("at") ?? throw CliArgs.Usage("--at is required."),
+                Required(args, "out"),
+                args.Int("count") ?? 8,
+                args.Int("every") ?? 1,
+                args.Value("rect"),
+                args.Int("columns") ?? 0,
+                args.Int("max-width") ?? ContactSheet.DefaultMaxWidth)),
             _ => throw CliArgs.Usage($"'{args.Spec.Name}' is not handled."),
         };
     }
@@ -146,6 +159,9 @@ internal static class CliApp
         Deploy: args.Has("deploy"),
         Startup: !args.Has("no-startup"),
         ExtraArgs: args.Rest);
+
+    private static VideoStartOptions VideoStartFrom(CliArgs args) =>
+        new(args.Int("fps") ?? Agent.DefaultVideoFps, args.Value("out"), args.Has("empty"), args.Value("size"));
 
     private static string Required(CliArgs args, string name) => args.Value(name) ?? throw CliArgs.Usage($"--{name} is required.");
 

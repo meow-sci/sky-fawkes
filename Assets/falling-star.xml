@@ -1,5 +1,0 @@
-<Assets>
-  <Shader Id="FallingStar_Plasma_Vert" Path="Assets/Shaders/Plasma.vert" />
-  <Shader Id="FallingStar_PlasmaWake_Vert" Path="Assets/Shaders/PlasmaWake.vert" />
-  <Shader Id="FallingStar_Plasma_Frag" Path="Assets/Shaders/Plasma.frag" />
-</Assets>

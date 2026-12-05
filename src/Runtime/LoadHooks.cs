@@ -1,7 +1,7 @@
 using HarmonyLib;
 using KSA;
 
-namespace FallingStar.Runtime;
+namespace SkyFawkes.Runtime;
 
 /// <summary>
 /// The "all mods loaded" moment, taken from our own postfix on <c>ModLibrary.LoadAll(IContentLoadProgress?)</c>

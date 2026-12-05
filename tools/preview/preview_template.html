@@ -1,15 +1,15 @@
 <!doctype html>
 <!--
-  Falling Star look-dev harness.
+  Sky Fawkes look-dev harness.
 
-  Renders the shipped plasma shader core (Assets/Shaders/Content/FallingStar/PlasmaCore.glsl) with
+  Renders the shipped plasma shader core (Assets/Shaders/Content/SkyFawkes/PlasmaCore.glsl) with
   WebGL2 so the effect can be inspected without the game. render.py injects the
   shader source and the scenario list, then drives a headless browser.
 -->
 <html>
 <head>
 <meta charset="utf-8">
-<title>falling-star preview</title>
+<title>sky-fawkes preview</title>
 <style>
   html, body { margin: 0; background: #000; }
   canvas { display: block; }
@@ -243,28 +243,28 @@ const plasmaProg = program(
 in vec3 inPosition; in vec3 inNormal; in vec4 inExpPos; in vec4 inExpNeg;
 out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
 void main() {
-  FsVertexResult r = fsPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceID));
+  SfVertexResult r = sfPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceID));
   gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
 }`,
   HEAD + PARAMS + CORE + `
 in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
 out vec4 outColor;
-void main() { outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
   "plasma", ["inPosition", "inNormal", "inExpPos", "inExpNeg"]);
 
 const wakeProg = program(
   HEAD + PARAMS + CORE + `
 out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
 void main() {
-  FsVertexResult r = fsWakeVertex(gl_VertexID, float(gl_InstanceID));
+  SfVertexResult r = sfWakeVertex(gl_VertexID, float(gl_InstanceID));
   gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
 }`,
   HEAD + PARAMS + CORE + `
 in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
 out vec4 outColor;
-void main() { outColor = fsPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
   "wake", []);
-const WAKE_VERTEX_COUNT = 24 * 20 * 6;   // FS_WAKE_VERTEX_COUNT
+const WAKE_VERTEX_COUNT = 32 * 48 * 6;   // SF_WAKE_VERTEX_COUNT
 const emptyVao = gl.createVertexArray();
 
 const hullProg = program(
@@ -409,7 +409,7 @@ function packColor(rgb) {
 }
 function packTune(p) {
   const q = (v, n) => Math.min(Math.max(Math.round(v), 0), n);
-  return ((q(p.seed || 0, 255) << 22) | (q(p.neck / 0.025, 63) << 16) | (q(p.contrast * 63, 63) << 10)
+  return ((q(p.seed || 0, 255) << 24) | (q((p.cut || 0) * 255, 255) << 16) | (q(p.contrast * 63, 63) << 10)
     | (q(p.ragged * 63, 63) << 4) | q(p.layers, 15)) >>> 0;
 }
 
@@ -429,7 +429,7 @@ function draw(sc, tileX, tileY) {
     radius = Math.max(radius, V.len(V.sub(rel, V.mul(flow, a))));
     lo = Math.min(lo, a); hi = Math.max(hi, a);
   }
-  // The same frame the shader builds around the flow axis (fsFlowFrame).
+  // The same frame the shader builds around the flow axis (sfFlowFrame).
   const FA = [0.36, 0.48, 0.8], FB = [0.8, -0.6, 0.0];
   const k = V.dot(flow, FB) / Math.max(1 + V.dot(flow, FA), 1e-4);
   const e1 = V.norm(V.sub(FB, V.mul(V.add(FA, flow), k))), e2 = V.cross(flow, e1);
@@ -469,14 +469,47 @@ function draw(sc, tileX, tileY) {
   // the bounding ellipse shrunk to that area, and leaves the body at the rearmost vertex outside 0.9 of it.
   let reference = Math.min(Math.max(Math.sqrt(area / Math.PI), 0.25 * radius), radius);
   const wakeScale = Math.min(Math.max(Math.sqrt(area / Math.max(Math.PI * major * minor, 1e-9)), 0.35), 1);
-  let start = -1e9;
+  // The sheltered side (FlowFootprintCalculator): the rearmost vertex in each cell of a grid over the
+  // cross-section, and the least-squares plane through those; a body flying at an angle has it on a slant.
+  const CELLS = 8, cellA = new Float64Array(CELLS * CELLS).fill(-Infinity), cellX = new Float64Array(CELLS * CELLS),
+    cellY = new Float64Array(CELLS * CELLS);
+  const cellOf = (t, half) => Math.min(Math.max(Math.trunc(t * 0.5 * CELLS / Math.max(half, 1e-3) + 0.5 * CELLS), 0), CELLS - 1);
+  for (let i = 0; i < mesh.pos.length; i += 3) {
+    const rel = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
+    const x = V.dot(rel, e1), y = V.dot(rel, e2), a = V.dot(rel, flow);
+    const cell = cellOf(y * Math.cos(psi) - x * Math.sin(psi), minor) * CELLS + cellOf(x * Math.cos(psi) + y * Math.sin(psi), major);
+    if (a > cellA[cell]) { cellA[cell] = a; cellX[cell] = x; cellY[cell] = y; }
+  }
+  let cells = 0, mx = 0, my = 0, ma = 0, slope1 = 0, slope2 = 0;
+  for (let c = 0; c < cellA.length; c++) if (cellA[c] > -Infinity) { cells++; mx += cellX[c]; my += cellY[c]; ma += cellA[c]; }
+  if (cells >= 3) {
+    mx /= cells; my /= cells; ma /= cells;
+    let lxx = 0, lyy = 0, lxy = 0, lxa = 0, lya = 0;
+    for (let c = 0; c < cellA.length; c++) if (cellA[c] > -Infinity) {
+      const dx = cellX[c] - mx, dy = cellY[c] - my, da = cellA[c] - ma;
+      lxx += dx * dx; lyy += dy * dy; lxy += dx * dy; lxa += dx * da; lya += dy * da;
+    }
+    const spread = 0.05 * Math.max(major, minor, 1e-3), ridge = cells * spread * spread;
+    lxx += ridge; lyy += ridge;
+    const det = lxx * lyy - lxy * lxy;
+    if (det > 0) {
+      const g1 = (lxa * lyy - lya * lxy) / det, g2 = (lya * lxx - lxa * lxy) / det, steep = Math.hypot(g1, g2);
+      const keep = steep > 4 ? 4 / steep : 1;
+      slope1 = g1 * keep; slope2 = g2 * keep;
+    }
+  }
+  let start = -1e9, planeStart = -1e9;
   for (let i = 0; i < mesh.pos.length; i += 3) {
     const rel = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
     const x = V.dot(rel, e1), y = V.dot(rel, e2);
     const u = (x * Math.cos(psi) + y * Math.sin(psi)) / Math.max(0.9 * wakeScale * major, 1e-6);
     const v = (y * Math.cos(psi) - x * Math.sin(psi)) / Math.max(0.9 * wakeScale * minor, 1e-6);
-    if (u * u + v * v >= 1) start = Math.max(start, V.dot(rel, flow));
+    if (u * u + v * v >= 1) {
+      start = Math.max(start, V.dot(rel, flow));
+      planeStart = Math.max(planeStart, V.dot(rel, flow) - slope1 * x - slope2 * y);
+    }
   }
+  let rise = Math.max(start - planeStart, 0);
   major *= wakeScale; minor *= wakeScale;
   let front = -lo;
   // Scenario files written from the mod's own footprint and look mapping carry the exact values.
@@ -487,6 +520,14 @@ function draw(sc, tileX, tileY) {
   if (given.minor !== undefined) minor = given.minor;
   if (given.angle !== undefined) psi = given.angle;
   if (given.station !== undefined) start = given.station;
+  // Where the wake leaves the body, packed as PlasmaPacking.PackWakeLeave does (it takes the hull colour's place).
+  let slopeMajor = slope1 * Math.cos(psi) + slope2 * Math.sin(psi), slopeMinor = slope2 * Math.cos(psi) - slope1 * Math.sin(psi);
+  if (given.slopeMajor !== undefined) slopeMajor = given.slopeMajor;
+  if (given.slopeMinor !== undefined) slopeMinor = given.slopeMinor;
+  if (given.rise !== undefined) rise = given.rise;
+  const slopeBits = t => 511 + Math.round(Math.min(Math.max(Number.isFinite(t) ? t : 0, -4), 4) * 511 / 4);
+  const riseBits = Math.min(Math.max(Math.round(rise / Math.max(major, 1e-3) * 4095 / 8), 0), 4095);
+  const wakeLeave = ((riseBits << 20) | (slopeBits(slopeMinor) << 10) | slopeBits(slopeMajor)) >>> 0;
   const cam = sc.cam;
   const az = cam.az * Math.PI / 180, el = cam.el * Math.PI / 180;
   const focus = V.add(center, V.mul(flow, (cam.lead || 0) * radius));
@@ -519,11 +560,11 @@ function draw(sc, tileX, tileY) {
     gl.uniformMatrix4fv(gl.getUniformLocation(plasmaProg, "uModelToClip"), false, mvp);
     // Lengths are in body radii unless the scenario gives SI values (metres).
     const si = p.units === "si", gain = (c, g) => V.mul(c, g === undefined ? 1 : g);
-    const phase = sc.phase !== undefined ? sc.phase : (sc.time || 0) * (p.scroll === undefined ? 5 : p.scroll);
+    const phase = sc.phase !== undefined ? sc.phase : (sc.time || 0) * (p.scroll === undefined ? 78 : p.scroll);
     u4(plasmaProg, "uCamPhase", [eye[0], eye[1], eye[2], phase]);
     const rare = p.rarefied || 0, soft = Object.assign({}, p, { contrast: p.contrast * (1 - 0.7 * rare) });
-    const flank = p.flank === undefined ? 2.0 : p.flank;
-    u4(plasmaProg, "uFlowTrail", [flow[0], flow[1], flow[2], si ? flank : flank * reference]);
+    // The sheath has no trail and reads neither w (PlasmaPushBuilder.Sheath).
+    u4(plasmaProg, "uFlowTrail", [flow[0], flow[1], flow[2], 0]);
     u4(plasmaProg, "uBody", [reference, front, (si ? p.standoff : p.standoff * reference) * (1 + 2.5 * rare), 0]);
     const colours = [packColor(gain(p.shock, p.shockGain)), packColor(gain(p.wake, p.wakeGain)), packColor(gain(p.hull, p.hullGain))];
     gl.uniform4ui(gl.getUniformLocation(plasmaProg, "uPacked"), colours[0], colours[1], colours[2], packTune(soft));
@@ -539,7 +580,7 @@ function draw(sc, tileX, tileY) {
       u4(wakeProg, "uCamPhase", [eye[0], eye[1], eye[2], phase]);
       u4(wakeProg, "uFlowTrail", [flow[0], flow[1], flow[2], si ? p.trail : p.trail * reference]);
       u4(wakeProg, "uBody", [major, minor, psi, start]);
-      gl.uniform4ui(gl.getUniformLocation(wakeProg, "uPacked"), colours[0], colours[1], colours[2],
+      gl.uniform4ui(gl.getUniformLocation(wakeProg, "uPacked"), colours[0], colours[1], wakeLeave,
         packTune(Object.assign({}, soft, { layers: tubes + 1 })));
       gl.drawArraysInstanced(gl.TRIANGLES, 0, WAKE_VERTEX_COUNT, tubes);
     }

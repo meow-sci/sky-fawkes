@@ -1,11 +1,11 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-namespace FallingStar.Gpu;
+namespace SkyFawkes.Gpu;
 
 /// <summary>
 /// Per-draw parameters, uploaded as one push-constant block. Mirrors the <c>PlasmaPush</c> block in
-/// <c>Assets/Shaders/Content/FallingStar/PlasmaParams.glsl</c>; <c>tools/check_shaders.py</c> compares the two.
+/// <c>Assets/Shaders/Content/SkyFawkes/PlasmaParams.glsl</c>; <c>tools/check_shaders.py</c> compares the two.
 /// </summary>
 /// <remarks>
 /// <see cref="ModelToClip"/> is a row-vector matrix (<c>clip = position * ModelToClip</c>). Uploaded as is, GLSL
@@ -22,12 +22,14 @@ public struct PlasmaPush
     /// <summary>xyz: camera position in the mesh frame (m). w: animation phase.</summary>
     public Vector4 CamPhase;
 
-    /// <summary>xyz: unit downstream flow direction in the mesh frame. w: streak or wake length (m).</summary>
+    /// <summary>xyz: unit downstream flow direction in the mesh frame. w: wake or streamer length (m); 0 in the
+    /// sheath draw.</summary>
     public Vector4 FlowTrail;
 
     /// <summary>
-    /// Sheath draw: reference radius, front extent, shock standoff (all m), unused.
+    /// Sheath draw: reference radius, front extent, shock standoff (all m), 0.
     /// Wake draw: major and minor semi-axes (m), major-axis angle (rad), wake station (m).
+    /// Spark draw: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0..1).
     /// </summary>
     public Vector4 Body;
 
@@ -37,7 +39,10 @@ public struct PlasmaPush
     /// <summary>Wake radiance.</summary>
     public uint Wake;
 
-    /// <summary>Hull incandescence.</summary>
+    /// <summary>
+    /// Sheath draw: hull incandescence. Wake draw: where the wake leaves the body (see
+    /// <see cref="PlasmaPacking.PackWakeLeave"/>). Spark draw: unused.
+    /// </summary>
     public uint Hull;
 
     /// <summary>Tuning bits (see <see cref="PlasmaPacking.PackTune"/>).</summary>

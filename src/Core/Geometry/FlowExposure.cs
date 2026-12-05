@@ -1,4 +1,4 @@
-namespace FallingStar.Geometry;
+namespace SkyFawkes.Geometry;
 
 /// <summary>
 /// Baked per-vertex openness toward the six signed mesh axes (an "ambient cube"). A value says how open a vertex

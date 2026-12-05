@@ -1,5 +1,6 @@
 using KsaAgent.Configuration;
 using KsaAgent.Deployment;
+using KsaAgent.Video;
 
 namespace KsaAgent.Commands;
 
@@ -49,6 +50,12 @@ internal sealed class AgentContext
 
     /// <summary>Rewrites the launch plan just before the process starts; the checks use it to start a stand-in game.</summary>
     public Func<LaunchPlan, LaunchPlan>? PlanOverride { get; init; }
+
+    /// <summary>OBS and ffmpeg on this system; the checks pass a stand-in. Null means the real system.</summary>
+    public IVideoHost? VideoHost { get; init; }
+
+    /// <summary>The video commands' way to OBS and ffmpeg.</summary>
+    public IVideoHost Video => VideoHost ?? new SystemVideoHost(Os, Environment);
 
     /// <summary>Loads the configuration found from <paramref name="workingDirectory"/> (or the given file).</summary>
     /// <param name="instance">The <c>--instance</c> option; it wins over the configuration and KSA_AGENT_INSTANCE.</param>
