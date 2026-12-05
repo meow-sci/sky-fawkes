@@ -16,6 +16,7 @@ layout(location = 0) out vec4 vFlowPos;
 layout(location = 1) out vec4 vShade;
 layout(location = 2) out vec3 vNormal;
 layout(location = 3) out vec3 vToCam;
+layout(location = 4) out float vOutline;
 
 void main()
 {
@@ -25,4 +26,5 @@ void main()
     vShade = r.shade;
     vNormal = r.normal;
     vToCam = r.toCam;
+    vOutline = r.outline;
 }

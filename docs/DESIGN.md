@@ -51,6 +51,19 @@ vertex shader does all the shaping:
   flow. The first versions also drew the sheltered side's vertices downstream to make the near wake; those
   stretched triangles were the sheets and spikes seen on angled and sprawling craft (9.1) and are gone. What
   leaves the hull is the streamers' (below).
+- A shell stands off less over tight radii, by a sharpness averaged over each vertex's neighbours three times
+  (`ShellShape.Sharpness`): the vertex's own sharpness jumps from one vertex to the next on a mesh of uneven
+  panels, and shells pushed out by it had saw-toothed outlines, a tooth at every other vertex, longer the thicker
+  the shock layer.
+- A shell fades out at its outline. It is shaded by its smooth vertex normals, but its outline on screen runs
+  along edges of the mesh, through vertices whose normals can be well short of edge-on: on the launcher's
+  panels, the facing (the cosine between normal and view) there was up to a half instead of 0, so every shell
+  ended in a hard line at most of its brightness and the stack read as separate layers. Each vertex carries its
+  *outline spread*, the sine of half the largest angle between its normal and a neighbour's
+  (`ShellShape.Spread`), the most the facing can be where the outline passes; the fragment stage measures the
+  facing from the spread up, so that each shell's limb lies just inside its outline and its brightness reaches
+  nothing on it, comes up over the first 0.2 (inner shells) to 0.05 (outer) of that range, and is divided by
+  one minus the spread squared, about what the narrower range takes from a curved surface's light.
 - Heating per vertex is local inclination to the flow, times the baked flow exposure (parts shadowed from the
   airflow by other parts do not glow), times a sharpness term (noses and leading edges run hotter).
 
@@ -347,7 +360,7 @@ sparks and the streamers):
 | 0 | 0 | `R32G32B32_SFLOAT` | Position, mesh frame (already relative to the mesh centre) |
 | 1 | 12 | `R32G32B32_SFLOAT` | Smooth unit normal |
 | 2 | 24 | `R8G8B8A8_UNORM` | Flow exposure toward +X, +Y, +Z; sharpness |
-| 3 | 28 | `R8G8B8A8_UNORM` | Flow exposure toward -X, -Y, -Z; reserved (255) |
+| 3 | 28 | `R8G8B8A8_UNORM` | Flow exposure toward -X, -Y, -Z; the shell shape (`ShellShape.Pack`): the averaged sharpness in the high four bits (nearest of 16 steps), the outline spread in the low four (rounded up) |
 
 Indices are 32-bit. The wake draw has no vertex input, only an index buffer of its own, which the renderer makes
 once (`PlasmaPushBuilder.WakeLatticeIndices`, 9216 indices over 1568 lattice points):
@@ -538,7 +551,7 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 | Scroll rate | `6 + 42·smoothstep(0.05, 0.25, B) + 48·B` radii per second: calm at onset (9 at B 0.06), turbulent once the glow is established (61 at B 0.27, 78 at B 0.63), times the flow-speed setting (0 to 4). It sets the pace of all motion (2) |
 | Colour saturation | The shock and wake radiance, and the colour of the lights, at the same luminance (Rec. 709, the shaders' `SF_LUMA`) with the saturation scaled by the setting (0 to 3; `Saturated`): 0 grey, 1 the gas's own colour exactly. The lights keep the brightness of the gas's own colour |
 | Light | `LightGain · peak(shock radiance) · light-strength setting` (0 to 10), the gas's own, before saturation |
-| Advanced look multipliers | Trail brightness (wake and streamer draws), spark brightness, spark length, spark size: 0 to 10, applied in `PlasmaPushBuilder` and the spark shader. Shock layer: the drawn standoff is the standoff times 0.5 to 2 (`DrawnStandoff`); the shells are the hull pushed out along its normals, and thicker than 2 they fold over at its edges (spikes, seen in the game from 2.5 on). Every one is 1 for the calibrated look, and at 1 the frame is bit for bit what it was without them |
+| Advanced look multipliers | Trail brightness (wake and streamer draws), spark brightness, spark length, spark size: 0 to 10, applied in `PlasmaPushBuilder` and the spark shader. Shock layer: the drawn standoff is the standoff times 0.5 to 2 (`DrawnStandoff`); the shells are the hull pushed out along its normals, and thicker than 2 they stand off its large flat faces as flat panels with straight edges (the launcher's nose and booster ends, seen in the game at 3 and 4). Every one is 1 for the calibrated look, and at 1 the frame is bit for bit what it was without them |
 | Visible | B > 0.004 or hull radiance above 0.01 |
 
 Body size comes from the frontal area `A` (exposed projected area facing the flow), not from the span:
@@ -1458,11 +1471,29 @@ Seen in those pictures and not yet acted on:
   of 0 and 4 times 79.5 radii a second. After "Reset advanced look" every value of the state is what it was
   before, to the last digit. At the calibrated values the frame is the same, pixel for pixel, as before the
   settings (0 of 2.07 million pixels differ). The shock layer was first allowed up to 4: from 2.5 on its
-  shells, pushed out along the hull's normals, fold over at the boosters' edges into spikes and flat panels, so
-  it stops at 2. In the window (`settings-fields.json`, now 175 steps) Advanced look opens, 0.5 typed into colour
+  shells showed spikes and flat panels, so it stops at 2. The spikes were the shells' saw-toothed outlines
+  (next entry, now gone); with them gone, 3 and 4 still stand off the launcher's nose and booster ends as flat
+  panels with straight edges, so it still stops at 2. In the window (`settings-fields.json`, now 175 steps) Advanced look opens, 0.5 typed into colour
   saturation and 2 into spark size give 0.5 and 2, and "Reset advanced look" puts both back to 1 and leaves the
   debris value as it was. On the same build all fifteen scenarios pass (`advanced-look` new among them), and
   `hook-cost` gave the frame hook 0.0096 ms idle and 0.019 glowing, 0 bytes.
+- **The shells' outlines** (2, Sheath; `low` profile, the launcher held at 60 km and 7 km/s on the night side
+  and paused, chase view). Reported as three or four separate layers with hard edges, and sharp edges at the
+  outer boundary, most visible with a thick shock layer. Drawing one draw at a time in the same frame put both
+  in the shells: with them off, neither showed. Two causes. The spikes, a tooth at every other vertex along the
+  boosters' windward edges, went away when the sharpness was left out of the standoff and not when the ripple
+  or the windward and lee terms were: the vertex's own sharpness jumps between neighbours. The layers were each
+  shell's outline, drawn at most of its brightness where the mesh's outline cut it off. With the averaged
+  sharpness and the fade from the outline spread, at shock layer 1 and 2: no teeth, no stepped outlines, and
+  the shells blend; the boosters' ends keep a softer trace of the stack at 2. A fade from a fixed facing (0.1
+  to 0.3, 0.15 to 0.4, 0.2 to 0.55) left the coarse ends hard; one from the spread without the remapping took
+  15 to 18 % of the light. As kept, the mean brightness of the region round the launcher is 69.9 against 76.0
+  before at 1, and 78.7 against 86.8 at 2; the light that went was in the hard outlines and the bloom they fed
+  (a picture of the difference shows it there), and a ramp of 0.1 to 0 kept only 0.6 more. The wake's
+  patch is unchanged (158.7 to 161.4). The frame time did not move: +0.004 ms median over eight alternations
+  at 2560 x 1052. `capsule`, `entry-conditions` and `large-craft` pass with their expectations unchanged, and
+  their pictures (the capsule's heat shield, the large craft broadside and tail first) look as before with
+  softer shell edges.
 - **The harness's pointer and a resting mouse.** With the game window focused and the real cursor resting
   anywhere, `settings-fields` and `mods-menu` failed at nearly every pointer step: the game's ImGui backend sends
   the real cursor's position every frame while its window is focused and it has not seen the cursor come in

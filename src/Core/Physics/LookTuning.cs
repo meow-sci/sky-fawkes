@@ -32,8 +32,8 @@ public readonly record struct LookSettings(
 
     /// <summary>The shock layer's standoff is never drawn thinner than half or thicker than twice the calibrated
     /// one. Thinner, its inner shells would sink into the hull; thicker, the shells, pushed out along the hull's
-    /// normals, fold over themselves at its edges and corners and show as spikes and flat panels (seen in the game on
-    /// the launcher from 2.5 on).</summary>
+    /// normals, stand off its large flat faces (the launcher's nose and the ends of its boosters, seen in the game at
+    /// 3 and 4) as flat panels with straight edges.</summary>
     public const float MinShockThickness = 0.5f;
 
     public const float MaxShockThickness = 2f;

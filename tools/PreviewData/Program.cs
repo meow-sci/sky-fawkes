@@ -183,7 +183,7 @@ internal static class Program
                 WriteUnorm(writer, v.OpenNegX);
                 WriteUnorm(writer, v.OpenNegY);
                 WriteUnorm(writer, v.OpenNegZ);
-                WriteUnorm(writer, v.Reserved);
+                WriteUnorm(writer, v.ShellShape);
             }
 
             writer.WriteEndArray();

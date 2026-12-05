@@ -39,7 +39,10 @@
 //                       shells stay watertight
 //   expPos, expNeg      xyz: baked flow exposure toward +X/+Y/+Z and -X/-Y/-Z
 //                       expPos.w: sharpness 0 (flat) .. 1 (tight nose or edge)
-//                       expNeg.w: reserved
+//                       expNeg.w: the shells' shape (ShellShape), two numbers of four
+//                         bits: high, the sharpness averaged over the neighbouring
+//                         vertices, which the shells stand off by; low, the outline
+//                         spread, which their outline fade starts from
 //
 // Two draws share these parameters and the fragment stage (two more, the
 // streamers of PlasmaStreamers.glsl and the debris streaks of
@@ -71,6 +74,17 @@ const float SF_FLOOR_GLOW = 0.02;
 // SF_HEAT_BLUNT. Nothing is hotter.
 const float SF_HEAT_BLUNT = 0.55;
 const float SF_HEAT_SHARP = 1.75;
+// A shell is shaded by its smooth vertex normals, but its outline runs along
+// edges of the mesh, where the facing (the cosine between the normal and the
+// view) can still be as much as the vertex's outline spread (ShellShape.Spread)
+// instead of 0. Shaded on the facing alone, every shell ended in a hard line
+// there at most of its brightness (several times what the display shows), and
+// the stacked shells read as separate layers. So the facing is measured from the
+// spread up, which puts the shell's limb just inside its outline and its end on
+// it, and it comes up from nothing over this much of that range: the inner,
+// crisper shells (the first) over more, the soft outer ones over less.
+const float SF_SHELL_RAMP_INNER = 0.2;
+const float SF_SHELL_RAMP_OUTER = 0.05;
 
 // Wake lattice: quads around the column x quads along it, six vertices each.
 // Everything that shapes the column is noise sampled at the lattice's points,
@@ -306,6 +320,8 @@ struct SfVertexResult
                     //   body, and dimming for a camera inside the tube)
     vec3 normal;    // shading normal (mesh frame)
     vec3 toCam;     // vector to the camera (mesh frame)
+    float outline;  // sheath: the facing below which a shell is dark (its outline
+                    //   spread); wake: -1, no outline fade
 };
 
 // Orthonormal frame across the flow. It is the minimal rotation carrying
@@ -373,9 +389,13 @@ SfVertexResult sfPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
     float seed = sfTuneSeed() + layerIndex * 3.0;
     float standoff = uBody.z * mix(0.3, 1.25, s);
     // Tight radii carry a thin shock layer; a slow undulation keeps stacked
-    // shells from reading as parallel offsets.
+    // shells from reading as parallel offsets. The sharpness is the one
+    // averaged over the neighbours: the vertex's own jumps from vertex to
+    // vertex and would give each shell a saw-toothed outline.
+    uint shape = uint(clamp(expNeg.w, 0.0, 1.0) * 255.0 + 0.5);
+    float shellSharpness = float(shape >> 4u) * (1.0 / 15.0);
     float ripple = sfNoise3(position * (2.2 / radius) + vec3(seed * 1.7, time * 0.6, seed));
-    standoff *= mix(1.0, 0.4, expPos.w) * mix(0.6, 1.4, ripple);
+    standoff *= mix(1.0, 0.4, shellSharpness) * mix(0.6, 1.4, ripple);
     standoff = mix(standoff, min(SF_SKIN_LIFT, SF_SKIN_LIFT_SHARE * radius) + 0.06 * uBody.z, skin);
     float lift = standoff * (1.0 - 0.75 * lee) * mix(1.0, 1.4, 1.0 - windward);
 
@@ -391,6 +411,7 @@ SfVertexResult sfPlasmaVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expN
     r.shade = vec4(SF_FLOOR_GLOW + heat, wash, s, skin);
     r.normal = normal;
     r.toCam = uCamPhase.xyz - world;
+    r.outline = float(shape & 15u) * (1.0 / 15.0);
     return r;
 }
 
@@ -651,6 +672,7 @@ SfVertexResult sfWakePointVertex(int line, int row, float layerIndex)
     vec3 viewDir = viewLength > 1.0e-6 ? viewAcross / viewLength : clean;
     r.normal = viewLength > 1.0e-6 ? viewDir * chord + cross(flow, viewDir) * sqrt(max(1.0 - chord * chord, 0.0)) : clean;
     r.toCam = toCam;
+    r.outline = -1.0;
     return r;
 }
 
@@ -686,7 +708,7 @@ SfVertexResult sfWakeVertex(int vertexIndex, float layerIndex)
 // ---------------------------------------------------------------------------
 
 // Returns additive radiance (rgb); alpha is unused.
-vec4 sfPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam)
+vec4 sfPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam, float outlineSpread)
 {
     // What arrives here can lie far outside what the vertex stage wrote: a
     // multisampled pixel that a sliver of a triangle only partly covers may be
@@ -759,11 +781,20 @@ vec4 sfPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam)
 
     // Shock layer on the body: limb-brightened thin shell.
     float body = (1.0 - lee) * (glow + 0.2 * wash * (1.0 - min(heat, 1.0)));
-    // Limb-brightened like a thin radiating shell, but dissolving at the exact
+    // Limb-brightened like a thin radiating shell, but dissolving at the
     // silhouette so stacked shells read as a soft volume instead of outlines.
-    // Inner layers keep a crisp shock front; outer layers are the soft halo.
-    float edge = pow(ndv, mix(0.25, 0.9, s));
-    float shell = (0.25 + 1.7 * rim * rim) * edge;
+    // Inner layers keep a crisper shock front; outer layers are the soft halo.
+    // The silhouette is where the mesh's outline runs (SF_SHELL_RAMP_INNER).
+    // Measured from the spread, the facing covers a narrower range of the
+    // shell, which on a curved surface takes about spread squared of its
+    // light; the division puts that back.
+    float outline = clamp(outlineSpread, -1.0, 0.95);
+    float facing = outline < 0.0 ? ndv : clamp((ndv - outline) / (1.0 - outline), 0.0, 1.0);
+    float limb = 1.0 - facing;
+    float ramp = outline < 0.0 ? 1.0 : smoothstep(0.0, mix(SF_SHELL_RAMP_INNER, SF_SHELL_RAMP_OUTER, s), facing);
+    float kept = 1.0 / (1.0 - max(outline, 0.0) * max(outline, 0.0));
+    float edge = pow(facing, mix(0.25, 0.9, s)) * ramp;
+    float shell = (0.25 + 1.7 * limb * limb) * edge * kept;
     // Wake: centre-brightened column that dims toward each streak tip, or
     // toward the place where the trail-length setting cuts it short.
     float fade = sfTrailDim(lee, pow(sfTuneKept(), SF_WAKE_LEE));

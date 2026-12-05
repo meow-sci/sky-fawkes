@@ -458,7 +458,8 @@ public static class StreamerRoots
             OpenNegX = Blend(a.OpenNegX, b.OpenNegX, c.OpenNegX, w, u, v),
             OpenNegY = Blend(a.OpenNegY, b.OpenNegY, c.OpenNegY, w, u, v),
             OpenNegZ = Blend(a.OpenNegZ, b.OpenNegZ, c.OpenNegZ, w, u, v),
-            Reserved = byte.MaxValue,
+            // Two numbers in one byte do not blend: the nearest corner's.
+            ShellShape = w >= u && w >= v ? a.ShellShape : u >= v ? b.ShellShape : c.ShellShape,
         };
     }
 

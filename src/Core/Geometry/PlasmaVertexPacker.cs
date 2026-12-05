@@ -21,6 +21,8 @@ public static class PlasmaVertexPacker
         }
 
         Vector3 center = mesh.Center;
+        float[] shellSharpness = Geometry.ShellShape.Sharpness(mesh.Sharpness, mesh.Indices);
+        float[] spread = Geometry.ShellShape.Spread(mesh.Normals, mesh.Indices);
         var vertices = new PlasmaVertex[mesh.VertexCount];
         for (int i = 0; i < vertices.Length; i++)
         {
@@ -35,7 +37,7 @@ public static class PlasmaVertexPacker
                 OpenNegX = byte.MaxValue,
                 OpenNegY = byte.MaxValue,
                 OpenNegZ = byte.MaxValue,
-                Reserved = byte.MaxValue,
+                ShellShape = Geometry.ShellShape.Pack(shellSharpness[i], spread[i]),
             };
         }
 
@@ -47,7 +49,7 @@ public static class PlasmaVertexPacker
         return vertices;
     }
 
-    /// <summary>Overwrites the six openness bytes; position, normal, sharpness and reserved are kept.</summary>
+    /// <summary>Overwrites the six openness bytes; position, normal, sharpness and shell shape are kept.</summary>
     /// <exception cref="ArgumentException">The exposure was baked for a different vertex count.</exception>
     public static void ApplyExposure(Span<PlasmaVertex> vertices, FlowExposure exposure)
     {

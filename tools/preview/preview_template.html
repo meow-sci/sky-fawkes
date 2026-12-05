@@ -241,28 +241,28 @@ const HEAD = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
 const plasmaProg = program(
   HEAD + PARAMS + CORE + `
 in vec3 inPosition; in vec3 inNormal; in vec4 inExpPos; in vec4 inExpNeg;
-out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
+out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam; out float vOutline;
 void main() {
   SfVertexResult r = sfPlasmaVertex(inPosition, inNormal, inExpPos, inExpNeg, float(gl_InstanceID));
-  gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
+  gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam; vOutline = r.outline;
 }`,
   HEAD + PARAMS + CORE + `
-in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
+in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam; in float vOutline;
 out vec4 outColor;
-void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam, vOutline); }`,
   "plasma", ["inPosition", "inNormal", "inExpPos", "inExpNeg"]);
 
 const wakeProg = program(
   HEAD + PARAMS + CORE + `
-out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam;
+out vec4 vFlowPos; out vec4 vShade; out vec3 vNormal; out vec3 vToCam; out float vOutline;
 void main() {
   SfVertexResult r = sfWakeVertex(gl_VertexID, float(gl_InstanceID));
-  gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam;
+  gl_Position = r.clip; vFlowPos = r.flowPos; vShade = r.shade; vNormal = r.normal; vToCam = r.toCam; vOutline = r.outline;
 }`,
   HEAD + PARAMS + CORE + `
-in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam;
+in vec4 vFlowPos; in vec4 vShade; in vec3 vNormal; in vec3 vToCam; in float vOutline;
 out vec4 outColor;
-void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam); }`,
+void main() { outColor = sfPlasmaFragment(vFlowPos, vShade, vNormal, vToCam, vOutline); }`,
   "wake", []);
 const WAKE_VERTEX_COUNT = 32 * 48 * 6;   // SF_WAKE_VERTEX_COUNT
 const emptyVao = gl.createVertexArray();
@@ -367,7 +367,12 @@ function meshSource(name) {
   }
   const sharp = sharpness(m, normals, 0.5 * Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]));
   const expPos = new Float32Array(count * 4).fill(1), expNeg = new Float32Array(count * 4).fill(1);
-  for (let i = 0; i < count; i++) expPos[i * 4 + 3] = sharp[i];
+  // expNeg.w is the shell shape (ShellShape): the sharpness in the high four bits and the outline spread in
+  // the low four. Without the bake, the vertex's own sharpness and a spread of 0.2, a mesh of middling panels.
+  for (let i = 0; i < count; i++) {
+    expPos[i * 4 + 3] = sharp[i];
+    expNeg[i * 4 + 3] = ((Math.round(Math.min(Math.max(sharp[i], 0), 1) * 15) << 4) | 3) / 255;
+  }
   return { pos: m.pos, normals, idx: m.idx, expPos, expNeg, baked: false };
 }
 function gpuMesh(name) {

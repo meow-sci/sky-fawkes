@@ -256,7 +256,56 @@ public static class GeometryChecks
             checks.Check(mesh.Sharpness[tip] > 0.9f && flat < 0.05f && mesh.Sharpness[tip] - flat > 0.5f,
                 $"{label}: small-radius nose is sharper than the flat base (nose {mesh.Sharpness[tip]:F3}, flat max {flat:F3})");
             checks.Check(mesh.Sharpness.All(s => s >= 0f && s <= 1f), $"{label}: sharpness within 0..1");
+
+            float[] shell = ShellShape.Sharpness(mesh.Sharpness, mesh.Indices);
+            float shellFlat = 0f;
+            for (int i = 0; i < mesh.VertexCount; i++)
+            {
+                Vector3 p = mesh.Positions[i];
+                if (MathF.Abs(p.Z) < 1e-4f && new Vector2(p.X, p.Y).Length() < 1.3f) shellFlat = MathF.Max(shellFlat, shell[i]);
+            }
+
+            checks.Check(shell.Length == mesh.VertexCount && shell.All(s => s >= 0f && s <= 1f) && shell[tip] - shellFlat > 0.3f,
+                $"{label}: averaged for the shells, the nose is still sharper than the flat base (nose {shell[tip]:F3}, flat max {shellFlat:F3})");
         }
+
+        // A strip of quads whose vertices alternate between 0 and 1 along it, as creases and panel middles can:
+        // averaged, no vertex is far from its neighbours any more, and a constant stays as it is.
+        var strip = new List<int>();
+        var alternating = new float[2 * 12];
+        for (int i = 0; i < 12; i++)
+        {
+            alternating[2 * i] = alternating[2 * i + 1] = i % 2;
+            if (i < 11)
+            {
+                int a = 2 * i, b = a + 1, c = a + 2, d = a + 3;
+                strip.AddRange([a, c, b, b, c, d]);
+            }
+        }
+
+        float[] smoothed = ShellShape.Sharpness(alternating, [.. strip]);
+        float jump = 0f;
+        for (int i = 2; i < 20; i += 2) jump = MathF.Max(jump, MathF.Abs(smoothed[i + 2] - smoothed[i]));
+        checks.Check(jump < 0.1f, $"shell shape: neighbours that alternate 0, 1, 0 differ by under 0.1 inside the strip ({jump:F3})");
+        float[] constant = ShellShape.Sharpness(Enumerable.Repeat(0.4f, 24).ToArray(), [.. strip]);
+        checks.Check(constant.All(v => MathF.Abs(v - 0.4f) < 1e-6f), "shell shape: a constant stays as it is");
+        float[] odd = ShellShape.Sharpness([float.NaN, 2f, -1f, 0.5f], [0, 7, 8]);
+        checks.Check(odd[0] == 0f && odd[1] == 1f && odd[2] == 0f && odd[3] == 0.5f,
+            "shell shape: NaN taken as 0, values held to 0..1, edges to an index out of range skipped");
+
+        // The spread: half the chord between neighbouring unit normals, the largest over a vertex's edges.
+        Vector3 tilted = Vector3.Normalize(new Vector3(1f, 0f, 1f));
+        float[] spread = ShellShape.Spread([Vector3.UnitZ, Vector3.UnitZ, tilted, -Vector3.UnitZ, Vector3.UnitZ], [0, 1, 2, 2, 3, 3, 9, 9, 9]);
+        float expected45 = MathF.Sin(MathF.PI / 8f), expected135 = MathF.Sin(3f * MathF.PI / 8f);
+        checks.Check(MathF.Abs(spread[0] - expected45) < 1e-5f && MathF.Abs(spread[1] - expected45) < 1e-5f
+                     && MathF.Abs(spread[2] - expected135) < 1e-5f && MathF.Abs(spread[3] - expected135) < 1e-5f && spread[4] == 0f,
+            "shell shape: the spread is the sine of half the largest angle to a neighbour's normal (45 degrees: 0.383; 135: 0.924; no edge: 0)");
+        PlasmaMeshData ball = Build(TestShapes.Sphere(1f, 24, 48));
+        float[] ballSpread = ShellShape.Spread(ball.Normals, ball.Indices);
+        checks.Check(ballSpread.All(v => v > 0f && v < 0.15f), $"shell shape: a fine sphere's spread is small everywhere (largest {ballSpread.Max():F3})");
+        checks.Check(ShellShape.Pack(0f, 0f) == 0 && ShellShape.Pack(1f, 1f) == 255 && ShellShape.Pack(0.5f, 0.01f) == 0x81
+                     && ShellShape.Pack(float.NaN, float.NaN) == 0x0F && ShellShape.Pack(2f, -1f) == 0xF0 && ShellShape.Pack(0.5f, 2f / 15f) == 0x82,
+            "shell shape: packed as sharpness (nearest of 16) high and spread (rounded up) low; NaN sharpness 0, NaN spread 1");
     }
 
     private static void SheetSlabs(CheckRunner checks)
@@ -812,9 +861,9 @@ public static class GeometryChecks
                      PlasmaVertex.ExposurePositiveOffset == 24,
             "OpenPosX/Y/Z, Sharpness at offsets 24..27");
         checks.Check(Offset(nameof(PlasmaVertex.OpenNegX)) == 28 && Offset(nameof(PlasmaVertex.OpenNegY)) == 29 &&
-                     Offset(nameof(PlasmaVertex.OpenNegZ)) == 30 && Offset(nameof(PlasmaVertex.Reserved)) == 31 &&
+                     Offset(nameof(PlasmaVertex.OpenNegZ)) == 30 && Offset(nameof(PlasmaVertex.ShellShape)) == 31 &&
                      PlasmaVertex.ExposureNegativeOffset == 28,
-            "OpenNegX/Y/Z, Reserved at offsets 28..31");
+            "OpenNegX/Y/Z, ShellShape at offsets 28..31");
     }
 
     private static void PackRoundTrip(CheckRunner checks)
@@ -823,13 +872,17 @@ public static class GeometryChecks
         FlowExposure exposure = FlowExposureBaker.Bake(mesh, 48);
         PlasmaVertex[] open = PlasmaVertexPacker.Pack(mesh, null);
         PlasmaVertex[] packed = PlasmaVertexPacker.Pack(mesh, exposure);
+        float[] shell = ShellShape.Sharpness(mesh.Sharpness, mesh.Indices);
+        float[] spread = ShellShape.Spread(mesh.Normals, mesh.Indices);
 
         bool geometry = open.Length == mesh.VertexCount, openBytes = true, exposureBytes = true;
         for (int i = 0; i < open.Length; i++)
         {
             PlasmaVertex v = open[i];
             geometry &= v.Position == mesh.Positions[i] - mesh.Center && v.Normal == mesh.Normals[i] &&
-                        v.Sharpness == (byte)(Math.Clamp(mesh.Sharpness[i], 0f, 1f) * 255f + 0.5f) && v.Reserved == 255;
+                        v.Sharpness == (byte)(Math.Clamp(mesh.Sharpness[i], 0f, 1f) * 255f + 0.5f) &&
+                        v.ShellShape == ShellShape.Pack(shell[i], spread[i]) &&
+                        packed[i].Sharpness == v.Sharpness && packed[i].ShellShape == v.ShellShape;
             openBytes &= v.OpenPosX == 255 && v.OpenPosY == 255 && v.OpenPosZ == 255 && v.OpenNegX == 255 && v.OpenNegY == 255 && v.OpenNegZ == 255;
             PlasmaVertex p = packed[i];
             exposureBytes &= p.OpenPosX == exposure.Positive[3 * i] && p.OpenPosY == exposure.Positive[3 * i + 1] &&
@@ -837,7 +890,7 @@ public static class GeometryChecks
                              p.OpenNegY == exposure.Negative[3 * i + 1] && p.OpenNegZ == exposure.Negative[3 * i + 2];
         }
 
-        checks.Check(geometry, "pack: positions relative to the centre, normals, sharpness byte, reserved 255");
+        checks.Check(geometry, "pack: positions relative to the centre, normals, sharpness and shell shape bytes, kept by the exposure");
         checks.Check(openBytes, "pack without exposure: fully open (255)");
         checks.Check(exposureBytes, "pack with exposure: bytes copied per axis and sign");
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
@@ -856,7 +909,7 @@ public static class GeometryChecks
         PlasmaVertex first = packed[0];
         checks.Check(bytes.Length == packed.Length * 32 && BitConverter.ToSingle(bytes[..4]) == first.Position.X &&
                      BitConverter.ToSingle(bytes[12..16]) == first.Normal.X && bytes[24] == first.OpenPosX &&
-                     bytes[27] == first.Sharpness && bytes[28] == first.OpenNegX && bytes[31] == 255,
+                     bytes[27] == first.Sharpness && bytes[28] == first.OpenNegX && bytes[31] == first.ShellShape,
             "raw bytes follow the documented vertex layout");
 
         bool threw = false;
@@ -1336,7 +1389,7 @@ public static class GeometryChecks
                     Position = mesh.BoundsMin - mesh.Center - 0.2f * extent + 1.4f * extent * unit,
                     Normal = rng.OnSphere(),
                     OpenPosX = (byte)(rng.Next() * 256f), OpenPosY = (byte)(rng.Next() * 256f), OpenPosZ = (byte)(rng.Next() * 256f),
-                    OpenNegX = (byte)(rng.Next() * 256f), OpenNegY = (byte)(rng.Next() * 256f), OpenNegZ = 255, Reserved = 255,
+                    OpenNegX = (byte)(rng.Next() * 256f), OpenNegY = (byte)(rng.Next() * 256f), OpenNegZ = 255, ShellShape = 255,
                 };
             }
 
