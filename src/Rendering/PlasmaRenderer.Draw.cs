@@ -54,6 +54,11 @@ internal sealed unsafe partial class PlasmaRenderer
         public SimpleVkMesh? SparkMesh;
 
         public Matrix4x4 MeshToClip;
+
+        /// <summary>The wake's: <see cref="MeshToClip"/>, or for the vehicle the camera sits in that matrix at one depth
+        /// beyond the vehicle (<see cref="FlattenDepth"/>).</summary>
+        public Matrix4x4 WakeToClip;
+
         public Vector3 CameraInMesh;
         public int Layers;
         public int Tubes;
@@ -83,12 +88,66 @@ internal sealed unsafe partial class PlasmaRenderer
 
     private readonly List<ViewDraw> _viewDraws = new(16);
 
+    /// <summary>A switch for comparisons in the game, not a setting: false draws views from inside a vehicle as they
+    /// were drawn before (<see cref="DrawBeforeGlass"/> and <see cref="FlattenDepth"/> do nothing). Set through the
+    /// harness's <c>reflect.set</c>.</summary>
+    internal static bool InteriorViews = true;
+
+    /// <summary>How far beyond the vehicle the camera sits in its wake is tested against the scene, in the vehicle's
+    /// bound radii and metres (<see cref="FlattenDepth"/>): its cabin lies within its hull, and the visible hull stands
+    /// a little off the aero mesh the bound radius is taken from.</summary>
+    private const float InteriorReachRadii = 1.25f;
+
+    private const float InteriorReachMetres = 0.5f;
+
+    /// <summary><c>Program.FrameNumber</c> of the last frame whose main view the glass site took.</summary>
+    private ulong _mainViewFrame = ulong.MaxValue;
+
+    /// <summary>
+    /// Called from the <c>PartModelGlass.Shared.WriteCommandsColor</c> prefix: when the main view is from inside a
+    /// vehicle (the game draws its interior: IVA), records its draws as <see cref="Draw"/> does, before the game draws
+    /// the window glass, and the translucency postfix then leaves the main view alone for the rest of the frame. The
+    /// glass writes depth and blends over what is already in the colour target, so the plasma outside a window shows
+    /// through it, dimmed as the stars are; drawn after it, the plasma was rejected by the glass's depth. Every other
+    /// main view is drawn after the translucency pass as before: seen from outside, the plasma lies in front of a
+    /// vehicle's glass, which drawn after it would cover it.
+    /// </summary>
+    public void DrawBeforeGlass(IViewport viewport, CommandBuffer commandBuffer)
+    {
+        if (!DrawsBeforeGlass(viewport))
+        {
+            return;
+        }
+
+        _mainViewFrame = Program.FrameNumber;
+        int before = _drawsThisFrame;
+        // The game's glass pass opens its own scope on the same attachments, so this one is opened and closed here.
+        DrawCore(viewport, commandBuffer, useCustomRenderPass: true);
+        _drawsBeforeGlassThisFrame += _drawsThisFrame - before;
+    }
+
+    /// <summary>Whether <see cref="DrawBeforeGlass"/> draws <paramref name="viewport"/>: the main view, from inside a
+    /// vehicle.</summary>
+    public static bool DrawsBeforeGlass(IViewport? viewport) =>
+        InteriorViews && viewport is not null && viewport.IsMain() && viewport.RendersInterior();
+
     /// <summary>
     /// Called from the <c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix with its arguments. Culls, picks the
     /// level of detail and records this view's sheath, wake, streamer and spark draws into
-    /// <paramref name="commandBuffer"/>.
+    /// <paramref name="commandBuffer"/>; nothing for the main view when <see cref="DrawBeforeGlass"/> has drawn it in
+    /// this frame.
     /// </summary>
     public void Draw(IViewport viewport, CommandBuffer commandBuffer, bool useCustomRenderPass)
+    {
+        if (_mainViewFrame == Program.FrameNumber && viewport is not null && viewport.IsMain())
+        {
+            return;
+        }
+
+        DrawCore(viewport, commandBuffer, useCustomRenderPass);
+    }
+
+    private void DrawCore(IViewport? viewport, CommandBuffer commandBuffer, bool useCustomRenderPass)
     {
         if (_disposed || _failed || _items.Count == 0 || viewport is null)
         {
@@ -113,7 +172,10 @@ internal sealed unsafe partial class PlasmaRenderer
             return;
         }
 
-        if (!PrepareView(viewport.GetCamera(), target, out bool anySheath, out bool anyWake, out bool anySparks, out bool anyStreamers))
+        Camera camera = viewport.GetCamera();
+        // From inside a vehicle (the view draws its interior), the vehicle the camera sits in.
+        Vehicle? inside = InteriorViews && viewport.RendersInterior() ? camera.Following as Vehicle : null;
+        if (!PrepareView(camera, inside, target, out bool anySheath, out bool anyWake, out bool anySparks, out bool anyStreamers))
         {
             return;
         }
@@ -190,8 +252,10 @@ internal sealed unsafe partial class PlasmaRenderer
     }
 
     /// <summary>Culls the queued items for one view and fills <see cref="_viewDraws"/>. False when nothing survives.</summary>
-    private bool PrepareView(Camera camera, RenderTarget target, out bool anySheath, out bool anyWake, out bool anySparks,
-        out bool anyStreamers)
+    /// <param name="inside">The vehicle the camera sits in when the view is from inside one, else null: its wake is
+    /// tested against the scene beyond it (<see cref="FlattenDepth"/>).</param>
+    private bool PrepareView(Camera camera, Vehicle? inside, RenderTarget target, out bool anySheath, out bool anyWake,
+        out bool anySparks, out bool anyStreamers)
     {
         anySheath = false;
         anyWake = false;
@@ -297,6 +361,14 @@ internal sealed unsafe partial class PlasmaRenderer
                 continue;
             }
 
+            Matrix4x4 clip = ToMatrix4x4(in meshToClip);
+            Matrix4x4 wakeClip = clip;
+            if (tubes > 0 && inside is not null && ReferenceEquals(vehicle, inside))
+            {
+                float beyond = cameraInMesh.Length() + InteriorReachRadii * NonNegative(item.BoundRadius) + InteriorReachMetres;
+                FlattenDepth(ref wakeClip, DepthAt(in mvp.projection, beyond));
+            }
+
             anyStreamers |= streamers > 0;
 
             anySheath |= layers > 0;
@@ -307,7 +379,8 @@ internal sealed unsafe partial class PlasmaRenderer
                 Item = i,
                 Mesh = layers > 0 ? mesh : null,
                 SparkMesh = sparks > 0 ? mesh : null,
-                MeshToClip = ToMatrix4x4(in meshToClip),
+                MeshToClip = clip,
+                WakeToClip = wakeClip,
                 CameraInMesh = cameraInMesh,
                 Layers = layers,
                 Tubes = tubes,
@@ -367,7 +440,7 @@ internal sealed unsafe partial class PlasmaRenderer
                     continue;
                 }
 
-                PlasmaPush push = PlasmaPushBuilder.Wake(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f, draw.Tubes);
+                PlasmaPush push = PlasmaPushBuilder.Wake(in items[draw.Item].Frame, in draw.WakeToClip, draw.CameraInMesh, 1f, draw.Tubes);
                 if (PlasmaPacking.IsBlack(push.Wake))
                 {
                     // The column's colour is the wake colour, or the shock colour at the wake's luminance.
@@ -438,6 +511,37 @@ internal sealed unsafe partial class PlasmaRenderer
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Makes <paramref name="m"/> put every point at the depth <paramref name="depth"/>, leaving where it lands on the
+    /// screen (clip x, y and w) as it was: clip z becomes depth times clip w. Used for the wake of the vehicle the
+    /// camera sits in. The wake column runs through the vehicle's afterbody, which from outside the hull hides; from
+    /// the cabin the column's near part lay in front of the far walls and was drawn over them. At a depth just beyond
+    /// the vehicle it is drawn only where the scene there lies further away than the vehicle, which from the cabin is
+    /// through its windows (the glass is drawn after it, <see cref="DrawBeforeGlass"/>), and never over its walls.
+    /// Points nearer than the near plane are then drawn too, where they land on a window. The sheath, streamers and
+    /// sparks lie outside the hull and keep their depth, so they still cover the vehicle's own hull where that is
+    /// seen through a window.
+    /// </summary>
+    private static void FlattenDepth(ref Matrix4x4 m, float depth)
+    {
+        // Row vectors: clip z = p . column 3, clip w = p . column 4.
+        m.M13 = depth * m.M14;
+        m.M23 = depth * m.M24;
+        m.M33 = depth * m.M34;
+        m.M43 = depth * m.M44;
+    }
+
+    /// <summary>The depth (clip z over clip w) of a point <paramref name="distance"/> metres straight ahead of the
+    /// camera under <paramref name="projection"/>; 0, the far end of the game's reversed depth, if it has none.</summary>
+    private static float DepthAt(in float4x4 projection, float distance)
+    {
+        // Row vectors: clip = (0, 0, z, 1) * projection. The game's camera looks down -z (Camera.cs: M34 = -1).
+        float z = -distance;
+        float w = z * projection.Z.W + projection.W.W;
+        float depth = (z * projection.Z.Z + projection.W.Z) / w;
+        return w > 0f && float.IsFinite(depth) ? Math.Clamp(depth, 0f, 1f) : 0f;
     }
 
     /// <summary>On-screen size in pixels of <paramref name="length"/> metres at clip depth <paramref name="clipW"/>.</summary>

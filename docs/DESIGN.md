@@ -39,7 +39,7 @@ Target: KSA build 2026.11.25.5949, StarMap.API 0.5.4, Lib.Harmony 2.4.2, .NET 10
 
 Four additive draws per glowing vehicle per view, all recorded after the game's translucency pass into the
 scene HDR target (before the game's MSAA resolve, bloom and tone mapping), depth-tested against the scene without
-writing depth.
+writing depth. The main view from inside a vehicle (IVA) is recorded earlier, just before the window glass (3).
 
 **Sheath.** The vehicle's aero mesh, prepared once per mesh (section 5.1), drawn instanced once per layer. The
 vertex shader does all the shaping:
@@ -449,6 +449,27 @@ All of this is on the main thread except the mesh bake.
 3. **Draw hook** (`SuperMeshRenderSystem.RenderTranslucencyPass(IViewport viewport, CommandBuffer commandBuffer,
    bool useCustomRenderPass)` postfix), inside the frame's command buffer: for each view, cull and draw. In a
    frame with nothing submitted the light and draw hooks return at their first test.
+
+   A view from inside a vehicle (`ViewportEx.RendersInterior()`: the main view in IVA) is drawn from a second
+   site instead, a `PartModelGlass.Shared.WriteCommandsColor(CommandBuffer, IViewport, int)` prefix. The game
+   calls that once a frame for the main view only (`Program.RenderGame`), after the atmosphere, clouds and
+   exhausts and just before it draws the window glass, which writes depth and blends over the colour target.
+   Drawn after the translucency pass, the plasma outside a window was rejected by the glass's depth; drawn before
+   it, the plasma shows through the window, dimmed by the glass as the stars are. The prefix stamps the frame
+   (`Program.FrameNumber`), and the postfix then leaves the main view alone, so no view is drawn twice
+   (`skyfawkes.state`: `renderer.drawsBeforeGlassLastFrame` of `drawsLastFrame`). Every other main view keeps the
+   postfix: seen from outside, the plasma lies in front of the vehicle's glass, which drawn after it would cover
+   it. In the same interior view the wake of the vehicle the camera sits in (`camera.Following`) is drawn at one
+   depth just beyond the vehicle (the distance from the camera to the plasma mesh's centre, plus 1.25 bound radii
+   and 0.5 m): its draw matrix keeps clip x, y and w and sets clip z to that depth times w. The wake column runs
+   through the afterbody, which from outside hides it; from the cabin the near part of the column lay in front of
+   the far walls and was drawn over them. At the flattened depth it is drawn only where the scene lies beyond the
+   vehicle, which from the cabin is through the windows, and never over the walls or the window frames. The
+   wake's shaders read no depth (no `gl_FragCoord`). The sheath, streamers and sparks lie outside the hull and
+   keep their depth, so they still cover the vehicle's own hull where a window shows it; switched off one at a
+   time from the capsule's seat, none of them showed inside (9.1). Other vehicles in the same view are drawn as
+   in any view. `PlasmaRenderer.InteriorViews = false` (a field, set through `reflect.set`, not a setting) draws
+   interior views as before, for comparisons.
 4. **Shutdown** (`Program.Dispose()` prefix): wait for the device to idle, destroy pipelines, layout and meshes.
 
 ### 3.1 In the game's profiler
@@ -457,7 +478,8 @@ The game has a profiler of its own (View > Profiler), and the mod has rows in it
 so a player can see what the effect costs on their machine and settings beside everything else the game does. On
 the main thread: `SkyFawkes.Frame` for the frame hook, a row of its own at the top of the frame; `SkyFawkes.Lights`
 for the light hook, under the game's `UpdateRenderingResources`; `SkyFawkes.Draw` for the draw hook, under
-`RecordCommandBuffer` (and `RecordSuperMeshTranslucencyPass` for the main view), added up over the views. On the
+`RecordCommandBuffer` (and `RecordSuperMeshTranslucencyPass` for the main view; directly under
+`RecordCommandBuffer` from the glass prefix in IVA), added up over the views. On the
 GPU: `Sky Fawkes Plasma`, from before the mod's barrier to after its pass, for every view that draws. The names
 follow the game's: type and step on the main thread, words on the GPU.
 
@@ -1502,6 +1524,35 @@ Seen in those pictures and not yet acted on:
   in (BRIDGE.md, "Menus and windows without a mouse"), and both scenarios passed in fresh games with the cursor
   resting as before (175 and 104 steps). This is most likely why `mods-menu` failed in half its runs on an
   earlier build (below, 9.2).
+- **The plasma from the cabin (IVA)** (3, Draw hook). The capsule `simple-capsule-1` held at 60 km and 7 km/s on
+  the night side, heat shield first, paused, seen from its seat; `low` profile, `high` (MSAA x2,
+  `Program.IsRaytracingActive` false), and once `high` with `graphics.IVARayTracing` on (it read true). Reported:
+  the windows showed no plasma. Draws switched off one at a time in the game showed why: the window glass, drawn
+  before the translucency pass and writing depth, hid all of it, and the only draw that showed inside the cabin
+  was the capsule's own wake column, over its far walls (the skin, shells, streamers and sparks did not). Each
+  picture was compared with the same frame with the effect off, the plasma's light off, over the window opening
+  (a mask of the plasma seen through it: 261 092 pixels at 1920 x 1080, 461 225 at 2560 x 1440). Before and
+  after, on the final build: `low` +0.69 against +9.64 of 255 on average; `high` +0.70 against +8.69; ray
+  tracing on +0.83 against +5.19. Before, 371 002, 395 243 and 440 467 pixels changed outside the opening, up to
+  9 steps (the wake over the walls); after, only near it and by 1 to 4 steps, which is the game's bloom of the
+  brighter window: with `GlobalBloom` and `ThresholdBloom` off (`high`) not one pixel changed outside it. The
+  window frame itself takes no plasma (picture of the rim). Two pictures of the same state: 0 pixels. The
+  plasma's animation differs from one launch to the next, so averages only compare within one session. With the
+  light on the window gains as much, and the cabin is lit pink by the plasma's point lights as before (9.2).
+  From outside the glass site draws nothing (`drawsBeforeGlassLastFrame` 0), and the frame with
+  `InteriorViews` on and off differs as two pictures of one state do: at six chase angles (two of them again on
+  the final build) 305 to 1964 pixels of up to 21 steps along the horizon at elevation 5, none at 40 and at -60. The frame has 4 draws from outside
+  and from the seat, all 4 from the glass site in IVA, so none is drawn twice; `iva.json` (new, 46 steps)
+  checks that in each profile. Frame time (2560 x 1052, paused, 8 alternations of 240 frames, `InteriorViews`
+  off against on): +0.27 ms from the seat, where the plasma behind the window is now shaded; on the build before
+  the last change, the whole effect cost 0.80 ms there (1.03 from outside) and the switch -0.03 ms outside. On the build with every draw of the camera's vehicle
+  flattened, all fifteen stored scenarios pass (`capsule`'s optional last step failed only because the vehicle
+  controlled before it was a capsule of the same name, which it replaced); on the final build `iva`,
+  `hook-cost` (frame hook 0.003 ms idle, 0.011 glowing, render hooks 0.0245, 0 bytes) and `game-profiler`
+  pass. Tried and left out: drawing every main view before the glass (from outside, glass between the camera and
+  the plasma would then dim it; no difference was measured, but the interior view is the one that needs it); a
+  cut in the wake shader at less than one major semi-axis behind where the column leaves the hull, which removed
+  the intrusion too but changes a shader and the wake's look.
 - **Tried and left out, because the frame time did not move**: sharing the third lattice coordinate's hashes
   between the two noise lookups of a streamer that use the same one (0.00 ms); fragment stages built for each
   draw, without the branches of the others (0.03 to 0.05 ms, for one more asset a draw); leaving the scene
@@ -1553,6 +1604,12 @@ Seen in those pictures and not yet acted on:
 - The aero meshes of stock vehicles other than the launcher, and of any design built in the editor. `dumpaero`
   exports still let the headless tools (8.1) run on real shapes.
 - Keyframe-animated deployables do not rebuild the aero mesh, so the sheath ignores them.
+- The view from the cabin (3, 9.1) was run with one vehicle, the capsule, from its first seat, paused, on the
+  night side. Not looked at: other crewed parts and their windows, a cockpit that sees its own hull through
+  the window (a winged vehicle's nose), the day side, free flight with the view turning, another glowing
+  vehicle near the camera's, and a vehicle whose visible hull reaches further than 1.25 bound radii and 0.5 m
+  from its plasma mesh's centre, where the flattened wake would again be drawn over it. The free camera placed
+  inside a hull, where the game draws no interior, was left out of this work on purpose.
 - The plasma lights: their intensity scale was derived from the game's light shader, not seen; they cast no
   shadows, so they also light surfaces the hull would shade (cabin interiors included). Pictures with and
   without the light exist for one condition (9.1) and have not been examined.

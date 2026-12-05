@@ -562,6 +562,33 @@ internal sealed partial class ReentryRuntime : IDisposable
         }
     }
 
+    /// <summary><c>PartModelGlass.Shared.WriteCommandsColor</c> prefix: the main view from inside a vehicle, before the
+    /// window glass.</summary>
+    internal void DrawBeforeGlass(IViewport viewport, CommandBuffer commandBuffer)
+    {
+        // As Draw: nothing was submitted in most frames, and this is then all the hook does, once a frame. Outside IVA
+        // the view test returns before the profiler's zone.
+        if (!_ready || _shutDown || !_settings.Enabled || _submittedThisFrame == 0
+            || !PlasmaRenderer.DrawsBeforeGlass(viewport)) return;
+        bool zone = GameProfiler.BeginDraw();
+        try
+        {
+            if (!_settings.DebugTimings)
+            {
+                _renderer.DrawBeforeGlass(viewport, commandBuffer);
+                return;
+            }
+
+            (long Ticks, long Bytes) mark = HookCosts.Mark();
+            _renderer.DrawBeforeGlass(viewport, commandBuffer);
+            _hookCosts.Add(mark, render: true);
+        }
+        finally
+        {
+            GameProfiler.EndCpu(zone);
+        }
+    }
+
     /// <summary><c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix.</summary>
     internal void Draw(IViewport viewport, CommandBuffer commandBuffer, bool useCustomRenderPass)
     {

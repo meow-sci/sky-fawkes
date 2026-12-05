@@ -166,6 +166,9 @@ internal sealed partial class ReentryRuntime
                 ["failed"] = _renderer.Failed,
                 ["lastError"] = _renderer.LastError,
                 ["drawsLastFrame"] = _renderer.DrawsLastFrame,
+                // Of those, the main view's from inside a vehicle (IVA), recorded before the window glass; the
+                // others after the translucency pass.
+                ["drawsBeforeGlassLastFrame"] = _renderer.DrawsBeforeGlassLastFrame,
                 ["pipelines"] = _renderer.PipelineCount,
                 ["shaderReloads"] = _renderer.ShaderReloads,
                 // The main thread's wait for a mesh to be copied to the GPU: once per bake, a hitch if it is long.

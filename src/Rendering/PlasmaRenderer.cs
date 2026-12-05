@@ -25,9 +25,10 @@ namespace SkyFawkes.Rendering;
 /// <remarks>
 /// Frame contract (DESIGN section 3): <see cref="BeginFrame"/> then <see cref="Submit"/>, <see cref="CreateMesh"/> and
 /// <see cref="RetireMesh"/> from the <c>Program.OnFrameEditor</c> postfix; <see cref="SubmitLights"/> from the
-/// <c>Program.UpdateRenderingResources</c> prefix; <see cref="Draw"/> from the
-/// <c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix; <see cref="Dispose"/> from the <c>Program.Dispose</c>
-/// prefix. Shader modules belong to the game's shader assets and are never destroyed here. The game replaces an
+/// <c>Program.UpdateRenderingResources</c> prefix; <see cref="DrawBeforeGlass"/> from the
+/// <c>PartModelGlass.Shared.WriteCommandsColor</c> prefix (the main view from inside a vehicle) and <see cref="Draw"/>
+/// from the <c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix (every other view); <see cref="Dispose"/> from the
+/// <c>Program.Dispose</c> prefix. Shader modules belong to the game's shader assets and are never destroyed here. The game replaces an
 /// asset's module when it recompiles the file (its asset reloader, or a development tool) and destroys the old one
 /// at once, so the modules are read from the assets every frame and a change rebuilds the pipelines.
 /// </remarks>
@@ -128,6 +129,7 @@ internal sealed unsafe partial class PlasmaRenderer
     private bool _lightsFailed;
     private bool _disposed;
     private int _drawsThisFrame;
+    private int _drawsBeforeGlassThisFrame;
 
     /// <summary>Latched after the first GPU-path failure; every method is then a no-op.</summary>
     public bool Failed => _failed;
@@ -137,6 +139,10 @@ internal sealed unsafe partial class PlasmaRenderer
 
     /// <summary>Draw calls recorded during the previous frame, all views.</summary>
     public int DrawsLastFrame { get; private set; }
+
+    /// <summary>Of <see cref="DrawsLastFrame"/>, those of the main view from inside a vehicle, recorded before the window
+    /// glass (<see cref="DrawBeforeGlass"/>); the rest were recorded after the translucency pass.</summary>
+    public int DrawsBeforeGlassLastFrame { get; private set; }
 
     /// <summary>Pipelines created so far (four per distinct view target).</summary>
     public int PipelineCount => _pipelines.Count * PipelinesPerSet;
@@ -169,7 +175,9 @@ internal sealed unsafe partial class PlasmaRenderer
         }
 
         DrawsLastFrame = _drawsThisFrame;
+        DrawsBeforeGlassLastFrame = _drawsBeforeGlassThisFrame;
         _drawsThisFrame = 0;
+        _drawsBeforeGlassThisFrame = 0;
         _items.Clear();
         _viewDraws.Clear();
         _pipelinesChecked = false;

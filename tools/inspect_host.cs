@@ -29,6 +29,8 @@ static class HostInspection
     [
         new("KSA.ModLibrary", "LoadAll", true, MethodAttributes.Public, "System.Void",
             ("KSA.IContentLoadProgress", "progress")),
+        new("KSA.PartModelGlass+Shared", "WriteCommandsColor", true, MethodAttributes.Public, "System.Void",
+            ("Brutal.VulkanApi.CommandBuffer", "commandBuffer"), ("KSA.IViewport", "viewport"), ("System.Int32", "frameIndex")),
         new("KSA.Program", "OnFrameEditor", false, MethodAttributes.Private, "System.Void", ("System.Double", "dtPlayer")),
         new("KSA.Program", "UpdateRenderingResources", false, MethodAttributes.Public, "System.Void",
             ("System.Int32", "frameIndex")),

@@ -20,8 +20,9 @@ internal static class GameProfiler
     /// <c>UpdateRenderingResources</c> row.</summary>
     internal const string LightsName = "SkyFawkes.Lights";
 
-    /// <summary>The draw hook (<c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix): culling and recording,
-    /// once for every view, under the game's <c>RecordCommandBuffer</c> row.</summary>
+    /// <summary>The draw hook (<c>SuperMeshRenderSystem.RenderTranslucencyPass</c> postfix for every view, and
+    /// <c>PartModelGlass.Shared.WriteCommandsColor</c> prefix for the main view from inside a vehicle): culling and
+    /// recording, under the game's <c>RecordCommandBuffer</c> row.</summary>
     internal const string DrawName = "SkyFawkes.Draw";
 
     /// <summary>The plasma's draws on the GPU: from before the mod's barrier to after its pass, for every view that
