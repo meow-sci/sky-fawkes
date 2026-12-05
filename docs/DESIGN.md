@@ -207,9 +207,13 @@ and reads it through the sheath's vertex stream bound at instance rate, as the s
   three (the broad pattern and the billow) are fixed across a streamer and stream along it: two of their three
   coordinates are the root's, the same for every pixel of the streamer. `sfNoise3` is a blend, along its third
   coordinate, of lattice layers each blended over the first two (`sfNoiseLayer`), so the vertex stage blends the
-  layers a streamer can reach (four of the broad pattern, eight of the billow, from the layer its root lies in:
-  13 major semi-axes of streamer, and the longest are 12.5) and hands them to the fragment stage as `flat`
-  varyings; a pixel only blends the two layers it lies between. The third pattern varies across the ribbon, but
+  layers each quad of a ribbon can reach, from the layer its near end lies in, and hands them to the fragment
+  stage as `flat` varyings; a pixel only blends the two layers it lies between. All six corners of a quad work
+  out the same tables, so it does not matter which corner a triangle takes its flat values from. The longest
+  quad, the last, is 0.19 of the streamer, and five layers of the broad pattern and seven of the billow cover a
+  quad of a streamer up to 70 and 65 major semi-axes long; the longest streamers are 57, at a trail-length
+  setting of 10. (Tables taken from the root instead covered 13 semi-axes, and a long trail's far end worked its
+  noise out in full.) The third pattern varies across the ribbon, but
   its third coordinate is the streamer's own number, so the vertex stage hashes its two layers and a pixel does
   the rest (`sfNoiseBetween`). A pixel past the tables works its noise out in full, as before. Twelve hashes a
   pixel are left of the 42. The values are the same function of the same numbers; what can differ is the last
@@ -266,7 +270,9 @@ plus 101 times its number (`PlasmaLookSolver.SparkCopySeed`), so the sparks of e
   sheds three pieces.
 - The streak runs from where the spark is to where it was 3 phase units earlier, so it is a dot when it leaves
   and stretches as it picks up speed. It is never thinner than about a pixel (the draw is given the size of a
-  pixel) and fades out within 1.5 body radii of the camera.
+  pixel) and fades out within 1.5 body radii of the camera. The spark-length setting scales those 3 phase units
+  and the shortest streak (0 draws dots), and the spark-size setting its width; the spark-brightness setting
+  scales both colours below (0 skips the draw).
 - Its own fragment stage draws a comet: a rounded head as wide as the streak, the shock colour pushed most of the
   way to white, and a tail that narrows and fades in the ember colour (the wake colour, more saturated). Both are
   scaled to 7 times the luminance of the wake colour, so the head clips to white and blooms.
@@ -311,9 +317,9 @@ file includes a sibling by its bare name. Every file with an include needs
 | --- | --- | --- |
 | 0 | `mat4 uModelToClip` | Mesh frame to clip space (row-vector C# matrix uploaded as is) |
 | 64 | `vec4 uCamPhase` | xyz camera position in the mesh frame (m); w animation phase |
-| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w wake length as drawn (wake, sparks; the sparks do not use it), length of the longest streamers as drawn (streamers) or 0 (sheath), m |
-| 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), 0. Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m). Sparks: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0 to 1). Streamers: major semi-axis of the wake column (m), half-width of a streamer at its root (m), height of the root above the surface (0.3 half-widths, m), gathering strength (0 to 1) |
-| 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits. In the streamer draw both radiances are already scaled by the streamers' thickness (2) and the hull's is 0. In the wake draw, which has no hull to light, the hull colour's place holds where the wake starts: bits 0-9 and 10-19 the slope along the major and the minor axis (511 is level, one step 4/511), bits 20-31 how far upstream of the wake station the plane crosses the flow axis, in major semi-axes (one step 8/4095) |
+| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w wake length as drawn (wake, m), length of the longest streamers as drawn (streamers, m), the spark-length setting (sparks, 0 to 10) or 0 (sheath) |
+| 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), 0. Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m). Sparks: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0 to 10: the chance per emitter and period at a heating of 1, capped at 1 per emitter in the shader). Streamers: major semi-axis of the wake column (m), half-width of a streamer at its root (m), height of the root above the surface (0.3 half-widths, m), gathering strength (0 to 1) |
+| 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits. In the wake and streamer draws both radiances are scaled by the trail-brightness setting, in the streamer draw also by the streamers' thickness (2), and the hull's is 0. In the spark draw both are scaled by the spark-brightness setting, and the hull colour's place holds the spark-size setting (0 to 10) as the bits of a float. In the wake draw, which has no hull to light, the hull colour's place holds where the wake starts: bits 0-9 and 10-19 the slope along the major and the minor axis (511 is level, one step 4/511), bits 20-31 how far upstream of the wake station the plane crosses the flow axis, in major semi-axes (one step 8/4095) |
 
 - The **mesh frame** is the vehicle assembly frame translated so the plasma mesh's bounds centre is the origin.
 - **Radiance** values are linear scene-referred RGB with the intensity folded in. `PlasmaPacking.PackRadiance`
@@ -518,18 +524,21 @@ Turns an `EntryState`, the body footprint and the user's look settings into the 
 
 | Output | Rule |
 | --- | --- |
-| Shock radiance | `tint · 12·B^1.2 · intensity` (0.76 at B 0.1, 4.2 at B 0.42, 9.2 at B 0.8) |
+| Shock radiance | `tint · 12·B^1.2 · intensity` (0.76 at B 0.1, 4.2 at B 0.42, 9.2 at B 0.8), at the colour-saturation setting (below) |
 | Wake radiance | `mix(tint, afterglow, 0.55·mix(0.25, 1, dense)) · 16·B^1.2 · intensity`, with `dense = saturate((log10 ρ + 5.5)/2)` as for the streak contrast: the afterglow needs collisions, so in thin air the wake keeps the shock layer's colour (one pink family at 85 to 100 km, as recorded) and takes its own as the air thickens. The afterglow tint is the composition's low-excitation colour (air: NO+O orange; CO2: blue; N2+CH4: CN red-violet; H2: Balmer pink) plus an orange soot term that grows with wall temperature |
 | Hull radiance | Blackbody colour of `T_w` times its luminance in scene units (`6·exp(25924·(1/2042 − 1/T_w))`, 1 unit ≈ 10⁵ cd/m²), compressed above 1 by `1 + 1.5·log10`, times the hull-glow setting. About 0.06 at 1500 K, 1 at 1800 K, 3.4 at 2400 K |
 | Standoff | `max(2.5·Δ + 3λ, 0.07·R_ref)`, capped at `0.6·R_ref` (the physical layer is too thin to read at game camera distances) |
 | Wake column | The bounding ellipse of the cross-section seen along the flow, shrunk by the wake scale (below) |
 | Wake length | `R_major · (6 + 34·B) · (1 + 0.8·saturate((V − 9000)/5000)) · trail setting`, with `R_major` the wake column's major semi-axis: the length drawn |
 | Streamer length | `sqrt(R_major · R_minor) · (1.6 + 3.6·B) · trail setting`: the longest streamers; a long hull flying broadside is not given streamers as long as it is wide |
-| Streak contrast | `mix(0.45, 0.9, saturate((log10 ρ + 5.5)/2)) · (1 − 0.7·rarefaction)` |
+| Streak contrast | `c = mix(0.45, 0.9, saturate((log10 ρ + 5.5)/2)) · (1 − 0.7·rarefaction)`, then by the streakiness setting `s` (0 to 2): `c·s` up to 1, `c + (1 − c)·(s − 1)` above (`Streaky`): 0 an even glow, 2 full contrast |
 | Raggedness | `mix(0.45, 0.25, rarefaction)` |
 | Trail cut | `1 − min(trail setting, 1)`: the share of the wake's and the streamers' length that is cut off. The look is laid out over the length at a setting of 1 (2) |
 | Spark rate | `smoothstep(700 K, 1800 K, T_w) · smoothstep(0, 3 kPa, ρV²/2) · (1 − smoothstep(0.1, 0.5, rarefaction)) · debris setting`, clamped to 0..10 (at most 1 at the default setting of 1), times `smoothstep(0.004, 0.1, B)`: 0 while no plasma is drawn (sparks take the shock and wake colours) and coming in with it. Every edge is an estimate. The slots drawn are the quality's spark count times the debris setting above 1 (`SparkSlots`), at most 4 times 256 |
-| Scroll rate | `6 + 42·smoothstep(0.05, 0.25, B) + 48·B` radii per second: calm at onset (9 at B 0.06), turbulent once the glow is established (61 at B 0.27, 78 at B 0.63). It sets the pace of all motion (2) |
+| Scroll rate | `6 + 42·smoothstep(0.05, 0.25, B) + 48·B` radii per second: calm at onset (9 at B 0.06), turbulent once the glow is established (61 at B 0.27, 78 at B 0.63), times the flow-speed setting (0 to 4). It sets the pace of all motion (2) |
+| Colour saturation | The shock and wake radiance, and the colour of the lights, at the same luminance (Rec. 709, the shaders' `SF_LUMA`) with the saturation scaled by the setting (0 to 3; `Saturated`): 0 grey, 1 the gas's own colour exactly. The lights keep the brightness of the gas's own colour |
+| Light | `LightGain · peak(shock radiance) · light-strength setting` (0 to 10), the gas's own, before saturation |
+| Advanced look multipliers | Trail brightness (wake and streamer draws), spark brightness, spark length, spark size: 0 to 10, applied in `PlasmaPushBuilder` and the spark shader. Shock layer: the drawn standoff is the standoff times 0.5 to 2 (`DrawnStandoff`); the shells are the hull pushed out along its normals, and thicker than 2 they fold over at its edges (spikes, seen in the game from 2.5 on). Every one is 1 for the calibrated look, and at 1 the frame is bit for bit what it was without them |
 | Visible | B > 0.004 or hull radiance above 0.01 |
 
 Body size comes from the frontal area `A` (exposed projected area facing the flow), not from the span:
@@ -691,6 +700,28 @@ The four look values go up to 10, more than any look they were tuned for: at an 
 white, at a trail length of 10 the launcher's wake runs 3 km. Nothing checks that such values look like anything
 real; they are there for whoever wants them.
 
+Nine more, the *advanced look*, are each 1 for the calibrated look, and at 1 they change nothing, to the bit
+(`LookSettings`, 4.4 for what each does; the window's "Reset advanced look" and `skyfawkes.settings
+resetAdvancedLook=true` put all nine back):
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| Colour saturation | 1.0 | 0 (grey) to 3 |
+| Trail brightness | 1.0 | 0 to 10 (0 leaves the shock layer and the hull) |
+| Shock layer | 1.0 | 0.5 to 2, the drawn thickness of the shock layer |
+| Streakiness | 1.0 | 0 (an even glow) to 2 (full contrast) |
+| Flow speed | 1.0 | 0 (still) to 4 |
+| Light strength | 1.0 | 0 to 10 |
+| Spark brightness | 1.0 | 0 to 10 (0 draws no sparks) |
+| Spark length | 1.0 | 0 (dots) to 10 |
+| Spark size | 1.0 | 0 to 10 (never thinner than about a pixel) |
+
+`skyfawkes.settings` takes and echoes each by its camel-case name (`saturation`, `trailBrightness`,
+`shockThickness`, `streakiness`, `flowSpeed`, `lightStrength`, `sparkBrightness`, `sparkLength`, `sparkSize`).
+`skyfawkes.state` reports what they act on for the controlled vehicle: `shockColor` and `wakeColor` (the
+radiance's colour, brightest channel 1), `trailRadiance`, `drawnStandoff`, `streakContrast`, `scrollRate` and
+`lightIntensity` (0 without Cast light).
+
 ### 5.4 UI
 
 - A submenu in the Mods menu of the game's menu bar: Mods > Sky Fawkes, holding "Enabled", ticked while the
@@ -719,6 +750,9 @@ real; they are there for whoever wants them.
     the star system that have an atmosphere, in the system's order; a fault (no such body, no atmosphere) is shown
     in red under it. `skyfawkes.state` reports `diagnosticsOpen`, whether the section was open when the window
     was last drawn.
+  - "Advanced look", a section that starts closed between the look values and the preview, holds the nine
+    settings of 5.3 as drag fields like the look values, each with a tooltip, and "Reset advanced look", greyed
+    out while all nine are 1. `skyfawkes.state` reports `advancedLookOpen`.
 
 ### 5.5 Loader contract
 
@@ -778,7 +812,8 @@ sections 2, 4, 6 and R1 to R8.
   one vertex's value and cannot overshoot.
 - **Level of detail**: the sheath is skipped below about 3 pixels of projected radius (the wake still draws);
   layer and tube counts fall with projected size. The sparks are skipped when the hull spans less than about 24
-  pixels (twice the projected radius), when the spark rate is 0, or when the mesh has no emitters; otherwise the
+  pixels (twice the projected radius), when the spark rate or the spark-brightness setting is 0, or when the mesh
+  has no emitters; otherwise the
   instance count is the vehicle's slot count (4.4), at most the emitter count times four, drawn as one draw per
   emitter count's worth (2, Sparks). The streamers are skipped when the hull
   spans less than 12 pixels; from 120 pixels on the count is the quality's streamer count, capped by the root
@@ -1401,6 +1436,41 @@ Seen in those pictures and not yet acted on:
   An unknown body is refused with the list, and `""` gives each vehicle its own again. On the same build all
   fourteen scenarios pass, `mods-menu` among them, and `hook-cost` gave the frame hook 0.0039 ms idle and 0.011
   glowing, 0 bytes.
+- **The streamers' noise tables for each quad** (2, "Where the noise is worked out"; `low` profile, the launcher
+  held at 60 km and 7 km/s on the night side and paused). Tables taken from the root covered 13 major semi-axes
+  of streamer; at a trail length of 10 the launcher's longest streamer is 268 m, 24 semi-axes of 11 m, so its far
+  half worked its noise out in full. Full-size pictures against the tables from the root: with eight layers of
+  each pattern for each quad, at 1920 x 1080, 0 of 2.07 million pixels differ at a trail length of 1 and 6, by
+  1/255, at 10; with the five and seven kept, at 5120 x 2104, 14 of 10.8 million differ by 1/255 at 1 and 0 at
+  10. Two pictures of the same shaders: 0. The frame time
+  did not move: at a trail length of 10, in a view from 25 hull radii with the whole trail on screen, -0.008 ms
+  (the effect costs 0.21 ms in that view); from 2 radii, at 1 and at 10, +0.004 and +0.010 to +0.017 ms, and
+  -0.015 with the two shader sets swapped, where two runs of the same shaders gave -0.002. Eight layers of each
+  pattern for each quad gave +0.02 ms at 1 and were cut to five and seven. Kept because the tables now cover
+  every trail the settings allow, not for speed.
+- **The advanced look settings** (4.4, 5.3; `low` profile, the launcher held at 60 km and 7 km/s on the night
+  side and paused). `advanced-look.json` (161 steps) sets each low and high: saturation 0 gives a grey shock and
+  wake colour ([1, 1, 1]) at the same light, 3 a deeper one ([1, 0, 0.09] against [1, 0.23, 0.33]); trail
+  brightness 0 and 3 give a trail radiance of 0 and 3 times 9.66 with the shock layer unchanged; the shock layer
+  at 0.5 and 2 draws a standoff of 0.57 and 2.27 m for 1.13; streakiness 0 and 2 give a contrast of 0 and 1 for
+  0.90; light strength 0 and 5 give a light of 0 and 5 times 7.25; spark brightness 0 draws no sparks, and
+  brighter, longer and wider sparks and dots are drawn from as many slots; flow speed 0 and 4 give a scroll rate
+  of 0 and 4 times 79.5 radii a second. After "Reset advanced look" every value of the state is what it was
+  before, to the last digit. At the calibrated values the frame is the same, pixel for pixel, as before the
+  settings (0 of 2.07 million pixels differ). The shock layer was first allowed up to 4: from 2.5 on its
+  shells, pushed out along the hull's normals, fold over at the boosters' edges into spikes and flat panels, so
+  it stops at 2. In the window (`settings-fields.json`, now 175 steps) Advanced look opens, 0.5 typed into colour
+  saturation and 2 into spark size give 0.5 and 2, and "Reset advanced look" puts both back to 1 and leaves the
+  debris value as it was. On the same build all fifteen scenarios pass (`advanced-look` new among them), and
+  `hook-cost` gave the frame hook 0.0096 ms idle and 0.019 glowing, 0 bytes.
+- **The harness's pointer and a resting mouse.** With the game window focused and the real cursor resting
+  anywhere, `settings-fields` and `mods-menu` failed at nearly every pointer step: the game's ImGui backend sends
+  the real cursor's position every frame while its window is focused and it has not seen the cursor come in
+  (`KSA.ImGuiBackendGlfwImpl`), so each move of `ui.pointer` held for one frame. A bigger or narrower window did
+  not help (resizing under a resting cursor sends no enter). `ui.pointer` now tells the backend the cursor is
+  in (BRIDGE.md, "Menus and windows without a mouse"), and both scenarios passed in fresh games with the cursor
+  resting as before (175 and 104 steps). This is most likely why `mods-menu` failed in half its runs on an
+  earlier build (below, 9.2).
 - **Tried and left out, because the frame time did not move**: sharing the third lattice coordinate's hashes
   between the two noise lookups of a streamer that use the same one (0.00 ms); fragment stages built for each
   draw, without the branches of the others (0.03 to 0.05 ms, for one more asset a draw); leaving the scene
@@ -1424,7 +1494,8 @@ Seen in those pictures and not yet acted on:
 - How the motion looks under time warp, from 2x to the cap at 10x, where the sparks' flicker is faster than the
   frames, was not looked at, on screen or on video: only the clock's rate was measured (9.1). A simulation that
   falls behind the speed it is set to, which slows the motion with it, was not seen: the launcher kept up at
-  1000x. Why `mods-menu` failed in half its runs on that build is not known (9.1).
+  1000x. Why `mods-menu` failed in half its runs on that build was not established then; a resting cursor with
+  the game focused (9.1, the harness's pointer) does exactly that, and `ui.pointer` no longer lets it.
 - The look values above the old maximums (intensity and trail length above 3, hull glow and debris above 2) were
   looked at in still pictures of the launcher only. What four spark draws of up to 256 instances each cost the
   frame was not measured, nor what a trail of 10 looks like behind a large craft. The preview's speed and density

@@ -2,11 +2,50 @@ using System.Numerics;
 
 namespace SkyFawkes.Physics;
 
-/// <summary>The user's look settings (DESIGN 5.3): intensity 0..3, trail length 0..3, hull glow 0..2, debris
-/// streaks 0..2 (1 when not given).</summary>
-public readonly record struct LookSettings(float Intensity, float TrailLength, float HullGlow, float Debris = 1f)
+/// <summary>
+/// The user's look settings (DESIGN 5.3), each 1 for the calibrated look and 1 when not given: intensity, trail
+/// length, hull glow and debris streaks 0..10; then the advanced ones, colour saturation 0..3, trail brightness
+/// 0..10, shock layer thickness 0.5..2, streakiness 0..2, flow speed 0..4, light strength 0..10, and spark brightness,
+/// length and size 0..10. <see cref="PlasmaLookSolver.Solve"/> holds each to its range.
+/// </summary>
+public readonly record struct LookSettings(
+    float Intensity,
+    float TrailLength,
+    float HullGlow,
+    float Debris = 1f,
+    float Saturation = 1f,
+    float TrailBrightness = 1f,
+    float ShockThickness = 1f,
+    float Streakiness = 1f,
+    float FlowSpeed = 1f,
+    float LightStrength = 1f,
+    float SparkBrightness = 1f,
+    float SparkLength = 1f,
+    float SparkSize = 1f)
 {
-    /// <summary>All four at 1.</summary>
+    /// <summary>The most a plain multiplier among them can be: intensity, trail length, hull glow, debris, trail
+    /// brightness, light strength and the three spark settings.</summary>
+    public const float MaxMultiplier = 10f;
+
+    /// <summary>0 is white at the same luminance, 1 the gas's own colour, above 1 more vivid than that.</summary>
+    public const float MaxSaturation = 3f;
+
+    /// <summary>The shock layer's standoff is never drawn thinner than half or thicker than twice the calibrated
+    /// one. Thinner, its inner shells would sink into the hull; thicker, the shells, pushed out along the hull's
+    /// normals, fold over themselves at its edges and corners and show as spikes and flat panels (seen in the game on
+    /// the launcher from 2.5 on).</summary>
+    public const float MinShockThickness = 0.5f;
+
+    public const float MaxShockThickness = 2f;
+
+    /// <summary>0 is an even glow, 1 the streak contrast of the air, 2 full contrast in any air.</summary>
+    public const float MaxStreakiness = 2f;
+
+    /// <summary>The streaming speed of the gas, and so the pace of every motion of the effect, at most four times
+    /// the calibrated one.</summary>
+    public const float MaxFlowSpeed = 4f;
+
+    /// <summary>All at 1.</summary>
     public static LookSettings Default => new(1f, 1f, 1f, 1f);
 }
 

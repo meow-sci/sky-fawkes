@@ -1,4 +1,5 @@
 using SkyFawkes.CoreChecks;
+using SkyFawkes.Physics;
 using SkyFawkes.Settings;
 
 namespace SkyFawkes.Checks;
@@ -15,6 +16,7 @@ public static class SettingsChecks
         {
             checks.Group("settings: defaults", () => Defaults(checks));
             checks.Group("settings: validation", () => Validation(checks));
+            checks.Group("settings: advanced look", () => AdvancedLook(checks, root));
             checks.Group("settings: round trip", () => RoundTrip(checks, root));
             checks.Group("settings: missing and partial files", () => PartialFiles(checks, root));
             checks.Group("settings: corrupt files", () => CorruptFiles(checks, root));
@@ -124,6 +126,82 @@ public static class SettingsChecks
         checks.Check(gas.GasBody == "Mars" && blank.GasBody is null, "the gas body is trimmed, and a blank one means each vehicle's own");
         checks.Check(gas.Clone().GasBody == "Mars", "the gas body is copied with the rest");
         checks.Check(!SettingsFile.Serialize(gas).Contains("Mars", StringComparison.Ordinal), "the gas body is never written to disk");
+    }
+
+    private static void AdvancedLook(CheckRunner checks, string root)
+    {
+        var s = new SkyFawkesSettings();
+        checks.Check(s.Saturation == 1f && s.TrailBrightness == 1f && s.ShockThickness == 1f && s.Streakiness == 1f && s.FlowSpeed == 1f
+                     && s.LightStrength == 1f && s.SparkBrightness == 1f && s.SparkLength == 1f && s.SparkSize == 1f && s.AdvancedLookIsDefault,
+            "every advanced look setting defaults to 1, the calibrated look");
+        checks.Check(s.Look == LookSettings.Default, "at the defaults the look the solver gets is LookSettings.Default");
+
+        var high = new SkyFawkesSettings
+        {
+            Saturation = 5f, TrailBrightness = 12f, ShockThickness = 9f, Streakiness = 3f, FlowSpeed = 7f,
+            LightStrength = 11f, SparkBrightness = 40f, SparkLength = 10.5f, SparkSize = 100f,
+        };
+        high.Validate();
+        checks.Check(high.Saturation == 3f && high.TrailBrightness == 10f && high.ShockThickness == 2f && high.Streakiness == 2f
+                     && high.FlowSpeed == 4f && high.LightStrength == 10f && high.SparkBrightness == 10f && high.SparkLength == 10f
+                     && high.SparkSize == 10f,
+            "the maximums: saturation 3, shock thickness 2, streakiness 2, flow speed 4, the rest 10");
+        var low = new SkyFawkesSettings
+        {
+            Saturation = -1f, TrailBrightness = -1f, ShockThickness = 0.1f, Streakiness = -1f, FlowSpeed = -2f,
+            LightStrength = -1f, SparkBrightness = -1f, SparkLength = -1f, SparkSize = -1f,
+        };
+        low.Validate();
+        checks.Check(low.Saturation == 0f && low.TrailBrightness == 0f && low.ShockThickness == 0.5f && low.Streakiness == 0f
+                     && low.FlowSpeed == 0f && low.LightStrength == 0f && low.SparkBrightness == 0f && low.SparkLength == 0f && low.SparkSize == 0f,
+            "the minimums: shock thickness 0.5, the rest 0");
+        var bad = new SkyFawkesSettings
+        {
+            Saturation = float.NaN, TrailBrightness = float.PositiveInfinity, ShockThickness = float.NaN, Streakiness = float.NegativeInfinity,
+            FlowSpeed = float.NaN, LightStrength = float.NaN, SparkBrightness = float.NaN, SparkLength = float.NaN, SparkSize = float.NaN,
+        };
+        bad.Validate();
+        checks.Check(bad.AdvancedLookIsDefault, "non-finite advanced look values fall back to 1");
+
+        var look = new SkyFawkesSettings
+        {
+            Intensity = 2f, Saturation = 0.5f, TrailBrightness = 2f, ShockThickness = 1.5f, Streakiness = 1.75f, FlowSpeed = 0.25f,
+            LightStrength = 3f, SparkBrightness = 4f, SparkLength = 5f, SparkSize = 6f,
+        };
+        checks.Check(look.Look == new LookSettings(2f, 1f, 1f, 1f, 0.5f, 2f, 1.5f, 1.75f, 0.25f, 3f, 4f, 5f, 6f),
+            "each setting goes to its own place in the look the solver gets");
+        checks.Check(!look.AdvancedLookIsDefault, "a changed advanced look is not the default");
+
+        string path = Path.Combine(root, "advanced", SettingsFile.FileName);
+        SettingsFile.Save(look, path);
+        SkyFawkesSettings loaded = SettingsFile.Load(path, out _);
+        checks.Check(loaded.PersistedEquals(look) && loaded.Look == look.Look, "the advanced look is saved and loaded exactly");
+        foreach (Action<SkyFawkesSettings> change in new Action<SkyFawkesSettings>[]
+                 {
+                     x => x.Saturation = 2f, x => x.TrailBrightness = 2f, x => x.ShockThickness = 2f, x => x.Streakiness = 2f,
+                     x => x.FlowSpeed = 2f, x => x.LightStrength = 2f, x => x.SparkBrightness = 2f, x => x.SparkLength = 2f,
+                     x => x.SparkSize = 2f,
+                 })
+        {
+            var changed = new SkyFawkesSettings();
+            change(changed);
+            var copied = new SkyFawkesSettings();
+            copied.CopyFrom(changed);
+            checks.Check(!changed.PersistedEquals(new SkyFawkesSettings()) && copied.PersistedEquals(changed) && !changed.AdvancedLookIsDefault,
+                "each advanced look setting is compared, copied and counted as a change");
+        }
+
+        string older = Path.Combine(root, "advanced", "older.json");
+        File.WriteAllText(older, "{ \"Intensity\": 2.5, \"Debris\": 3 }");
+        SkyFawkesSettings fromOlder = SettingsFile.Load(older, out string? notice);
+        checks.Check(notice is null && fromOlder.Intensity == 2.5f && fromOlder.AdvancedLookIsDefault,
+            "a settings file from before the advanced look loads with it at the calibrated look");
+
+        look.ResetAdvancedLook();
+        checks.Check(look.AdvancedLookIsDefault && look.Intensity == 2f, "resetting the advanced look leaves the other settings as they are");
+        var all = new SkyFawkesSettings { Saturation = 0f, SparkSize = 3f };
+        all.ResetToDefaults();
+        checks.Check(all.AdvancedLookIsDefault, "reset to defaults resets the advanced look too");
     }
 
     private static void RoundTrip(CheckRunner checks, string root)

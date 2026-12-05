@@ -342,7 +342,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             StreamerCount = gpuMesh is not null ? quality.StreamerCount : 0,
             Seed = effect.Seed,
         };
-        var look = new LookSettings(_settings.Intensity, _settings.TrailLength, _settings.HullGlow, _settings.Debris);
+        LookSettings look = _settings.Look;
         PlasmaLook result = PlasmaLookSolver.Solve(in state, entry.Model, in footprint, in stream, effect.WallTemperature, in look, ref frame);
         effect.AdvancePhase(result.ScrollRate, animationDt);
 
@@ -379,7 +379,13 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.ShockTemperature = state.ShockTemperature;
             _diagnostics.Brightness = state.Brightness;
             _diagnostics.Standoff = state.Standoff;
-            _diagnostics.DrawnStandoff = frame.Standoff;
+            _diagnostics.DrawnStandoff = PlasmaPushBuilder.DrawnStandoff(in frame);
+            _diagnostics.ScrollRate = result.ScrollRate;
+            _diagnostics.LightIntensity = _settings.CastLight ? result.LightIntensity : 0f;
+            _diagnostics.StreakContrast = frame.StreakContrast;
+            _diagnostics.ShockColor = ColorOf(frame.ShockRadiance);
+            _diagnostics.WakeColor = ColorOf(frame.WakeRadiance);
+            _diagnostics.TrailRadiance = Peak(frame.WakeRadiance) * PlasmaPushBuilder.TrailBrightness(in frame);
             _diagnostics.Gather = frame.Gather;
             _diagnostics.WakeMajor = frame.WakeMajor;
             _diagnostics.WakeMinor = frame.WakeMinor;
@@ -399,7 +405,7 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.StreamerWalled = gpuMesh is not null ? effect.StreamerWalled : 0;
             _diagnostics.SparkRate = frame.SparkRate;
             // Instances submitted; a view draws fewer or none when the vehicle is small on screen.
-            _diagnostics.Sparks = submitted && frame.SparkRate > 0f && gpuMesh is not null
+            _diagnostics.Sparks = submitted && frame.SparkRate > 0f && frame.SparkBrightness > 0f && gpuMesh is not null
                 ? PlasmaLookSolver.SparkInstances(frame.SparkCount, gpuMesh.EmitterCount)
                 : 0;
             EndDiagnostics(effect);
@@ -484,6 +490,15 @@ internal sealed partial class ReentryRuntime : IDisposable
         return effect.BoxMesh;
     }
 
+    /// <summary>A radiance's colour: divided by its largest channel, black when it is black.</summary>
+    private static Vector3 ColorOf(Vector3 radiance)
+    {
+        float peak = Peak(radiance);
+        return peak > 0f && float.IsFinite(peak) ? radiance / peak : Vector3.Zero;
+    }
+
+    private static float Peak(Vector3 v) => MathF.Max(v.X, MathF.Max(v.Y, v.Z));
+
     private static bool IsFinite(in PlasmaDrawItem item)
     {
         ref readonly PlasmaFrameParams f = ref item.Frame;
@@ -496,7 +511,8 @@ internal sealed partial class ReentryRuntime : IDisposable
             + f.ShockRadiance.X + f.ShockRadiance.Y + f.ShockRadiance.Z
             + f.WakeRadiance.X + f.WakeRadiance.Y + f.WakeRadiance.Z
             + f.HullRadiance.X + f.HullRadiance.Y + f.HullRadiance.Z
-            + f.Raggedness + f.StreakContrast + f.TrailCut + f.SparkRate + f.StreamerLength;
+            + f.Raggedness + f.StreakContrast + f.TrailCut + f.SparkRate + f.StreamerLength
+            + f.TrailBrightness + f.ShockThickness + f.SparkBrightness + f.SparkLength + f.SparkSize;
         // A sum of finite floats can overflow only for absurd magnitudes, which are rejected as well.
         return float.IsFinite(sum) && item.BoundRadius > 0f;
     }

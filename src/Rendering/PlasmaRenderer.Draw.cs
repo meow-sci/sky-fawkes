@@ -219,7 +219,7 @@ internal sealed unsafe partial class PlasmaRenderer
             int emitters = mesh is not null ? item.Mesh!.EmitterCount : 0;
             bool wantSheath = mesh is not null && mesh.IndexCount > 0 && frame.SheathLayers >= 2;
             bool wantWake = frame.WakeTubes >= 1 && frame.WakeLength > 0f;
-            bool wantSparks = emitters > 0 && frame.SparkCount > 0 && frame.SparkRate > 0f;
+            bool wantSparks = emitters > 0 && frame.SparkCount > 0 && frame.SparkRate > 0f && frame.SparkBrightness > 0f;
             int roots = mesh is not null ? item.Mesh!.StreamerCount : 0;
             bool wantStreamers = roots > 0 && frame.StreamerCount > 0 && frame.StreamerLength > 0f && item.Mesh!.StreamerSpacing > 0f;
             if (!wantSheath && !wantWake && !wantSparks && !wantStreamers)

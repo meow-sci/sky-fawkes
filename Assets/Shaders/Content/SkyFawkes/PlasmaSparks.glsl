@@ -11,18 +11,22 @@
 //   uModelToClip   mesh frame -> clip space
 //   uCamPhase      xyz camera position (mesh frame, m); w animation phase, the only clock here (one unit is one
 //                  body radius of streak travel)
-//   uFlowTrail     xyz downstream flow direction (unit); w wake length (m, unused here)
+//   uFlowTrail     xyz downstream flow direction (unit); w the spark-length setting, 0..10: how far back along
+//                  its path a spark's tail reaches, over SF_SPARK_BLUR (1 is the calibrated look)
 //   uBody          x reference (body) radius R (m)   y size of one pixel at clip w = 1 (m)
-//                  z shock standoff (m)              w spark rate 0..1: the share of lives that happen
-//   uPacked        x shock-layer radiance (the hot head)   y wake radiance (the tail)   w tuning bits (the seed)
+//                  z shock standoff (m)              w spark rate 0..10: a life happens with a chance of this
+//                                                      times the square of the emitter's heating, capped at 1
+//   uPacked        x shock-layer radiance (the hot head)   y wake radiance (the tail), both already scaled by the
+//                  spark-brightness setting   z the spark-size setting, 0..10, as the bits of a float (1 is the
+//                  calibrated width)   w tuning bits (the seed)
 //
 // Draw SF_SPARK_VERTEX_COUNT vertices per instance, one instance per emitter. The four vertex attributes are the
 // sheath's, bound at instance rate: each instance reads one emitter, a copy of a hull vertex appended after the
 // mesh's own vertices. The instance index (which includes the draw's firstInstance) is used only as a random seed.
 //
 // Each instance is a slot with its own period and offset. Every period a new life starts; it happens only if a
-// random number is below the spark rate times the local heating of the emitter, so sparks leave windward, exposed
-// and sharp places. A living spark starts at the emitter, lifted by the shock standoff, is caught by the flow and
+// random number is below the spark rate times the square of the local heating of the emitter, so sparks leave
+// windward, exposed and sharp places. A living spark starts at the emitter, lifted by the shock standoff, is caught by the flow and
 // swept downstream while it drifts out across the flow, flaring up and then dying away within a fraction of a
 // second. It is drawn as a comet: a white-hot head with a short ember-coloured tail, longer the faster it goes.
 // On some lives two smaller pieces leave the same place at the same moment in other directions: a shower. A few
@@ -83,6 +87,7 @@ const float SF_SPARK_SIZE_MIN = 0.5;
 const float SF_SPARK_SIZE_MAX = 2.0;
 const float SF_SPARK_NEAR_FADE = 1.5;       // radii: sparks closer to the camera than this fade out ...
 const float SF_SPARK_NEAR_GONE = 0.3;       // ... and are gone at this many radii
+const float SF_SPARK_MAX_SETTING = 10.0;    // the spark-length and spark-size settings are 0..this
 
 // Brightness.
 const float SF_SPARK_FADE_IN = 0.03;        // share of the life spent flaring up
@@ -145,6 +150,15 @@ float sfSparkHeat(vec3 normal, vec3 flow, vec4 expPos, vec4 expNeg)
         * mix(SF_SPARK_HEAT_BLUNT, SF_SPARK_HEAT_SHARP, expPos.w);
     return clamp(heat, 0.0, 1.0);
 }
+
+// The spark-length and spark-size settings (1: the calibrated look), held to their range: a value that is not a
+// finite number gives 1.
+float sfSparkSetting(float value)
+{
+    return value >= 0.0 && value <= SF_SPARK_MAX_SETTING ? value : (value > SF_SPARK_MAX_SETTING ? SF_SPARK_MAX_SETTING : (value < 0.0 ? 0.0 : 1.0));
+}
+float sfSparkLengthSetting() { return sfSparkSetting(uFlowTrail.w); }
+float sfSparkSizeSetting()   { return sfSparkSetting(uintBitsToFloat(uPacked.z)); }
 
 // Where a spark is t phase units after it broke off (mesh frame, m).
 vec3 sfSparkPath(vec3 start, vec3 flow, vec3 drift, float radius, float speed, float spread, float t)
@@ -223,16 +237,18 @@ SfSparkResult sfSparkVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expNeg
     vec3 drift = normal - flow * dot(normal, flow) + (e1 * cos(angle) + e2 * sin(angle)) * SF_SPARK_SIDEWAYS;
     drift /= max(length(drift), SF_SPARK_EPSILON);
 
-    // Head where the spark is now, tail where it was a moment ago.
+    // Head where the spark is now, tail where it was a moment ago (the spark-length setting sets how long ago).
+    float lengthSetting = sfSparkLengthSetting();
     vec3 start = position + normal * uBody.z;
     vec3 head = sfSparkPath(start, flow, drift, radius, speed, spread, age);
-    vec3 tail = sfSparkPath(start, flow, drift, radius, speed, spread, max(age - SF_SPARK_BLUR, 0.0));
+    vec3 tail = sfSparkPath(start, flow, drift, radius, speed, spread, max(age - SF_SPARK_BLUR * lengthSetting, 0.0));
     vec3 axis = head - tail;
     float streak = length(axis);
     vec3 dir = streak > SF_SPARK_EPSILON ? axis / streak : flow;
 
     // A ribbon facing the camera; seen end-on, any direction across the streak will do. It is never thinner than
-    // a pixel or so, and then no shorter than it is wide.
+    // a pixel or so, and then no shorter than it is wide. The spark-size setting scales its width, the spark-length
+    // setting the shortest it is drawn.
     vec3 toCamera = uCamPhase.xyz - head;
     float camDistance = length(toCamera);
     vec3 side = cross(dir, toCamera);
@@ -241,8 +257,8 @@ SfSparkResult sfSparkVertex(vec3 position, vec3 normal, vec4 expPos, vec4 expNeg
     side = sideLength > SF_SPARK_EPSILON * max(camDistance, SF_SPARK_MIN_RADIUS) ? side / sideLength
         : normalize(cross(dir, helper));
     float pixel = max((uModelToClip * vec4(head, 1.0)).w, 0.0) * max(uBody.y, 0.0);
-    float halfWidth = max(SF_SPARK_WIDTH * size * radius, SF_SPARK_MIN_PIXELS * pixel);
-    tail = head - dir * max(streak, max(SF_SPARK_MIN_LENGTH * radius, 3.0 * halfWidth));
+    float halfWidth = max(SF_SPARK_WIDTH * size * sfSparkSizeSetting() * radius, SF_SPARK_MIN_PIXELS * pixel);
+    tail = head - dir * max(streak, max(SF_SPARK_MIN_LENGTH * lengthSetting * radius, 3.0 * halfWidth));
 
     // Two triangles: (0,0) (1,0) (0,1) and (0,1) (1,0) (1,1) in (across, along).
     int du = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;

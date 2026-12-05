@@ -20,6 +20,7 @@ internal sealed partial class ReentryRuntime
 
     private bool _windowVisible;
     private bool _diagnosticsOpen;
+    private bool _advancedLookOpen;
 
     /// <summary>What the controlled vehicle saw this frame, for the diagnostics section. Plain values and references
     /// to existing strings only: filling it never allocates.</summary>
@@ -47,6 +48,12 @@ internal sealed partial class ReentryRuntime
         public double WallTemperature;
         public double Standoff;
         public double DrawnStandoff;
+        public double ScrollRate;
+        public double LightIntensity;
+        public double StreakContrast;
+        public System.Numerics.Vector3 ShockColor;
+        public System.Numerics.Vector3 WakeColor;
+        public double TrailRadiance;
         public double Gather;
         public double WakeMajor;
         public double WakeMinor;
@@ -266,6 +273,7 @@ internal sealed partial class ReentryRuntime
         try
         {
             DrawEffectSettings();
+            DrawAdvancedLook();
             DrawPreviewSettings();
             DrawDiagnostics();
         }
@@ -331,6 +339,81 @@ internal sealed partial class ReentryRuntime
         {
             ImGui.EndTable();
         }
+    }
+
+    /// <summary>The advanced look settings (DESIGN 5.3), collapsed until opened. Each is 1 for the calibrated look.</summary>
+    private void DrawAdvancedLook()
+    {
+        bool open = ImGui.CollapsingHeader("Advanced look");
+        _advancedLookOpen = open;
+        if (!open) return;
+        ImGui.TextDisabled("Each is 1 for the calibrated look.");
+        if (BeginSettingsTable("##advancedLook"))
+        {
+            try
+            {
+                float saturation = _settings.Saturation;
+                float trailBrightness = _settings.TrailBrightness;
+                float shockThickness = _settings.ShockThickness;
+                float streakiness = _settings.Streakiness;
+                float flowSpeed = _settings.FlowSpeed;
+                float lightStrength = _settings.LightStrength;
+                float sparkBrightness = _settings.SparkBrightness;
+                float sparkLength = _settings.SparkLength;
+                float sparkSize = _settings.SparkSize;
+                bool changed = false;
+
+                Row("Colour saturation", "Colour of the shock layer, the trail and the light: 0 is white at the same brightness, 1 the gas's own colour, up to 3 more vivid.");
+                changed |= RangeDrag("##Saturation", ref saturation, 0f, SkyFawkesSettings.MaxSaturation);
+
+                Row("Trail brightness", "Brightness of the wake and the streamers behind the vehicle against the glow at its front. 0 turns them off; up to 10.");
+                changed |= LookDrag("##TrailBrightness", ref trailBrightness, SkyFawkesSettings.MaxTrailBrightness);
+
+                Row("Shock layer", "How far the glowing shock layer stands off the hull: 0.5 hugs it, up to 2 is a thick halo.");
+                changed |= RangeDrag("##ShockThickness", ref shockThickness, SkyFawkesSettings.MinShockThickness, SkyFawkesSettings.MaxShockThickness);
+
+                Row("Streakiness", "0 is an even glow, 1 the streaks the air gives, 2 fully streaked, with dark gaps, in any air.");
+                changed |= RangeDrag("##Streakiness", ref streakiness, 0f, SkyFawkesSettings.MaxStreakiness);
+
+                Row("Flow speed", "How fast the gas streams past, and so the pace of every motion of the effect, debris streaks included. 0 stops it; up to 4.");
+                changed |= RangeDrag("##FlowSpeed", ref flowSpeed, 0f, SkyFawkesSettings.MaxFlowSpeed);
+
+                Row("Light strength", "How strongly the plasma lights the vehicle and its surroundings, with Cast light on. 0 to 10.");
+                changed |= LookDrag("##LightStrength", ref lightStrength, SkyFawkesSettings.MaxLightStrength);
+
+                Row("Spark brightness", "Brightness of the debris streaks. 0 hides them; up to 10.");
+                changed |= LookDrag("##SparkBrightness", ref sparkBrightness, SkyFawkesSettings.MaxSparkBrightness);
+
+                Row("Spark length", "Length of the debris streaks' tails. 0 makes them dots; up to 10.");
+                changed |= LookDrag("##SparkLength", ref sparkLength, SkyFawkesSettings.MaxSparkLength);
+
+                Row("Spark size", "Width of the debris streaks, never thinner than about a pixel. Up to 10.");
+                changed |= LookDrag("##SparkSize", ref sparkSize, SkyFawkesSettings.MaxSparkSize);
+
+                if (changed)
+                {
+                    _settings.Saturation = saturation;
+                    _settings.TrailBrightness = trailBrightness;
+                    _settings.ShockThickness = shockThickness;
+                    _settings.Streakiness = streakiness;
+                    _settings.FlowSpeed = flowSpeed;
+                    _settings.LightStrength = lightStrength;
+                    _settings.SparkBrightness = sparkBrightness;
+                    _settings.SparkLength = sparkLength;
+                    _settings.SparkSize = sparkSize;
+                    _settings.Validate();
+                }
+            }
+            finally
+            {
+                ImGui.EndTable();
+            }
+        }
+
+        ImGui.BeginDisabled(_settings.AdvancedLookIsDefault);
+        if (ImGui.Button("  Reset advanced look  ")) _settings.ResetAdvancedLook();
+        ImGui.EndDisabled();
+        ImGui.SetItemTooltip("Puts these back to the calibrated look; the settings above stay as they are.");
     }
 
     private void DrawPreviewSettings()
@@ -495,8 +578,11 @@ internal sealed partial class ReentryRuntime
 
     /// <summary>A look multiplier: drag it, or double-click (or Ctrl+click) it to type a value, 0 to
     /// <paramref name="max"/>.</summary>
-    private static bool LookDrag(string id, ref float value, float max) =>
-        ImGui.DragFloat(id, ref value, LookDragSpeed, 0f, max, "%.2f", ImGuiSliderFlags.AlwaysClamp);
+    private static bool LookDrag(string id, ref float value, float max) => RangeDrag(id, ref value, 0f, max);
+
+    /// <summary>A look value from <paramref name="min"/> to <paramref name="max"/>, dragged or typed.</summary>
+    private static bool RangeDrag(string id, ref float value, float min, float max) =>
+        ImGui.DragFloat(id, ref value, LookDragSpeed, min, max, "%.2f", ImGuiSliderFlags.AlwaysClamp);
 
     /// <summary>Change of a look multiplier per pixel dragged: 0 to 10 over a thousand pixels.</summary>
     private const float LookDragSpeed = 0.01f;

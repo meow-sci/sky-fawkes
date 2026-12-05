@@ -557,6 +557,72 @@ public static class PhysicsChecks
 
     // ---------------------------------------------------------------------------------------------------------
 
+    /// <summary>The advanced look settings (DESIGN 5.3): what each does to the frame, and that at 1 nothing moves.</summary>
+    private static void AdvancedLook(CheckRunner checks, FlowFootprint footprint, FreeStream stream, Vector3 pink)
+    {
+        EntryState state = State(0.5, pink);
+        (PlasmaLook own, PlasmaFrameParams frame) = Solve(state, footprint, stream, 2500, LookSettings.Default);
+        (PlasmaLook ones, PlasmaFrameParams explicitOnes) = Solve(state, footprint, stream, 2500,
+            new LookSettings(1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f));
+        checks.Check(own == ones && frame.ShockRadiance == explicitOnes.ShockRadiance && frame.WakeRadiance == explicitOnes.WakeRadiance
+                     && frame.StreakContrast == explicitOnes.StreakContrast && frame.Standoff == explicitOnes.Standoff,
+            "every advanced setting at 1 is the default look");
+        checks.Check(frame.TrailBrightness == 1f && frame.ShockThickness == 1f && frame.SparkBrightness == 1f && frame.SparkLength == 1f && frame.SparkSize == 1f,
+            "at the defaults the frame's look multipliers are 1");
+
+        Vector3 luma = new(0.2126f, 0.7152f, 0.0722f);
+        (PlasmaLook grey, PlasmaFrameParams greyFrame) = Solve(state, footprint, stream, 2500, LookSettings.Default with { Saturation = 0f });
+        Vector3 s = greyFrame.ShockRadiance;
+        checks.Check(MathF.Abs(s.X - s.Y) < 1e-4f * s.X && MathF.Abs(s.Y - s.Z) < 1e-4f * s.X
+                     && MathF.Abs(Vector3.Dot(s, luma) - Vector3.Dot(frame.ShockRadiance, luma)) < 1e-4f * Vector3.Dot(frame.ShockRadiance, luma),
+            "saturation 0: a grey shock layer at the same luminance");
+        Vector3 w = greyFrame.WakeRadiance;
+        checks.Check(MathF.Abs(w.X - w.Z) < 1e-4f * w.X && MathF.Abs(Vector3.Dot(w, luma) - Vector3.Dot(frame.WakeRadiance, luma)) < 1e-4f * w.X,
+            "saturation 0: a grey wake at the same luminance");
+        checks.Check(Close(grey.LightColor, Vector3.One) && grey.LightIntensity == own.LightIntensity,
+            "saturation 0: a white light at the same level");
+        (PlasmaLook vivid, PlasmaFrameParams vividFrame) = Solve(state, footprint, stream, 2500, LookSettings.Default with { Saturation = 2f });
+        Vector3 v = vividFrame.ShockRadiance / Peak(vividFrame.ShockRadiance);
+        Vector3 o = frame.ShockRadiance / Peak(frame.ShockRadiance);
+        checks.Check(MathF.Min(v.Y, v.Z) < MathF.Min(o.Y, o.Z) && v.X == 1f && vivid.LightIntensity == own.LightIntensity
+                     && v.X >= 0f && v.Y >= 0f && v.Z >= 0f,
+            $"saturation 2: further from grey ({o} to {v}), no channel below 0, the light's level kept");
+        checks.Check(Solve(state, footprint, stream, 2500, LookSettings.Default with { Saturation = 9f }).Frame.ShockRadiance
+                     == Solve(state, footprint, stream, 2500, LookSettings.Default with { Saturation = 3f }).Frame.ShockRadiance
+                     && Solve(state, footprint, stream, 2500, LookSettings.Default with { Saturation = float.NaN }).Frame.ShockRadiance == frame.ShockRadiance,
+            "saturation is held to 0..3, and not finite it is 1");
+        checks.Check(PlasmaLookSolver.Saturated(pink, 1f) == pink, "saturation 1 returns the colour as it is");
+
+        (_, PlasmaFrameParams trail) = Solve(state, footprint, stream, 2500, LookSettings.Default with { TrailBrightness = 2.5f, ShockThickness = 1.5f });
+        checks.Check(trail.TrailBrightness == 2.5f && trail.WakeRadiance == frame.WakeRadiance && trail.ShockThickness == 1.5f && trail.Standoff == frame.Standoff,
+            "trail brightness and shock thickness go to the frame for the push builder; the wake colour and the standoff stay");
+        checks.Check(Solve(state, footprint, stream, 2500, LookSettings.Default with { ShockThickness = 0.1f }).Frame.ShockThickness == 0.5f
+                     && Solve(state, footprint, stream, 2500, LookSettings.Default with { ShockThickness = 7f }).Frame.ShockThickness == 2f,
+            "shock thickness is held to 0.5..2");
+
+        float contrast = frame.StreakContrast;
+        checks.Check(Solve(state, footprint, stream, 2500, LookSettings.Default with { Streakiness = 0f }).Frame.StreakContrast == 0f
+                     && MathF.Abs(Solve(state, footprint, stream, 2500, LookSettings.Default with { Streakiness = 0.5f }).Frame.StreakContrast - 0.5f * contrast) < 1e-6f
+                     && Solve(state, footprint, stream, 2500, LookSettings.Default with { Streakiness = 2f }).Frame.StreakContrast == 1f
+                     && MathF.Abs(Solve(state, footprint, stream, 2500, LookSettings.Default with { Streakiness = 1.5f }).Frame.StreakContrast - (contrast + 1f) / 2f) < 1e-6f,
+            $"streakiness 0, 0.5, 1.5 and 2: no contrast, half the air's ({contrast:F3}), halfway to full, full");
+        checks.Check(PlasmaLookSolver.Streaky(0.3f, 1f) == 0.3f && PlasmaLookSolver.Streaky(0.9f, 5f) == 1f && PlasmaLookSolver.Streaky(0.9f, float.NaN) == 0.9f,
+            "streakiness 1 is the air's contrast; it is held to 0..2, and not finite it is 1");
+
+        (PlasmaLook fast, _) = Solve(state, footprint, stream, 2500, LookSettings.Default with { FlowSpeed = 2f, LightStrength = 3f });
+        checks.Check(fast.ScrollRate == own.ScrollRate * 2f && fast.LightIntensity == own.LightIntensity * 3f,
+            "flow speed scales the streaming speed, light strength the light");
+        (PlasmaLook still, _) = Solve(state, footprint, stream, 2500, LookSettings.Default with { FlowSpeed = 0f, LightStrength = 0f });
+        (PlasmaLook capped, _) = Solve(state, footprint, stream, 2500, LookSettings.Default with { FlowSpeed = 9f, LightStrength = 25f });
+        checks.Check(still.ScrollRate == 0f && still.LightIntensity == 0f && still.Visible
+                     && capped.ScrollRate == own.ScrollRate * 4f && capped.LightIntensity == own.LightIntensity * 10f,
+            "flow speed 0 stops the motion and light strength 0 the light, the plasma still drawn; held to 4 and 10");
+
+        (_, PlasmaFrameParams sparks) = Solve(state, footprint, stream, 2500, LookSettings.Default with { SparkBrightness = 2f, SparkLength = 30f, SparkSize = float.NaN });
+        checks.Check(sparks.SparkBrightness == 2f && sparks.SparkLength == 10f && sparks.SparkSize == 1f && sparks.SparkRate == frame.SparkRate,
+            "the spark settings go to the frame, held to 0..10 (not finite: 1), and leave the spark rate alone");
+    }
+
     private static void LookMapping(CheckRunner checks)
     {
         checks.Group("physics: look mapping (DESIGN 4.4)");
@@ -656,6 +722,8 @@ public static class PhysicsChecks
         }
 
         checks.Check(limits, "contrast within 0.135..0.9, raggedness within 0.25..0.45, nothing cut off the trail at the default setting");
+
+        AdvancedLook(checks, footprint, stream, pink);
 
         // Hull: hot-wall behaviour and the hull-glow setting.
         (PlasmaLook hullOnly, PlasmaFrameParams hullFrame) = Solve(State(0.0, pink), footprint, stream, 2400, LookSettings.Default);

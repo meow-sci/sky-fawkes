@@ -88,7 +88,7 @@ public static class PlasmaPushBuilder
         PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale, layers);
         // The sheath has no trail of its own: what leaves the hull is the streamers'.
         push.FlowTrail.W = 0f;
-        push.Body = new Vector4(MathF.Max(frame.ReferenceRadius, 1e-3f), frame.FrontExtent, MathF.Max(frame.Standoff, 0f), 0f);
+        push.Body = new Vector4(MathF.Max(frame.ReferenceRadius, 1e-3f), frame.FrontExtent, DrawnStandoff(frame), 0f);
         return push;
     }
 
@@ -97,7 +97,7 @@ public static class PlasmaPushBuilder
     /// </summary>
     public static PlasmaPush Wake(in PlasmaFrameParams frame, in Matrix4x4 meshToClip, Vector3 cameraInMeshFrame, float radianceScale, int tubes)
     {
-        PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale, tubes + 1);
+        PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale * TrailBrightness(frame), tubes + 1);
         push.FlowTrail.W = MathF.Max(frame.WakeLength, 0f);
         float major = MathF.Max(frame.WakeMajor, 1e-3f);
         push.Body = new Vector4(major, MathF.Max(frame.WakeMinor, 1e-3f), frame.WakeAngle, frame.WakeStation);
@@ -122,7 +122,7 @@ public static class PlasmaPushBuilder
         float across = MathF.Sqrt(major * minor);
         float thickness = float.IsFinite(across) ? Math.Clamp(width / (StreamerWidthShare * across), StreamerThinnest, StreamerThickest) : 1f;
         // The layer bits of the tuning word mean nothing to the streamer stages; 2 is the smallest value they hold.
-        PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale * thickness, 2);
+        PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale * thickness * TrailBrightness(frame), 2);
         push.FlowTrail.W = float.IsFinite(frame.StreamerLength) ? MathF.Max(frame.StreamerLength, 0f) : 0f;
         float gather = float.IsFinite(frame.Gather) ? Math.Clamp(frame.Gather, 0f, 1f) : 0f;
         push.Body = new Vector4(major, width, StreamerLift * width, gather);
@@ -133,7 +133,9 @@ public static class PlasmaPushBuilder
 
     /// <summary>
     /// The spark draw: <see cref="SparkVertexCount"/> generated vertices per instance, one instance per emitter, with
-    /// the mesh's vertex stream bound at instance rate. Body is (reference radius, pixel size, standoff, spark rate).
+    /// the mesh's vertex stream bound at instance rate. Body is (reference radius, pixel size, standoff, spark rate);
+    /// FlowTrail.W is the spark-length setting and the hull colour's place the spark-size setting, as the bits of a
+    /// float (both 0..10), and the radiance is scaled by the spark-brightness setting.
     /// </summary>
     /// <param name="pixelSize">The size of one pixel of the view at clip w = 1, m (1 / focal length in pixels): the
     /// stage keeps a streak at least about a pixel wide.</param>
@@ -141,13 +143,30 @@ public static class PlasmaPushBuilder
         float pixelSize)
     {
         // The layer bits of the tuning word mean nothing to the spark stages; 2 is the smallest value they hold.
-        PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale, 2);
-        push.FlowTrail.W = MathF.Max(frame.WakeLength, 0f);
+        PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale * Multiplier(frame.SparkBrightness), 2);
+        push.FlowTrail.W = Multiplier(frame.SparkLength);
         float rate = float.IsFinite(frame.SparkRate) ? Math.Clamp(frame.SparkRate, 0f, LookTuning.MaxSparkRate) : 0f;
         float pixel = float.IsFinite(pixelSize) ? Math.Clamp(pixelSize, 0f, 1f) : 0f;
         push.Body = new Vector4(MathF.Max(frame.ReferenceRadius, 1e-3f), pixel, MathF.Max(frame.Standoff, 0f), rate);
+        push.Hull = BitConverter.SingleToUInt32Bits(Multiplier(frame.SparkSize));
         return push;
     }
+
+    /// <summary>The sheath's standoff as drawn: the frame's, times the shock-thickness setting (0.5..2).</summary>
+    public static float DrawnStandoff(in PlasmaFrameParams frame)
+    {
+        float thickness = float.IsFinite(frame.ShockThickness)
+            ? Math.Clamp(frame.ShockThickness, LookSettings.MinShockThickness, LookSettings.MaxShockThickness)
+            : 1f;
+        return MathF.Max(frame.Standoff, 0f) * thickness;
+    }
+
+    /// <summary>The wake column's and the streamers' radiance over the frame's wake radiance (0..10).</summary>
+    public static float TrailBrightness(in PlasmaFrameParams frame) => Multiplier(frame.TrailBrightness);
+
+    /// <summary>A look multiplier held to 0..10; not finite, it is the calibrated 1.</summary>
+    private static float Multiplier(float value) =>
+        float.IsFinite(value) ? Math.Clamp(value, 0f, LookSettings.MaxMultiplier) : 1f;
 
     private static PlasmaPush Common(in PlasmaFrameParams frame, in Matrix4x4 meshToClip, Vector3 cameraInMeshFrame, float radianceScale, int layers)
     {

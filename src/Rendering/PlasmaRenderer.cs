@@ -825,17 +825,18 @@ internal sealed unsafe partial class PlasmaRenderer
                 float major = MathF.Max(MinLightRadius, NonNegative(frame.WakeMajor));
 
                 // Shock layer: ahead of the nose, in the shock colour.
-                float lead = NonNegative(frame.FrontExtent) + MathF.Max(NonNegative(frame.Standoff), ShockLightLeadRadii * reference);
+                float lead = NonNegative(frame.FrontExtent) + MathF.Max(PlasmaPushBuilder.DrawnStandoff(in frame), ShockLightLeadRadii * reference);
                 AddLight(lights, viewport, in asmb2Ego, item.MeshCenterAsmb - flow * lead, LightRangeRadii * reference,
                     item.LightColor, item.LightIntensity * LightAreaGain * reference * reference);
 
-                // Wake: behind the body at the neck, in the wake colour, scaled by the wake's radiance.
-                float wakePeak = Peak(frame.WakeRadiance);
+                // Wake: behind the body at the neck, in the wake colour, scaled by the wake's radiance as drawn.
+                float wakeColorPeak = Peak(frame.WakeRadiance);
+                float wakePeak = wakeColorPeak * PlasmaPushBuilder.TrailBrightness(in frame);
                 if (wakePeak > 0f && frame.WakeLength > 0f)
                 {
                     float trail = frame.WakeStation + MathF.Min(WakeLightTrailRadii * major, NonNegative(frame.WakeLength));
                     AddLight(lights, viewport, in asmb2Ego, item.MeshCenterAsmb + flow * trail, LightRangeRadii * major,
-                        frame.WakeRadiance / wakePeak, item.LightIntensity * (wakePeak / shockPeak) * LightAreaGain * major * major);
+                        frame.WakeRadiance / wakeColorPeak, item.LightIntensity * (wakePeak / shockPeak) * LightAreaGain * major * major);
                 }
             }
         }

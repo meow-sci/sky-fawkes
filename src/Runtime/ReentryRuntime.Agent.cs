@@ -59,8 +59,20 @@ internal sealed partial class ReentryRuntime
                 ["brightness"] = Number(d.Brightness, 6),
                 ["wallTemperature"] = Number(d.WallTemperature, 1),
                 ["standoff"] = Number(d.Standoff, 4),
+                // The sheath's standoff as drawn: with the shock-thickness setting.
                 ["drawnStandoff"] = Number(d.DrawnStandoff, 4),
                 ["noseRadius"] = Number(d.NoseRadius, 4),
+                // What the look settings make of this state: the streaming speed that drives every motion (body radii
+                // a second, before the game's speed; flow speed), the light's level (light strength; 0 without Cast
+                // light), the streak contrast (streakiness), the colours of the shock layer and the wake as drawn,
+                // each divided by its largest channel (saturation), and the peak radiance of the wake column and the
+                // streamers (trail brightness).
+                ["scrollRate"] = Number(d.ScrollRate, 3),
+                ["lightIntensity"] = Number(d.LightIntensity, 4),
+                ["streakContrast"] = Number(d.StreakContrast, 4),
+                ["shockColor"] = Color(d.ShockColor),
+                ["wakeColor"] = Color(d.WakeColor),
+                ["trailRadiance"] = Number(d.TrailRadiance, 4),
                 // The wake column: its cross-section's semi-axes (m), where along the flow no wake starts behind (m
                 // from the mesh's centre, downstream positive), the tilt of the plane it leaves the body on (metres
                 // along the flow per metre across, along each axis; 0 flying along an axis of symmetry), how far
@@ -124,6 +136,8 @@ internal sealed partial class ReentryRuntime
             ["settingsWindow"] = _windowVisible,
             // Whether the window's Diagnostics section was open when the window was last drawn.
             ["diagnosticsOpen"] = _diagnosticsOpen,
+            // The same for its Advanced look section.
+            ["advancedLookOpen"] = _advancedLookOpen,
             ["inEditor"] = InEditor,
             // Values of the frame that was last drawn.
             ["drawsSubmitted"] = _submittedThisFrame,
@@ -265,6 +279,7 @@ internal sealed partial class ReentryRuntime
             SkyFawkesSettings next = _settings.Clone();
             bool? window = null;
             if (changes["reset"] is { } reset && reset.GetValue<bool>()) next.ResetToDefaults();
+            if (changes["resetAdvancedLook"] is { } resetLook && resetLook.GetValue<bool>()) next.ResetAdvancedLook();
             foreach ((string key, JsonNode? value) in changes)
             {
                 if (value is null) continue;
@@ -277,6 +292,16 @@ internal sealed partial class ReentryRuntime
                     case "trailLength": next.TrailLength = value.GetValue<float>(); break;
                     case "hullGlow": next.HullGlow = value.GetValue<float>(); break;
                     case "debris": next.Debris = value.GetValue<float>(); break;
+                    case "saturation": next.Saturation = value.GetValue<float>(); break;
+                    case "trailBrightness": next.TrailBrightness = value.GetValue<float>(); break;
+                    case "shockThickness": next.ShockThickness = value.GetValue<float>(); break;
+                    case "streakiness": next.Streakiness = value.GetValue<float>(); break;
+                    case "flowSpeed": next.FlowSpeed = value.GetValue<float>(); break;
+                    case "lightStrength": next.LightStrength = value.GetValue<float>(); break;
+                    case "sparkBrightness": next.SparkBrightness = value.GetValue<float>(); break;
+                    case "sparkLength": next.SparkLength = value.GetValue<float>(); break;
+                    case "sparkSize": next.SparkSize = value.GetValue<float>(); break;
+                    case "resetAdvancedLook": break;
                     case "quality": next.Quality = ParseEnum<PlasmaQuality>(key, value); break;
                     case "castLight": next.CastLight = value.GetValue<bool>(); break;
                     case "debugTimings": next.DebugTimings = value.GetValue<bool>(); break;
@@ -309,6 +334,15 @@ internal sealed partial class ReentryRuntime
             ["trailLength"] = _settings.TrailLength,
             ["hullGlow"] = _settings.HullGlow,
             ["debris"] = _settings.Debris,
+            ["saturation"] = _settings.Saturation,
+            ["trailBrightness"] = _settings.TrailBrightness,
+            ["shockThickness"] = _settings.ShockThickness,
+            ["streakiness"] = _settings.Streakiness,
+            ["flowSpeed"] = _settings.FlowSpeed,
+            ["lightStrength"] = _settings.LightStrength,
+            ["sparkBrightness"] = _settings.SparkBrightness,
+            ["sparkLength"] = _settings.SparkLength,
+            ["sparkSize"] = _settings.SparkSize,
             ["quality"] = _settings.Quality.ToString(),
             ["castLight"] = _settings.CastLight,
             ["debugTimings"] = _settings.DebugTimings,
@@ -336,6 +370,9 @@ internal sealed partial class ReentryRuntime
         && Enum.TryParse(value.GetValue<string>(), ignoreCase: true, out T parsed) && Enum.IsDefined(parsed)
             ? parsed
             : throw new ArgumentException($"'{key}' must be one of {string.Join(", ", Enum.GetNames<T>())}.");
+
+    /// <summary>A colour as [r, g, b], rounded.</summary>
+    private static JsonArray Color(System.Numerics.Vector3 c) => new(Number(c.X, 4), Number(c.Y, 4), Number(c.Z, 4));
 
     /// <summary>A rounded number, or null for NaN and infinities, which JSON cannot carry.</summary>
     private static JsonNode? Number(double value, int digits) =>

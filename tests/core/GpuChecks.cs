@@ -190,8 +190,9 @@ public static class GpuChecks
 
         PlasmaPush sparks = PlasmaPushBuilder.Sparks(frame, matrix, camera, 2f, 0.00125f);
         Vector3 sparkFlow = new(sparks.FlowTrail.X, sparks.FlowTrail.Y, sparks.FlowTrail.Z);
-        checks.Check(Vector3.Distance(sparkFlow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f && sparks.FlowTrail.W == 41f,
-            "sparks: flow direction normalised, FlowTrail.W is the wake length");
+        checks.Check(Vector3.Distance(sparkFlow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f && sparks.FlowTrail.W == 1f,
+            "sparks: flow direction normalised, FlowTrail.W is the spark-length setting (1)");
+        checks.Check(BitConverter.UInt32BitsToSingle(sparks.Hull) == 1f, "sparks: the hull colour's place holds the spark-size setting (1) as a float");
         checks.Check(sparks.Body == new Vector4(2.05f, 0.00125f, 0.18f, 0.35f), "sparks Body: reference radius, pixel size, standoff, spark rate");
         checks.Check(sparks.ModelToClip == matrix && sparks.CamPhase == new Vector4(camera, 17.25f), "sparks: matrix, camera and phase passed through");
         checks.Check(Near(PlasmaPacking.UnpackRadiance(sparks.Shock), frame.ShockRadiance * 2f) && Near(PlasmaPacking.UnpackRadiance(sparks.Wake), frame.WakeRadiance * 2f),
@@ -205,8 +206,38 @@ public static class GpuChecks
         checks.Check(s3.Body.W == 10f && s4.Body.W == 0f && s5.Body.W == 0f && sMid.Body.W == 4f,
             "spark rate passes through up to 10 (LookTuning.MaxSparkRate) and clamps outside 0..10, NaN gives 0");
         checks.Check(s3.Body.Y == 0f && s4.Body.Y == 0f && s5.Body.Y == 1f, "spark pixel size clamps to 0..1, NaN gives 0");
-        checks.Check(s3.FlowTrail.W == 0f && s3.Body.X == 1e-3f && s3.Body.Z == 0f && s3.FlowTrail.Z == 1f,
+        checks.Check(s3.FlowTrail.W == 1f && s3.Body.X == 1e-3f && s3.Body.Z == 0f && s3.FlowTrail.Z == 1f,
             "sparks: negative lengths clamp, radius floored, zero flow falls back to +Z");
+
+        // The advanced look: each multiplier reaches its own draws and no other.
+        PlasmaFrameParams bright = frame with { TrailBrightness = 2.5f, ShockThickness = 1.5f, SparkBrightness = 3f, SparkLength = 4f, SparkSize = 0.5f };
+        checks.Check(Near(PlasmaPacking.UnpackRadiance(PlasmaPushBuilder.Wake(bright, matrix, camera, 1f, 4).Wake), frame.WakeRadiance * 2.5f)
+                     && Near(PlasmaPacking.UnpackRadiance(PlasmaPushBuilder.Streamers(bright, matrix, camera, 1f, 0.5f).Wake),
+                         PlasmaPacking.UnpackRadiance(PlasmaPushBuilder.Streamers(frame, matrix, camera, 1f, 0.5f).Wake) * 2.5f),
+            "trail brightness scales the wake column's and the streamers' radiance");
+        checks.Check(PlasmaPushBuilder.Sparks(bright with { SparkBrightness = 1f }, matrix, camera, 1f, 0.5f).Wake == PlasmaPushBuilder.Sparks(frame, matrix, camera, 1f, 0.5f).Wake
+                     && PlasmaPushBuilder.Sheath(bright, matrix, camera, 1f, 6).Shock == PlasmaPushBuilder.Sheath(frame, matrix, camera, 1f, 6).Shock,
+            "trail brightness leaves the sparks and the sheath alone");
+        checks.Check(PlasmaPacking.IsBlack(PlasmaPushBuilder.Wake(frame with { TrailBrightness = 0f }, matrix, camera, 1f, 4).Wake)
+                     && PlasmaPacking.IsBlack(PlasmaPushBuilder.Streamers(frame with { TrailBrightness = 0f }, matrix, camera, 1f, 0.5f).Wake)
+                     && !PlasmaPacking.IsBlack(PlasmaPushBuilder.Sparks(frame with { TrailBrightness = 0f }, matrix, camera, 1f, 0.5f).Wake),
+            "trail brightness 0 blacks out the wake column and the streamers (their draws are left out), not the sparks");
+        checks.Check(PlasmaPushBuilder.Sheath(bright, matrix, camera, 1f, 6).Body.Z == 0.18f * 1.5f && PlasmaPushBuilder.Sparks(bright, matrix, camera, 1f, 0.5f).Body.Z == 0.18f,
+            "shock thickness scales the sheath's standoff; the sparks still start at the standoff itself");
+        checks.Check(PlasmaPushBuilder.DrawnStandoff(frame with { ShockThickness = 0.1f }) == 0.09f
+                     && PlasmaPushBuilder.DrawnStandoff(frame with { ShockThickness = 9f }) == 0.36f
+                     && PlasmaPushBuilder.DrawnStandoff(frame with { ShockThickness = float.NaN }) == 0.18f,
+            "shock thickness is held to 0.5..2 in the builder, and not finite it is 1");
+        PlasmaPush brightSparks = PlasmaPushBuilder.Sparks(bright, matrix, camera, 2f, 0.5f);
+        checks.Check(Near(PlasmaPacking.UnpackRadiance(brightSparks.Shock), frame.ShockRadiance * 6f) && Near(PlasmaPacking.UnpackRadiance(brightSparks.Wake), frame.WakeRadiance * 6f)
+                     && brightSparks.FlowTrail.W == 4f && BitConverter.UInt32BitsToSingle(brightSparks.Hull) == 0.5f,
+            "sparks: brightness scales their radiance, length and size go in FlowTrail.W and the hull colour's place");
+        PlasmaPush wildSparks = PlasmaPushBuilder.Sparks(frame with { SparkLength = 25f, SparkSize = float.NaN, SparkBrightness = -3f }, matrix, camera, 1f, 0.5f);
+        checks.Check(wildSparks.FlowTrail.W == 10f && BitConverter.UInt32BitsToSingle(wildSparks.Hull) == 1f && PlasmaPacking.IsBlack(wildSparks.Shock),
+            "sparks: length and size held to 0..10 (not finite: 1), a negative brightness gives none");
+        checks.Check(new PlasmaFrameParams().TrailBrightness == 1f && new PlasmaFrameParams().ShockThickness == 1f
+                     && new PlasmaFrameParams().SparkBrightness == 1f && new PlasmaFrameParams().SparkLength == 1f && new PlasmaFrameParams().SparkSize == 1f,
+            "a new frame's look multipliers are 1");
 
         PlasmaPush streamers = PlasmaPushBuilder.Streamers(frame, matrix, camera, 2f, 0.5f);
         Vector3 streamerFlow = new(streamers.FlowTrail.X, streamers.FlowTrail.Y, streamers.FlowTrail.Z);

@@ -23,13 +23,13 @@ public struct PlasmaPush
     public Vector4 CamPhase;
 
     /// <summary>xyz: unit downstream flow direction in the mesh frame. w: wake or streamer length (m); 0 in the
-    /// sheath draw.</summary>
+    /// sheath draw; in the spark draw the spark-length setting (0..10).</summary>
     public Vector4 FlowTrail;
 
     /// <summary>
     /// Sheath draw: reference radius, front extent, shock standoff (all m), 0.
     /// Wake draw: major and minor semi-axes (m), major-axis angle (rad), wake station (m).
-    /// Spark draw: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0..1).
+    /// Spark draw: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0..10).
     /// </summary>
     public Vector4 Body;
 
@@ -41,7 +41,8 @@ public struct PlasmaPush
 
     /// <summary>
     /// Sheath draw: hull incandescence. Wake draw: where the wake leaves the body (see
-    /// <see cref="PlasmaPacking.PackWakeLeave"/>). Spark draw: unused.
+    /// <see cref="PlasmaPacking.PackWakeLeave"/>). Spark draw: the spark-size setting (0..10) as the bits of a float.
+    /// Streamer draw: 0.
     /// </summary>
     public uint Hull;
 

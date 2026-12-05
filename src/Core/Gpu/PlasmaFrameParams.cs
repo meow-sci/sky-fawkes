@@ -10,6 +10,11 @@ namespace SkyFawkes.Gpu;
 /// </summary>
 public struct PlasmaFrameParams
 {
+    /// <summary>A frame with every field 0 but the five look multipliers at the end, which are 1.</summary>
+    public PlasmaFrameParams()
+    {
+    }
+
     /// <summary>Unit vector pointing downstream (the way the air moves past the vehicle), mesh-frame axes.</summary>
     public Vector3 FlowDirection;
 
@@ -108,4 +113,23 @@ public struct PlasmaFrameParams
 
     /// <summary>0..255: decorrelates the noise between vehicles.</summary>
     public int Seed;
+
+    // Look multipliers the push builder applies to one draw each (DESIGN 5.3). 1 is the calibrated look.
+
+    /// <summary>0..10: the wake column's and the streamers' radiance over <see cref="WakeRadiance"/>. The sparks
+    /// take their brightness from the wake colour as it is, so the setting leaves them alone.</summary>
+    public float TrailBrightness = 1f;
+
+    /// <summary>0.5..2: the sheath draw's standoff over <see cref="Standoff"/>. The sparks still start at the
+    /// standoff itself, near the hull they break off.</summary>
+    public float ShockThickness = 1f;
+
+    /// <summary>0..10: the spark draw's radiance over the shock and wake colours.</summary>
+    public float SparkBrightness = 1f;
+
+    /// <summary>0..10: how far back along its path a spark's tail reaches, over the calibrated length.</summary>
+    public float SparkLength = 1f;
+
+    /// <summary>0..10: a spark's width over the calibrated width (never less than about a pixel).</summary>
+    public float SparkSize = 1f;
 }
