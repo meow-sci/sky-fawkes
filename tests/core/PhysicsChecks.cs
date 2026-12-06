@@ -28,6 +28,7 @@ public static class PhysicsChecks
         LookMapping(checks);
         SparkRates(checks);
         AnimationSpeed(checks);
+        LightFlickers(checks);
         Allocations(checks);
     }
 
@@ -931,6 +932,233 @@ public static class PhysicsChecks
         checks.Check(clock.Advance(0.016, 0.0, 1.0) == 0.0 && clock.Speed == 0.0, "paused: a frame moves nothing");
         checks.Check(clock.Advance(double.NaN, 1.0, 1.0) == 0.0 && clock.Advance(-1.0, 1.0, 1.0) == 0.0,
             "a frame time that is not a number or negative moves nothing");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // The light's flicker (DESIGN 6, Lights).
+
+    private static void LightFlickers(CheckRunner checks)
+    {
+        checks.Group("physics: light flicker (DESIGN 6, Lights)");
+        const float max = LightFlicker.MaxDepth;
+        const float tuned = LookTuning.LightFlickerDepth;
+        const float step = 0.25f; // 131 072 points over the wrap: every term's cycles are far fewer
+        int samples = (int)(LightFlicker.PhaseCycle / step);
+
+        bool steady = true;
+        foreach (float phase in new[] { 0f, 0.5f, 117.3f, 9000f, 32767.75f, float.NaN })
+        {
+            foreach (uint seed in new uint[] { 0, 7, 255, uint.MaxValue })
+            {
+                for (int light = 0; light < 2; light++)
+                {
+                    steady &= LightFlicker.Factor(phase, seed, light, 0f) == 1f && LightFlicker.Factor(phase, seed, light, -0.3f) == 1f
+                              && LightFlicker.Factor(phase, seed, light, float.NaN) == 1f;
+                }
+            }
+        }
+
+        checks.Check(steady, "depth 0 (or negative, or not a number) gives exactly 1");
+
+        // Mean, range and RMS over the whole wrap, at the deepest flicker and at the tuned one.
+        double worstMean = 0.0, rmsTuned = double.MaxValue, rmsMax = double.MaxValue;
+        float lowMax = float.MaxValue, highMax = float.MinValue, lowTuned = float.MaxValue, highTuned = float.MinValue;
+        bool clamped = true;
+        foreach (uint seed in new uint[] { 0, 1, 42, 200, 255 })
+        {
+            for (int light = 0; light < 2; light++)
+            {
+                double sumMax = 0.0, squaresMax = 0.0, sumTuned = 0.0, squaresTuned = 0.0;
+                for (int i = 0; i < samples; i++)
+                {
+                    float phase = i * step;
+                    float deep = LightFlicker.Factor(phase, seed, light, max);
+                    float flicker = LightFlicker.Factor(phase, seed, light, tuned);
+                    if ((i & 63) == 0) clamped &= LightFlicker.Factor(phase, seed, light, 5f) == deep;
+                    sumMax += deep;
+                    squaresMax += (deep - 1.0) * (deep - 1.0);
+                    sumTuned += flicker;
+                    squaresTuned += (flicker - 1.0) * (flicker - 1.0);
+                    lowMax = MathF.Min(lowMax, deep);
+                    highMax = MathF.Max(highMax, deep);
+                    lowTuned = MathF.Min(lowTuned, flicker);
+                    highTuned = MathF.Max(highTuned, flicker);
+                }
+
+                worstMean = Math.Max(worstMean, Math.Max(Math.Abs(sumMax / samples - 1.0), Math.Abs(sumTuned / samples - 1.0)));
+                rmsMax = Math.Min(rmsMax, Math.Sqrt(squaresMax / samples));
+                rmsTuned = Math.Min(rmsTuned, Math.Sqrt(squaresTuned / samples));
+            }
+        }
+
+        checks.Check(worstMean < 1e-3, $"the mean over the phase's wrap is 1 (worst {worstMean:G3} off, 5 seeds x 2 lights, depth {tuned} and {max})");
+        checks.Check(lowMax >= 1f - max && highMax <= 1f + max && lowMax > 0f,
+            $"at the deepest flicker ({max}) the light stays within 1 +- {max} and above 0 ({lowMax:F3} to {highMax:F3})");
+        checks.Check(lowTuned >= 1f - tuned && highTuned <= 1f + tuned,
+            $"at the tuned depth ({tuned}) within 1 +- {tuned} ({lowTuned:F3} to {highTuned:F3})");
+        checks.Check(clamped, $"a depth above {max} is drawn at {max}");
+        checks.Check(rmsTuned > 0.05 && rmsMax > 0.05 * max / tuned,
+            $"it varies: RMS {rmsTuned:F4} at the tuned depth, {rmsMax:F4} at {max} (least of 5 seeds x 2 lights)");
+
+        // No step where the phase wraps: the jump from the last point before the wrap to 0 is no larger than the
+        // largest between neighbours anywhere else.
+        bool continuous = true;
+        double worstJump = 0.0, worstNeighbour = 0.0;
+        foreach (uint seed in new uint[] { 0, 42, 255 })
+        {
+            for (int light = 0; light < 2; light++)
+            {
+                double largest = 0.0;
+                float last = LightFlicker.Factor(0f, seed, light, max);
+                for (int i = 1; i < samples; i++)
+                {
+                    float next = LightFlicker.Factor(i * step, seed, light, max);
+                    largest = Math.Max(largest, Math.Abs(next - last));
+                    last = next;
+                }
+
+                double jump = Math.Abs(LightFlicker.Factor(0f, seed, light, max) - last);
+                double atWrap = Math.Abs(LightFlicker.Factor((float)LightFlicker.PhaseCycle, seed, light, max) - LightFlicker.Factor(0f, seed, light, max));
+                continuous &= jump <= largest + 1e-6 && atWrap < 1e-5;
+                worstJump = Math.Max(worstJump, jump);
+                worstNeighbour = Math.Max(worstNeighbour, largest);
+            }
+        }
+
+        checks.Check(continuous,
+            $"no step where the phase wraps (largest jump across it {worstJump:G3}, between neighbours {step} apart {worstNeighbour:G3})");
+
+        bool same = true;
+        for (int i = 0; i < 4096; i++)
+        {
+            float phase = i * 7.919f;
+            same &= LightFlicker.Factor(phase, 99, 1, tuned) == LightFlicker.Factor(phase, 99, 1, tuned)
+                    && LightFlicker.Factor(phase, 3, 0, max) == LightFlicker.Factor(phase, 3, 0, max);
+        }
+
+        checks.Check(same, "the same inputs give the same light");
+
+        // Two lights of a vehicle, and the same light of two vehicles, do not pulse together, over the wrap or over a
+        // minute of flight at peak heating, for any 8-bit seed. A vehicle's two lights share no frequency, so over the
+        // wrap they are uncorrelated outright; two vehicles' terms can share one by chance, so they are only held apart.
+        const float wrapStep = 1f; // 32 768 points: the fastest term makes about 5500 cycles
+        int points = (int)(LightFlicker.PhaseCycle / wrapStep);
+        int minute = (int)(60f * PlasmaLookSolver.ScrollRate(0.42f) / wrapStep);
+        var shock = new float[points];
+        var wake = new float[points];
+        var previous = new float[points];
+        double worstLights = 0.0, worstSeeds = 0.0, worstLightsMinute = 0.0, worstSeedsMinute = 0.0, meanLightsMinute = 0.0;
+        for (uint seed = 0; seed < 256; seed++)
+        {
+            for (int i = 0; i < points; i++)
+            {
+                shock[i] = LightFlicker.Factor(i * wrapStep, seed, LightFlicker.ShockLight, max);
+                wake[i] = LightFlicker.Factor(i * wrapStep, seed, LightFlicker.WakeLight, max);
+            }
+
+            worstLights = Math.Max(worstLights, Math.Abs(Correlation(shock, wake, points)));
+            double lightsMinute = Math.Abs(Correlation(shock, wake, minute));
+            worstLightsMinute = Math.Max(worstLightsMinute, lightsMinute);
+            meanLightsMinute += lightsMinute / 256.0;
+            if (seed > 0)
+            {
+                worstSeeds = Math.Max(worstSeeds, Math.Abs(Correlation(shock, previous, points)));
+                worstSeedsMinute = Math.Max(worstSeedsMinute, Math.Abs(Correlation(shock, previous, minute)));
+            }
+
+            (shock, previous) = (previous, shock);
+        }
+
+        checks.Check(worstLights < 0.01, $"over the wrap a vehicle's shock and wake lights are uncorrelated (worst |r| {worstLights:F4} of 256 seeds)");
+        checks.Check(worstLightsMinute < 0.6 && meanLightsMinute < 0.25,
+            $"over a minute at peak heating ({minute} phase units) they differ (|r| {meanLightsMinute:F3} on average, at worst {worstLightsMinute:F3})");
+        checks.Check(worstSeeds < 0.5 && worstSeedsMinute < 0.6,
+            $"neighbouring seeds differ (worst |r| {worstSeeds:F3} over the wrap, {worstSeedsMinute:F3} over the minute)");
+
+        // The depth follows the glow's turbulence: none at onset, the tuned depth once turbulent.
+        checks.Check(LightFlicker.Depth(0f) == 0f && LightFlicker.Depth(LookTuning.TurbulenceOnsetBrightness) == 0f
+                     && LightFlicker.Depth(float.NaN) == 0f && LightFlicker.Depth(-1f) == 0f,
+            "a steady light at the onset of the glow (and for nonsense brightness)");
+        checks.Check(LightFlicker.Depth(LookTuning.TurbulenceFullBrightness) == tuned && LightFlicker.Depth(1f) == tuned
+                     && LightFlicker.Depth(5f) == tuned,
+            $"the tuned depth ({tuned}) once the glow is turbulent");
+        bool rising = true, matches = true;
+        float lastDepth = 0f;
+        for (int i = 0; i <= 200; i++)
+        {
+            float b = i / 200f;
+            float depth = LightFlicker.Depth(b);
+            rising &= depth >= lastDepth;
+            lastDepth = depth;
+            float turbulence = (PlasmaLookSolver.ScrollRate(b) - LookTuning.ScrollCalm - LookTuning.ScrollPerBrightness * b) / LookTuning.ScrollTurbulent;
+            matches &= MathF.Abs(depth - tuned * turbulence) < 1e-5f;
+        }
+
+        checks.Check(rising && matches, "the depth rises with brightness on the scroll rate's turbulence");
+
+        // A caller may give the jitter more of the swing (a light at a cabin's window): the default share is the
+        // tuned one, the mean stays 1, the range stays within the depth, and more jitter changes faster.
+        bool sameShare = true;
+        double meanHalf = 0.0, stepTuned = 0.0, stepHalf = 0.0;
+        float lowHalf = float.MaxValue, highHalf = float.MinValue;
+        float lastTuned = LightFlicker.Factor(0f, 9, 2, max), lastHalf = LightFlicker.Factor(0f, 9, 2, max, 0.5f);
+        for (int i = 0; i < samples; i++)
+        {
+            float phase = i * step;
+            float half = LightFlicker.Factor(phase, 9, 2, max, 0.5f);
+            float byDefault = LightFlicker.Factor(phase, 9, 2, max);
+            sameShare &= byDefault == LightFlicker.Factor(phase, 9, 2, max, LookTuning.LightSurgeShare)
+                         && byDefault == LightFlicker.Factor(phase, 9, 2, max, float.NaN);
+            meanHalf += half / samples;
+            lowHalf = MathF.Min(lowHalf, half);
+            highHalf = MathF.Max(highHalf, half);
+            // Neighbours half a phase unit apart: a frame at 30 frames a second at peak heating is about 2.
+            if ((i & 1) == 0)
+            {
+                stepTuned += Math.Abs(byDefault - lastTuned);
+                stepHalf += Math.Abs(half - lastHalf);
+                lastTuned = byDefault;
+                lastHalf = half;
+            }
+        }
+
+        checks.Check(sameShare && Math.Abs(meanHalf - 1.0) < 1e-3 && lowHalf >= 1f - max && highHalf <= 1f + max && stepHalf > 1.2 * stepTuned,
+            $"a given surge share: the default is the tuned one, mean {meanHalf:F4}, range {lowHalf:F3} to {highHalf:F3}; "
+            + $"at half the swing changes {stepHalf / stepTuned:F2} times as fast");
+
+        float sink = 0f;
+        for (int i = 0; i < 1000; i++) sink += LightFlicker.Factor(i * 3.1f, (uint)i, i & 1, tuned);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 100000; i++) sink += LightFlicker.Factor(i * 3.1f, (uint)i, i & 1, tuned);
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(start);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        checks.Check(allocated == 0 && float.IsFinite(sink), $"100,000 flicker factors allocate nothing ({allocated} bytes)");
+        Console.WriteLine($"     LightFlicker.Factor: {elapsed.TotalMilliseconds * 1.0e6 / 100000:F0} ns per call");
+    }
+
+    /// <summary>Pearson correlation of the first <paramref name="count"/> points of two series.</summary>
+    private static double Correlation(float[] a, float[] b, int count)
+    {
+        double meanA = 0.0, meanB = 0.0;
+        for (int i = 0; i < count; i++)
+        {
+            meanA += a[i];
+            meanB += b[i];
+        }
+
+        meanA /= count;
+        meanB /= count;
+        double ab = 0.0, aa = 0.0, bb = 0.0;
+        for (int i = 0; i < count; i++)
+        {
+            double da = a[i] - meanA, db = b[i] - meanB;
+            ab += da * db;
+            aa += da * da;
+            bb += db * db;
+        }
+
+        return aa > 0.0 && bb > 0.0 ? ab / Math.Sqrt(aa * bb) : 0.0;
     }
 
     // ---------------------------------------------------------------------------------------------------------

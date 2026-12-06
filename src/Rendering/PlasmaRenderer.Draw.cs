@@ -59,6 +59,10 @@ internal sealed unsafe partial class PlasmaRenderer
         /// beyond the vehicle (<see cref="FlattenDepth"/>).</summary>
         public Matrix4x4 WakeToClip;
 
+        /// <summary>The camera sits inside this vehicle (the view from its cabin): its wake and streamers are drawn
+        /// without the rules that dim gas next to the camera (<see cref="PlasmaPushBuilder.TrailLength"/>).</summary>
+        public bool FromInside;
+
         public Vector3 CameraInMesh;
         public int Layers;
         public int Tubes;
@@ -363,7 +367,8 @@ internal sealed unsafe partial class PlasmaRenderer
 
             Matrix4x4 clip = ToMatrix4x4(in meshToClip);
             Matrix4x4 wakeClip = clip;
-            if (tubes > 0 && inside is not null && ReferenceEquals(vehicle, inside))
+            bool fromInside = inside is not null && ReferenceEquals(vehicle, inside);
+            if (tubes > 0 && fromInside)
             {
                 float beyond = cameraInMesh.Length() + InteriorReachRadii * NonNegative(item.BoundRadius) + InteriorReachMetres;
                 FlattenDepth(ref wakeClip, DepthAt(in mvp.projection, beyond));
@@ -381,6 +386,7 @@ internal sealed unsafe partial class PlasmaRenderer
                 SparkMesh = sparks > 0 ? mesh : null,
                 MeshToClip = clip,
                 WakeToClip = wakeClip,
+                FromInside = fromInside,
                 CameraInMesh = cameraInMesh,
                 Layers = layers,
                 Tubes = tubes,
@@ -440,7 +446,8 @@ internal sealed unsafe partial class PlasmaRenderer
                     continue;
                 }
 
-                PlasmaPush push = PlasmaPushBuilder.Wake(in items[draw.Item].Frame, in draw.WakeToClip, draw.CameraInMesh, 1f, draw.Tubes);
+                PlasmaPush push = PlasmaPushBuilder.Wake(in items[draw.Item].Frame, in draw.WakeToClip, draw.CameraInMesh, 1f, draw.Tubes,
+                    draw.FromInside);
                 if (PlasmaPacking.IsBlack(push.Wake))
                 {
                     // The column's colour is the wake colour, or the shock colour at the wake's luminance.
@@ -466,7 +473,7 @@ internal sealed unsafe partial class PlasmaRenderer
 
                 // As the sparks below: instance k reads vertex firstInstance + k, here the roots after the emitters.
                 PlasmaPush push = PlasmaPushBuilder.Streamers(in items[draw.Item].Frame, in draw.MeshToClip, draw.CameraInMesh, 1f,
-                    draw.StreamerWidth);
+                    draw.StreamerWidth, draw.FromInside);
                 if (PlasmaPacking.IsBlack(push.Wake))
                 {
                     // As the wake column: a streamer's colour is nothing without the wake's.

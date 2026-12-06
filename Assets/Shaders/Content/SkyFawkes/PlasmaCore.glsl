@@ -13,7 +13,8 @@
 //   vec4  uCamPhase;     xyz camera position (mesh frame, m)   w animation phase
 //   vec4  uFlowTrail;    xyz downstream flow direction (unit)  w trail length
 //                        as drawn (m; the sheath has none and does not read
-//                        it), see sfTuneKept
+//                        it), see sfTuneKept; negative when the camera sits
+//                        inside the vehicle (sfFromInside)
 //   vec4  uBody;         sheath draw (sfPlasmaVertex):
 //                          x reference radius (m)   y distance from the origin to
 //                          the foremost point along the flow axis (m)
@@ -180,6 +181,16 @@ float sfTuneSeed()     { return float(uPacked.w >> 24); }
 // out over the whole length, uFlowTrail.w over this share, of which the draw
 // covers the first part. At a setting of 1 or more this is exactly 1.
 float sfTuneKept()     { return 1.0 - float(min((uPacked.w >> 16) & 255u, 254u)) * (1.0 / 255.0); }
+// The trail's length as drawn (m): the magnitude of uFlowTrail.w in the wake
+// and streamer draws.
+float sfTrailLength()  { return abs(uFlowTrail.w); }
+// Whether the camera sits inside the vehicle this trail belongs to, looking out
+// through its windows (IVA): the wake and streamer draws then carry their length
+// as a negative number. The rules that dim gas next to the camera are made for a
+// camera outside, sitting in or beside the wake behind the vehicle, where that
+// gas would wash out the vehicle; from the cabin there is no vehicle to see and
+// that gas is what fills the windows, so they are left out.
+bool sfFromInside()    { return uFlowTrail.w < 0.0; }
 // How much of its brightness a trail keeps toward the place where it is cut:
 // `at` is a coordinate that would reach 1 at the tip of the whole trail and
 // reaches `end` where this one ends. The whole trail dims as 1 - at; a cut one
@@ -491,7 +502,7 @@ SfWakePoint sfWakePoint(int line, float row, float layerIndex, float reach)
     vec2 around = vec2(cos(angle), sin(angle));
     // The rings cover the streamline as it is drawn.
     float drawn = reach * sfWakeSpan(row);
-    float run = uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)) * drawn;
+    float run = sfTrailLength() * mix(0.35, 1.0, pow(s, 1.3)) * drawn;
     // The point's share of its whole streamline, and of a streamline of full
     // length: its real distance behind the body over the length of the whole
     // tube. A trail cut short stops before either reaches 1.
@@ -598,8 +609,10 @@ SfVertexResult sfWakePointVertex(int line, int row, float layerIndex)
     r.flowPos = vec4(vec2(dot(across, e1), dot(across, e2)) / major, (along + length(across)) / major, lee);
     // A camera sitting inside this tube looks along its wall, which would fill
     // the view with glow: dim the tube so the vehicle ahead stays readable.
+    // From the cabin of the vehicle itself (sfFromInside) that glow is what the
+    // windows show, and nothing is dimmed.
     float tube = mix(0.6, 1.35, s);
-    float tubeLength = max(uFlowTrail.w * mix(0.35, 1.0, pow(s, 1.3)), 1.0e-3);
+    float tubeLength = max(sfTrailLength() * mix(0.35, 1.0, pow(s, 1.3)), 1.0e-3);
     float camAlong = dot(uCamPhase.xyz, flow);
     vec3 camAcross = uCamPhase.xyz - flow * camAlong;
     vec2 camPlace = vec2(dot(camAcross, axisMajor), dot(camAcross, axisMinor));
@@ -607,7 +620,7 @@ SfVertexResult sfWakePointVertex(int line, int row, float layerIndex)
     float camX = camRun / major;
     float camWidth = max(sfWakeWidth(max(camX, 0.0)) * tube, 1.0e-3);
     float camRadius = length(camPlace / vec2(major, minor)) / camWidth;
-    float inside = (1.0 - smoothstep(0.8, 1.7, camRadius)) * smoothstep(-1.0, 0.5, camX)
+    float inside = sfFromInside() ? 0.0 : (1.0 - smoothstep(0.8, 1.7, camRadius)) * smoothstep(-1.0, 0.5, camX)
         * (1.0 - smoothstep(0.85, 1.15, camRun / tubeLength));
     float comeUp = smoothstep(0.0, mix(SF_WAKE_RISE_INNER, SF_WAKE_RISE_OUTER, s), x);
     // The chord below runs out at the outline of a straight tube seen from the
@@ -817,9 +830,13 @@ vec4 sfPlasmaFragment(vec4 flowPos, vec4 shade, vec3 normal, vec3 toCam, float o
     // The root of the wake burns steadily; the surges build up downstream.
     float trail = wakeDraw * trailWake * fray * mix(1.0, mix(0.45, 1.6, surge), smoothstep(0.02, 0.3, lee));
     // Gas right in front of a camera sitting in or beside the wake would fill
-    // the view: let it thin out near the eye, over a few body radii.
+    // the view: let it thin out near the eye, over a few body radii. Not from
+    // the vehicle's own cabin (sfFromInside), whose windows it fills.
     float reference = max(uBody.x, 1.0e-3);
-    trail *= smoothstep(0.3 * reference, 4.0 * reference, length(toCam));
+    if (!sfFromInside())
+    {
+        trail *= smoothstep(0.3 * reference, 4.0 * reference, length(toCam));
+    }
 
     float core = mix(1.6, 0.55, s);
     // The wake leaves the body at the shock-layer colour and relaxes to its own.

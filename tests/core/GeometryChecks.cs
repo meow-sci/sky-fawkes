@@ -45,6 +45,7 @@ public static class GeometryChecks
         checks.Group("streamers: the wall search samples what a test of every triangle samples", () => StreamerWallSearch(checks));
         checks.Group("geometry: refinement and rounding give the bytes the plain routines gave", () => BuilderReferences(checks));
         checks.Group("footprint: what the first pass keeps for the others gives the bytes separate passes gave", () => FootprintReference(checks));
+        checks.Group("windows: a glass mesh split into its windows", () => Windows(checks));
         checks.Group("timing", () => Timing(checks));
     }
 
@@ -1799,5 +1800,69 @@ public static class GeometryChecks
                 }
             }
         }
+    }
+
+    /// <summary>A disc of glass as a fan of triangles about <paramref name="center"/> in the plane of
+    /// <paramref name="u"/> and <paramref name="v"/>, semi-axes <paramref name="a"/> and <paramref name="b"/>.</summary>
+    private static void AddDisc(List<Vector3> triangles, Vector3 center, Vector3 u, Vector3 v, float a, float b, int segments, bool flip = false)
+    {
+        for (int i = 0; i < segments; i++)
+        {
+            float t0 = 2f * MathF.PI * i / segments, t1 = 2f * MathF.PI * (i + 1) / segments;
+            Vector3 p0 = center + u * (a * MathF.Cos(t0)) + v * (b * MathF.Sin(t0));
+            Vector3 p1 = center + u * (a * MathF.Cos(t1)) + v * (b * MathF.Sin(t1));
+            triangles.Add(center);
+            triangles.Add(flip ? p1 : p0);
+            triangles.Add(flip ? p0 : p1);
+        }
+    }
+
+    private static void Windows(CheckRunner checks)
+    {
+        // Two windows in one mesh, as a capsule's glass part holds them: a round one with an inner pane 2 cm behind
+        // its outer one (wound the other way), and an oval one tilted 30 degrees, 0.9 m from it.
+        var glass = new List<Vector3>();
+        Vector3 roundAt = new(0.1f, 0.45f, -0.6f);
+        AddDisc(glass, roundAt, Vector3.UnitX, Vector3.UnitY, 0.25f, 0.25f, 64);
+        AddDisc(glass, roundAt + new Vector3(0f, 0f, 0.02f), Vector3.UnitX, Vector3.UnitY, 0.25f, 0.25f, 64, flip: true);
+        Vector3 ovalAt = new(0.1f, -0.45f, -0.6f);
+        Vector3 tiltU = Vector3.Normalize(new Vector3(1f, 0f, MathF.Tan(MathF.PI / 6f)));
+        AddDisc(glass, ovalAt, tiltU, Vector3.UnitY, 0.3f, 0.15f, 48);
+        // A speck of glass (a gauge's cover) is not a window, and junk triangles are left out.
+        AddDisc(glass, new Vector3(1f, 1f, 1f), Vector3.UnitX, Vector3.UnitY, 0.01f, 0.01f, 8);
+        glass.AddRange([new Vector3(float.NaN, 0f, 0f), Vector3.Zero, Vector3.UnitX, Vector3.One, Vector3.One, Vector3.One]);
+
+        WindowShape[] windows = WindowShapes.Find(glass.ToArray());
+        checks.Check(windows.Length == 2, $"two windows ({windows.Length}): the panes of one are one, the speck and the junk are none");
+        if (windows.Length != 2)
+        {
+            return;
+        }
+
+        WindowShape round = windows.OrderBy(w => w.Center.Y).Last(), oval = windows.OrderBy(w => w.Center.Y).First();
+        checks.Check(Vector3.Distance(round.Center, roundAt + new Vector3(0f, 0f, 0.01f)) < 1e-3f
+                     && MathF.Abs(MathF.Abs(round.Normal.Z) - 1f) < 1e-4f,
+            $"the round window's middle is between its panes ({round.Center}) and its normal along z ({round.Normal})");
+        // A 64-sided polygon lets through a little less than its circle: its area over pi.
+        float polygon = 0.5f * 64f * 0.25f * 0.25f * MathF.Sin(2f * MathF.PI / 64f) / MathF.PI;
+        checks.Check(MathF.Abs(round.RadiusSquared - polygon) < 0.02f * polygon,
+            $"two panes count once: r^2 {round.RadiusSquared:F4}, a pane's area over pi {polygon:F4}");
+        Vector3 tiltN = Vector3.Cross(tiltU, Vector3.UnitY);
+        float ellipse = 0.5f * 48f * 0.3f * 0.15f * MathF.Sin(2f * MathF.PI / 48f) / MathF.PI;
+        checks.Check(Vector3.Distance(oval.Center, ovalAt) < 1e-3f && MathF.Abs(MathF.Abs(Vector3.Dot(oval.Normal, tiltN)) - 1f) < 1e-4f
+                     && MathF.Abs(oval.RadiusSquared - ellipse) < 0.02f * ellipse,
+            $"the tilted oval: middle {oval.Center}, normal {oval.Normal} along {tiltN}, r^2 {oval.RadiusSquared:F4} (a * b about {ellipse:F4})");
+
+        // A window of two triangles (a quad 1 m by 0.5 m): a uniform rectangle's spread is w*h/3 against w*h/pi.
+        var quad = new Vector3[]
+        {
+            new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 0.5f, 0f),
+            new(0f, 0f, 0f), new(1f, 0.5f, 0f), new(0f, 0.5f, 0f),
+        };
+        WindowShape[] one = WindowShapes.Find(quad);
+        checks.Check(one.Length == 1 && MathF.Abs(one[0].RadiusSquared - 0.5f / 3f) < 1e-3f && MathF.Abs(one[0].Area - 0.5f) < 1e-5f,
+            $"a quad is one window: r^2 {(one.Length > 0 ? one[0].RadiusSquared : float.NaN):F4} (w h / 3 = {0.5f / 3f:F4}), area {(one.Length > 0 ? one[0].Area : float.NaN):F4}");
+        checks.Check(WindowShapes.Find([]).Length == 0 && WindowShapes.Find([Vector3.One, Vector3.One]).Length == 0,
+            "no triangles, no windows");
     }
 }

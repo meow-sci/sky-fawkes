@@ -13,7 +13,8 @@
 //
 //   uModelToClip   mesh frame -> clip space
 //   uCamPhase      xyz camera position (mesh frame, m); w animation phase
-//   uFlowTrail     xyz downstream flow direction (unit); w length of the longest streamers as drawn (m)
+//   uFlowTrail     xyz downstream flow direction (unit); w length of the longest streamers as drawn (m), negative
+//                  when the camera sits inside the vehicle (sfFromInside, sfTrailLength)
 //   uBody          x major semi-axis of the wake column (m): the length scale of the closing-in
 //                  y half-width of a streamer where it leaves the hull (m)
 //                  z height of the root above the surface (m)
@@ -256,7 +257,7 @@ SfStreamerResult sfStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     // Length: every streamer has its own, and tongues of neighbouring streamers lick out and fall back together.
     float tongue = sfNoise3(vec3(place * 2.3 + 5.0, time * 3.0 + own * 7.0));
     float reach = mix(SF_STREAMER_SHORT, 1.0, longness * longness) * mix(0.7, 1.1, tongue) * mix(0.55, 1.0, sqrt(leaving));
-    float run = max(uFlowTrail.w, 0.0) * reach * drawn;
+    float run = sfTrailLength() * reach * drawn;
     float x = run / major;
 
     // Behind a compact body the flow closes in on the axis, as the wake column does; what leaves a part standing
@@ -282,9 +283,13 @@ SfStreamerResult sfStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     world += side * (across * halfWidth);
 
     // Looking along the flow the line of sight runs through more glowing gas. A streamer passing right by the
-    // camera would fill the view.
+    // camera would fill the view, unless the camera sits in the vehicle's own cabin (sfFromInside), where filling
+    // its windows is what the streamer should do.
     float brightness = leaving * mix(0.55, 1.3, glowing) / max(sinAxis, SF_STREAMER_END_ON);
-    brightness *= smoothstep(SF_STREAMER_NEAR_GONE * major, SF_STREAMER_NEAR_FADE * major, camDistance);
+    if (!sfFromInside())
+    {
+        brightness *= smoothstep(SF_STREAMER_NEAR_GONE * major, SF_STREAMER_NEAR_FADE * major, camDistance);
+    }
 
     r.clip = uModelToClip * vec4(world, 1.0);
     r.ribbon = vec4(across, t, brightness, own);
@@ -293,7 +298,7 @@ SfStreamerResult sfStreamerVertex(vec3 position, vec3 normal, vec4 expPos, vec4 
     // The fragment stage's patterns (sfStreamerFragment), as far as they are the same for the whole quad: from the
     // quad's near end, the same for its six corners.
     float scroll = sfStreamerScroll(own);
-    float nearRun = max(uFlowTrail.w, 0.0) * reach * pow(float(quad) / float(SF_STREAMER_SEGMENTS), SF_STREAMER_CROWD);
+    float nearRun = sfTrailLength() * reach * pow(float(quad) / float(SF_STREAMER_SEGMENTS), SF_STREAMER_CROWD);
     float nearAlong = (startAlong + nearRun) / major;
     r.from = ivec2(
         int(floor(nearAlong * SF_STREAMER_BROAD_ALONG - scroll * SF_STREAMER_BROAD_ALONG)),

@@ -34,4 +34,15 @@ internal struct PlasmaDrawItem
     /// it into the game's light units with the body size, and derives the wake light from the frame's wake radiance.
     /// </summary>
     public float LightIntensity;
+
+    /// <summary>How deep the lights flicker (<see cref="Physics.LightFlicker.Depth"/>), for the lights placed per view
+    /// (the windows of a cabin seen from inside, <c>PlasmaRenderer</c>).</summary>
+    public float LightFlickerDepth;
+
+    /// <summary>This frame's multiplier on the shock light (<see cref="Physics.LightFlicker.Factor"/>, light
+    /// <see cref="Physics.LightFlicker.ShockLight"/>).</summary>
+    public float ShockLightFactor;
+
+    /// <summary>This frame's multiplier on the wake light (light <see cref="Physics.LightFlicker.WakeLight"/>).</summary>
+    public float WakeLightFactor;
 }

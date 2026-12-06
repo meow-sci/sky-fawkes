@@ -95,15 +95,34 @@ public static class PlasmaPushBuilder
     /// <summary>
     /// The wake draw: the lattice (<see cref="WakeLatticeIndices"/>), instanced <paramref name="tubes"/> times.
     /// </summary>
-    public static PlasmaPush Wake(in PlasmaFrameParams frame, in Matrix4x4 meshToClip, Vector3 cameraInMeshFrame, float radianceScale, int tubes)
+    /// <param name="fromInside">The camera sits inside this vehicle (the view from its cabin): the length is passed as
+    /// a negative number (<see cref="TrailLength"/>), and the shaders then leave out the rules that dim gas next to the
+    /// camera.</param>
+    public static PlasmaPush Wake(in PlasmaFrameParams frame, in Matrix4x4 meshToClip, Vector3 cameraInMeshFrame, float radianceScale, int tubes,
+        bool fromInside = false)
     {
         PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale * TrailBrightness(frame), tubes + 1);
-        push.FlowTrail.W = MathF.Max(frame.WakeLength, 0f);
+        push.FlowTrail.W = TrailLength(frame.WakeLength, fromInside);
         float major = MathF.Max(frame.WakeMajor, 1e-3f);
         push.Body = new Vector4(major, MathF.Max(frame.WakeMinor, 1e-3f), frame.WakeAngle, frame.WakeStation);
         // The wake has no skin, so the hull colour's place carries where the wake leaves the body.
         push.Hull = PlasmaPacking.PackWakeLeave(frame.WakeSlopeMajor, frame.WakeSlopeMinor, frame.WakeRise / major);
         return push;
+    }
+
+    /// <summary>The smallest length passed for a trail seen from inside its vehicle, so that the sign still says so
+    /// when the length is 0 (a negative zero compares equal to zero in the shaders).</summary>
+    public const float LeastTrailFromInside = 1e-6f;
+
+    /// <summary>
+    /// The trail's length as the wake and streamer draws carry it (<c>uFlowTrail.w</c>): the length drawn, not negative,
+    /// or its negative, at least <see cref="LeastTrailFromInside"/> long, when <paramref name="fromInside"/> (the
+    /// shaders' <c>sfFromInside</c> and <c>sfTrailLength</c>).
+    /// </summary>
+    public static float TrailLength(float length, bool fromInside)
+    {
+        float drawn = float.IsFinite(length) ? MathF.Max(length, 0f) : 0f;
+        return fromInside ? -MathF.Max(drawn, LeastTrailFromInside) : drawn;
     }
 
     /// <summary>
@@ -113,8 +132,9 @@ public static class PlasmaPushBuilder
     /// </summary>
     /// <param name="halfWidth">Half-width of a streamer where it leaves the hull, m: of the order of the distance
     /// between the roots drawn.</param>
+    /// <param name="fromInside">The camera sits inside this vehicle, as for <see cref="Wake"/>.</param>
     public static PlasmaPush Streamers(in PlasmaFrameParams frame, in Matrix4x4 meshToClip, Vector3 cameraInMeshFrame, float radianceScale,
-        float halfWidth)
+        float halfWidth, bool fromInside = false)
     {
         float width = float.IsFinite(halfWidth) ? Math.Clamp(halfWidth, 1e-3f, 1e3f) : 1e-3f;
         float major = MathF.Max(frame.WakeMajor, 1e-3f);
@@ -123,7 +143,7 @@ public static class PlasmaPushBuilder
         float thickness = float.IsFinite(across) ? Math.Clamp(width / (StreamerWidthShare * across), StreamerThinnest, StreamerThickest) : 1f;
         // The layer bits of the tuning word mean nothing to the streamer stages; 2 is the smallest value they hold.
         PlasmaPush push = Common(frame, meshToClip, cameraInMeshFrame, radianceScale * thickness * TrailBrightness(frame), 2);
-        push.FlowTrail.W = float.IsFinite(frame.StreamerLength) ? MathF.Max(frame.StreamerLength, 0f) : 0f;
+        push.FlowTrail.W = TrailLength(frame.StreamerLength, fromInside);
         float gather = float.IsFinite(frame.Gather) ? Math.Clamp(frame.Gather, 0f, 1f) : 0f;
         push.Body = new Vector4(major, width, StreamerLift * width, gather);
         // No hull to light here either.

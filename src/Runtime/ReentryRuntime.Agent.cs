@@ -69,6 +69,10 @@ internal sealed partial class ReentryRuntime
                 // streamers (trail brightness).
                 ["scrollRate"] = Number(d.ScrollRate, 3),
                 ["lightIntensity"] = Number(d.LightIntensity, 4),
+                // How the lights flicker: the most either way (0 at the onset of the glow, which is steady), and this
+                // frame's multipliers on the shock light and the wake light (their mean over time is 1).
+                ["lightFlicker"] = Number(d.LightFlickerDepth, 4),
+                ["lightFactors"] = new JsonArray(Number(d.LightFactors.X, 4), Number(d.LightFactors.Y, 4)),
                 ["streakContrast"] = Number(d.StreakContrast, 4),
                 ["shockColor"] = Color(d.ShockColor),
                 ["wakeColor"] = Color(d.WakeColor),
@@ -169,6 +173,13 @@ internal sealed partial class ReentryRuntime
                 // Of those, the main view's from inside a vehicle (IVA), recorded before the window glass; the
                 // others after the translucency pass.
                 ["drawsBeforeGlassLastFrame"] = _renderer.DrawsBeforeGlassLastFrame,
+                // From the seat, the lights at the cabin's windows in place of the vehicle's own two, and whether the
+                // game's ray tracer took them too (it lights the cabin when its ray tracing is on).
+                ["windowLightsLastFrame"] = _renderer.WindowLightsLastFrame,
+                ["windowLightsRayTraced"] = _renderer.WindowLightsRayTracedLastFrame,
+                // The windows lit last (nearest the camera first): distance from the camera (m), the radius of the
+                // disc that lets through as much (m), the normal out of the cabin (ego frame), and the light's level.
+                ["windows"] = WindowsShown(),
                 ["pipelines"] = _renderer.PipelineCount,
                 ["shaderReloads"] = _renderer.ShaderReloads,
                 // The main thread's wait for a mesh to be copied to the GPU: once per bake, a hitch if it is long.
@@ -375,6 +386,23 @@ internal sealed partial class ReentryRuntime
             : throw new ArgumentException($"'{key}' must be one of {string.Join(", ", Enum.GetNames<T>())}.");
 
     /// <summary>A colour as [r, g, b], rounded.</summary>
+    private JsonArray WindowsShown()
+    {
+        var list = new JsonArray();
+        foreach (PlasmaRenderer.WindowSpot w in _renderer.WindowsShown)
+        {
+            list.Add(new JsonObject
+            {
+                ["distance"] = Number(w.Distance, 3),
+                ["radius"] = Number(Math.Sqrt(w.RadiusSquared), 3),
+                ["out"] = new JsonArray(Number(w.Out.X, 3), Number(w.Out.Y, 3), Number(w.Out.Z, 3)),
+                ["intensity"] = Number(w.Intensity, 4),
+            });
+        }
+
+        return list;
+    }
+
     private static JsonArray Color(System.Numerics.Vector3 c) => new(Number(c.X, 4), Number(c.Y, 4), Number(c.Z, 4));
 
     /// <summary>A rounded number, or null for NaN and infinities, which JSON cannot carry.</summary>

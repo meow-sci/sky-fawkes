@@ -50,6 +50,8 @@ internal sealed partial class ReentryRuntime
         public double DrawnStandoff;
         public double ScrollRate;
         public double LightIntensity;
+        public double LightFlickerDepth;
+        public System.Numerics.Vector2 LightFactors;
         public double StreakContrast;
         public System.Numerics.Vector3 ShockColor;
         public System.Numerics.Vector3 WakeColor;

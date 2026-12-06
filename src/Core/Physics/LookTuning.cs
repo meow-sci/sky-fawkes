@@ -241,6 +241,31 @@ public static class LookTuning
     /// body's size to get the game's light units.</summary>
     public const float LightGain = 1f;
 
+    // Light flicker (LightFlicker). The light comes from the plasma, so it surges and flickers with it. Frequencies
+    // are in cycles per phase unit, like the sparks' flicker: the phase advances at the scroll rate, about 70 body
+    // radii a second at the peak heating of a low-orbit return (B 0.42: 68), so the flicker keeps pace with the
+    // drawn motion, stops when the game is paused and follows time warp up to the clock's cap.
+
+    /// <summary>The most the light swings either side of its level once the glow is turbulent (from
+    /// <see cref="TurbulenceFullBrightness"/>): 0.25 is a quarter up or down at worst and about 8 % RMS. At the onset
+    /// of the glow (<see cref="TurbulenceOnsetBrightness"/>) the light is steady, as the drawn sheet of glow is.
+    /// A cabin's window lights flicker twice as deep (the renderer's WindowFlickerScale), which from the seat of the
+    /// test capsule makes the cabin's light vary about as much as the window does (DESIGN 9.1).</summary>
+    public const float LightFlickerDepth = 0.25f;
+
+    /// <summary>Share of the swing carried by the slow surges; the rest is the fast jitter. The surges are what the eye
+    /// reads as the glow breathing, and jitter that large would read as a strobe.</summary>
+    public const float LightSurgeShare = 0.7f;
+
+    /// <summary>Middle frequency of the three slow surges: about 1 Hz at 68 phase units a second, the three spanning
+    /// 0.5 to 2 Hz. The gust clock that reshapes the drawn envelope runs at 0.04 per phase unit (shaders'
+    /// SF_GUST_RATE), so a surge lasts a few of its cells, as the tongues and bulges of the wake do.</summary>
+    public const float LightSurgeFrequency = 0.0145f;
+
+    /// <summary>Middle frequency of the three jitter terms: about 7.5 Hz at 68 phase units a second, the three spanning
+    /// 5 to 12 Hz, at the slow end of the sparks' flicker (0.1 to 0.32 cycles per phase unit).</summary>
+    public const float LightJitterFrequency = 0.11f;
+
     // Debris streaks (sparks). Spark rate = min(smoothstep(onset, full, T_w) * smoothstep(0, full, q)
     // * (1 - smoothstep(onset, limit, rarefaction)) * debris setting, MaxSparkRate) * smoothstep(VisibleBrightness,
     // SparkFullBrightness, B): 0 while no plasma is drawn, and coming in with it. At a debris setting of 1 it is at

@@ -188,6 +188,20 @@ public static class GpuChecks
         checks.Check(w2.FlowTrail.W == 0f && w2.Body.X == 1e-3f && w2.Body.Y == 1e-3f, "wake lengths and axes clamp");
         checks.Check(s2.Shock == 0u && w2.Shock == 0u, "NaN or negative brightness factor gives no radiance");
 
+        // Seen from the vehicle's own cabin the trail's length is carried as a negative number, and only that changes.
+        PlasmaPush wakeInside = PlasmaPushBuilder.Wake(frame, matrix, camera, 1f, 4, fromInside: true);
+        PlasmaPush streamersOutside = PlasmaPushBuilder.Streamers(frame, matrix, camera, 1f, 0.5f);
+        PlasmaPush streamersInside = PlasmaPushBuilder.Streamers(frame, matrix, camera, 1f, 0.5f, fromInside: true);
+        checks.Check(wakeInside.FlowTrail.W == -41f && (wakeInside with { FlowTrail = wake.FlowTrail }).Equals(wake),
+            $"wake from inside: the length is negative ({wakeInside.FlowTrail.W}) and the rest as from outside");
+        checks.Check(streamersOutside.FlowTrail.W > 0f && streamersInside.FlowTrail.W == -streamersOutside.FlowTrail.W
+                     && (streamersInside with { FlowTrail = streamersOutside.FlowTrail }).Equals(streamersOutside),
+            $"streamers from inside: the length is negative ({streamersInside.FlowTrail.W}) and the rest as from outside");
+        checks.Check(PlasmaPushBuilder.Wake(degenerate, matrix, camera, 1f, 3, fromInside: true).FlowTrail.W == -PlasmaPushBuilder.LeastTrailFromInside
+                     && PlasmaPushBuilder.TrailLength(0f, fromInside: true) < 0f && PlasmaPushBuilder.TrailLength(float.NaN, fromInside: false) == 0f
+                     && PlasmaPushBuilder.TrailLength(float.NaN, fromInside: true) == -PlasmaPushBuilder.LeastTrailFromInside,
+            "trail length from inside: still negative at length 0 or NaN, so the sign says so; NaN from outside is 0");
+
         PlasmaPush sparks = PlasmaPushBuilder.Sparks(frame, matrix, camera, 2f, 0.00125f);
         Vector3 sparkFlow = new(sparks.FlowTrail.X, sparks.FlowTrail.Y, sparks.FlowTrail.Z);
         checks.Check(Vector3.Distance(sparkFlow, new Vector3(0f, 0.6f, 0.8f)) < 1e-6f && sparks.FlowTrail.W == 1f,

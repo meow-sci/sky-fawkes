@@ -140,6 +140,11 @@ view-dependent rules keep the wake readable from the chase camera, which usually
 - wake gas within four body radii of the camera thins out, instead of filling the view with a few large bright
   polygons.
 
+The last two, and the streamers' fade near the camera, are for a camera outside the vehicle. From the vehicle's own
+cabin (the main view in IVA, 3) the camera sits inside its own wake tube and within a body radius of everything,
+so they would leave the windows almost black; there the vehicle's wake and streamers are drawn without them (the
+length in `uFlowTrail.w` is then negative, 2.2) and the window fills with the moving glow of the gas beside it.
+
 Along its length the wake is hottest where the gas leaves the body and then decays exponentially, so it keeps a
 gradient (white root, coloured body, faint tail) even when its radiance is far above what the display can show.
 Toward its tips the wake keeps its hue and gains saturation, so it is whitest where it is brightest.
@@ -330,7 +335,7 @@ file includes a sibling by its bare name. Every file with an include needs
 | --- | --- | --- |
 | 0 | `mat4 uModelToClip` | Mesh frame to clip space (row-vector C# matrix uploaded as is) |
 | 64 | `vec4 uCamPhase` | xyz camera position in the mesh frame (m); w animation phase |
-| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w wake length as drawn (wake, m), length of the longest streamers as drawn (streamers, m), the spark-length setting (sparks, 0 to 10) or 0 (sheath) |
+| 80 | `vec4 uFlowTrail` | xyz unit downstream flow direction (mesh frame); w wake length as drawn (wake, m), length of the longest streamers as drawn (streamers, m), the spark-length setting (sparks, 0 to 10) or 0 (sheath). In the wake and streamer draws a negative w (at least 1e-6 below 0, `PlasmaPushBuilder.TrailLength`) says the camera sits inside this vehicle, and the length is its magnitude (`sfTrailLength`, `sfFromInside`; 2) |
 | 96 | `vec4 uBody` | Sheath: reference (body) radius, front extent, shock standoff (m), 0. Wake: major and minor semi-axis of the wake column (m), major-axis angle (rad), wake station (m). Sparks: reference radius (m), size of one pixel at clip w = 1 (m), shock standoff (m), spark rate (0 to 10: the chance per emitter and period at a heating of 1, capped at 1 per emitter in the shader). Streamers: major semi-axis of the wake column (m), half-width of a streamer at its root (m), height of the root above the surface (0.3 half-widths, m), gathering strength (0 to 1) |
 | 112 | `uvec4 uPacked` | Shock, wake and hull radiance as shared-exponent HDR colours; tuning bits. In the wake and streamer draws both radiances are scaled by the trail-brightness setting, in the streamer draw also by the streamers' thickness (2), and the hull's is 0. In the spark draw both are scaled by the spark-brightness setting, and the hull colour's place holds the spark-size setting (0 to 10) as the bits of a float. In the wake draw, which has no hull to light, the hull colour's place holds where the wake starts: bits 0-9 and 10-19 the slope along the major and the minor axis (511 is level, one step 4/511), bits 20-31 how far upstream of the wake station the plane crosses the flow axis, in major semi-axes (one step 8/4095) |
 
@@ -445,7 +450,8 @@ All of this is on the main thread except the mesh bake.
 
    With nothing glowing the whole hook takes about 2 microseconds and allocates nothing (9.1); the scenario
    `hook-cost.json` holds it to that.
-2. **Light hook** (`Program.UpdateRenderingResources(int)` prefix): optional point lights per glowing vehicle.
+2. **Light hook** (`Program.UpdateRenderingResources(int)` prefix): optional point lights per glowing vehicle; from
+   a vehicle's own cabin, lights at its windows instead (6, Lights).
 3. **Draw hook** (`SuperMeshRenderSystem.RenderTranslucencyPass(IViewport viewport, CommandBuffer commandBuffer,
    bool useCustomRenderPass)` postfix), inside the frame's command buffer: for each view, cull and draw. In a
    frame with nothing submitted the light and draw hooks return at their first test.
@@ -860,7 +866,34 @@ sections 2, 4, 6 and R1 to R8.
   copy first. The wake's index buffer is one more such mesh, made with the pipelines and waited for, once.
 - **Lights**: two unshadowed point lights per glowing vehicle, one ahead of the nose in the shock colour and one
   at the wake neck in the wake colour, each with intensity `0.5 · radiance · R²` (the game's punctual lights fall
-  off as intensity / distance²).
+  off as intensity / distance²), times a flicker. The flicker (`LightFlicker`, pure) is a sum of six sines of the
+  effect's phase, so it pauses with the game and runs at its speed: three slow surges (0.6 to 1.8 Hz at peak
+  heating) carry 70% of the swing and three faster terms (5 to 11 Hz) jitter on top. Each term makes a whole number
+  of cycles in the phase's wrap, so the mean is exactly the solved level and nothing jumps at the wrap; each
+  vehicle and light has its own phases and slightly different frequencies, and a vehicle's two lights share none.
+  How deep it swings follows the glow's turbulence: none at its onset, a smooth steady sheet, rising like the
+  scroll rate to 25% either way once turbulent. A steady light reads as a lamp, not a fire.
+- **Lights from the cabin.** In the main view from inside a vehicle (IVA) that vehicle's two lights would stand
+  ahead of its nose and behind its tail and light the cabin through its walls. It is lit through its windows
+  instead: one light just outside each of the four windows nearest the camera, in the colour the windows show (half
+  shock, half wake) and at the wake's radiance L. The windows are found in the vehicle's window glass
+  (`PartModelGlassModule`) from the triangles the game keeps of the glass mesh on the CPU
+  (`MeshReference.PositionsCompare`), once per mesh (`WindowShapes`, pure): one part may hold all of a cabin's
+  windows, so a window is a set of triangles joined by shared corners, panes whose middles are within 0.1 m are one
+  window, and its size r² = a·b (the semi-axes of the ellipse of the same spread in its plane, so both faces and
+  both panes count once). A light of intensity π·L·r² stands one radius outside the middle of the glass along its
+  normal: that gives the window's own irradiance at the glass (π·L) and far from it (π·L·r²/d²). Each window
+  flickers on its own, twice as deep as the vehicle's lights and with as much jitter as surge, since a window shows
+  a small patch of gas close by: from the seat of the test capsule the window's brightness changes by a quarter
+  between frames at 30 a second. With the game's ray tracing of the cabin on (Graphics, IVA ray tracing; off by
+  default), the cabin takes its direct light only from the ray tracer's own list (`LightModule.PointLightsRayTrace`,
+  read and cleared later in the same frame, as the cabin's lamps are), so the lights go there too. Its lights do not
+  fall off, so each is given the window's irradiance at the seat, a disc's π·L·r²/(r² + d²), over π, times 0.25,
+  which makes the light the windows add below them, over the window's own brightness, what it is without ray
+  tracing (0.12, measured); its range is 0.3 m, as the ray tracer's stand-in for bounced light in reflections lights
+  everything within range and outshone the plasma in the glass. Neither kind casts shadows: a shadowed light in the
+  ray tracer cost 7 ms a frame at 5120 x 2104 (9.1). Standing outside the glass, a light still lights only what
+  faces the window; the walls around it face the other way.
 
 ## 7. Source map
 
@@ -869,9 +902,10 @@ src/
   Mod.cs                         StarMap entry
   Core/                          plain .NET, linked into the checks
     Geometry/                    plasma mesh build, flow exposure bake, footprint, flow frame, vertex packing,
-                                 spark emitters, streamer roots
+                                 spark emitters, streamer roots, a cabin's windows from its glass
     Gpu/                         PlasmaPush, PlasmaPacking, PlasmaFrameParams, PlasmaPushBuilder
-    Physics/                     species data, shock gas, entry model, palette, look mapping, animation clock
+    Physics/                     species data, shock gas, entry model, palette, look mapping, animation clock,
+                                 the lights' flicker
     Settings/                    settings model and autosaver
   Runtime/                       hooks, per-vehicle state, sampling, mesh lifecycle, UI
     AeroMeshExtractor.cs         the only reader of the game's aero mesh; also compiled into the aero host tool
@@ -1553,6 +1587,41 @@ Seen in those pictures and not yet acted on:
   the plasma would then dim it; no difference was measured, but the interior view is the one that needs it); a
   cut in the wake shader at less than one major semi-axis behind where the column leaves the hull, which removed
   the intrusion too but changes a shader and the wake's look.
+- **The window's glow and the cabin's light from the seat (IVA)** (2, view-dependent rules; 6, Lights). The same
+  capsule and state as above. Reported: through the window the plasma was faint, and the light in the cabin did
+  not vary. The window: with the wake's and streamers' rules for a camera outside switched off in the game one at a
+  time, the wake tube's dimming and the near thinning were what left the window dark from the seat (the seat is
+  inside the tube and within a body radius of the gas); from the vehicle's own cabin they are now off. Over the
+  opening the plasma adds +142 of 255 on average (1 020 430 pixels at 3840 x 2104, `low`, the light off), against
+  +9.6 before; from outside the picture is the old shaders' (A/B below). Looking out (`camera.turn` pitch 20, a
+  new bridge command) the window is filled with the moving glow and its streaks. The lights: the capsule's two
+  windows are one glass mesh, whose bounds centre on the wall between them; split by `WindowShapes` they are two
+  windows of radius 0.195 m, 0.58 and 1.02 m from the seat (`skyfawkes.state` `renderer.windows`). With the
+  vehicle's two lights the cabin was lit through its walls, the walls beside the window brightest; at the windows,
+  without ray tracing, what faces a window is lit and the frame around it is not, and the window stays the
+  brightest thing in view. With the game's ray tracing of the cabin on (the profile `high-rt`; the game's default
+  is off), the vehicle's lights did not reach the cabin at all (the ray tracer takes its own list); now they do.
+  The light the windows add below them, over the window's brightness (linear, the median of six moments): 0.121
+  without ray tracing, 0.088 with it (0.308 before the gain of 0.25 was set; 0.073 with shadows). The flicker,
+  from 40 frames 1/30 s apart: the cabin's light varies by 10% (standard deviation) and 9% from frame to frame
+  without ray tracing, 17% and 14% with it, against the window's own 27% and 24%. Frame time (2560 x 1052, a
+  render of 5120 x 2104, paused, 8 alternations of 240 frames; the previous commit's build against this one, each
+  deployed in turn):
+
+  | From the seat | previous | this |
+  | --- | --- | --- |
+  | Lights, without ray tracing (Cast light off against on) | +0.31 ms | +0.36 ms |
+  | The effect without lights (Enabled off against on) | +0.72 ms | +0.68 ms |
+  | Lights, with ray tracing | +0.82 ms | +1.03 ms |
+  | The effect without lights, with ray tracing | +0.73 ms | +0.70 ms |
+
+  In the ray tracer each window light with shadows cost 7.1 and 6.7 ms (two: 38.0 to 52.6 ms), both without
+  0.29 ms, so they have none. From outside (chase camera, 4 radii) the previous commit's shaders against these:
+  +0.000 ms, and the pictures differ by as much as two pictures of the old shaders do (3659 against 3729 pixels,
+  up to 7 and 8 steps); the lights cost -0.007 ms there. `hook-cost` passes (frame hook 0.0085 ms idle, 0.020
+  glowing, render hooks 0.033, 0 bytes); from the seat the render hooks take 0.035 ms on average with 0 bytes
+  allocated over 604 frames. `iva.json` passes (66 steps; now also the window, the lit cabin, and no window
+  lights from outside), and so do all sixteen stored scenarios on the final build, in one fresh `low` game.
 - **Tried and left out, because the frame time did not move**: sharing the third lattice coordinate's hashes
   between the two noise lookups of a streamer that use the same one (0.00 ms); fragment stages built for each
   draw, without the branches of the others (0.03 to 0.05 ms, for one more asset a draw); leaving the scene
@@ -1610,9 +1679,14 @@ Seen in those pictures and not yet acted on:
   vehicle near the camera's, and a vehicle whose visible hull reaches further than 1.25 bound radii and 0.5 m
   from its plasma mesh's centre, where the flattened wake would again be drawn over it. The free camera placed
   inside a hull, where the game draws no interior, was left out of this work on purpose.
-- The plasma lights: their intensity scale was derived from the game's light shader, not seen; they cast no
-  shadows, so they also light surfaces the hull would shade (cabin interiors included). Pictures with and
-  without the light exist for one condition (9.1) and have not been examined.
+- The plasma lights: their intensity scale was derived from the game's light shader; from outside they have not
+  been looked at since. They cast no shadows, so from outside they also light surfaces the hull would shade. From
+  the seat they were looked at in one cabin (the capsule's, 9.1), from pictures and frame series, not from video at
+  the full frame rate. Not tried: windows held by more than one glass part, a cabin whose window glass is not a
+  `PartModelGlassModule`, glass of instruments inside a cabin (anything of 3 cm radius or more counts as a
+  window), the kittens in their seats, and the day side, where the sun through the window competes. With the
+  game's ray tracing of the cabin switched while the game runs, the game itself leaves the cabin unlit until it is
+  restarted (it asks for a restart), and the window lights reach it no more than the sun does.
 - Assumed vehicle axes for the preview's direction choice: +X nose, +Z belly.
 - Whether the mod's folder is found through `ModLibrary.Find("sky-fawkes")` (it falls back to the assembly's
   directory), and that `Program.Dispose` runs before the loader's unload hook.

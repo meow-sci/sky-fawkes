@@ -347,6 +347,11 @@ internal sealed partial class ReentryRuntime : IDisposable
         effect.AdvancePhase(result.ScrollRate, animationDt);
 
         bool submitted = false;
+        // The lights surge and flicker with the gas: the same phase as the drawing, so they pause with the game.
+        float flickerDepth = _settings.CastLight ? LightFlicker.Depth((float)state.Brightness) : 0f;
+        uint flickerSeed = unchecked((uint)frame.Seed);
+        float shockFactor = LightFlicker.Factor(frame.Phase, flickerSeed, LightFlicker.ShockLight, flickerDepth);
+        float wakeFactor = LightFlicker.Factor(frame.Phase, flickerSeed, LightFlicker.WakeLight, flickerDepth);
         if (result.Visible)
         {
             var item = new PlasmaDrawItem
@@ -358,6 +363,9 @@ internal sealed partial class ReentryRuntime : IDisposable
                 Frame = frame,
                 LightColor = result.LightColor,
                 LightIntensity = _settings.CastLight ? result.LightIntensity : 0f,
+                LightFlickerDepth = flickerDepth,
+                ShockLightFactor = shockFactor,
+                WakeLightFactor = wakeFactor,
             };
             if (IsFinite(in item))
             {
@@ -382,6 +390,8 @@ internal sealed partial class ReentryRuntime : IDisposable
             _diagnostics.DrawnStandoff = PlasmaPushBuilder.DrawnStandoff(in frame);
             _diagnostics.ScrollRate = result.ScrollRate;
             _diagnostics.LightIntensity = _settings.CastLight ? result.LightIntensity : 0f;
+            _diagnostics.LightFlickerDepth = flickerDepth;
+            _diagnostics.LightFactors = new System.Numerics.Vector2(shockFactor, wakeFactor);
             _diagnostics.StreakContrast = frame.StreakContrast;
             _diagnostics.ShockColor = ColorOf(frame.ShockRadiance);
             _diagnostics.WakeColor = ColorOf(frame.WakeRadiance);
@@ -504,6 +514,7 @@ internal sealed partial class ReentryRuntime : IDisposable
         ref readonly PlasmaFrameParams f = ref item.Frame;
         float sum = item.MeshCenterAsmb.X + item.MeshCenterAsmb.Y + item.MeshCenterAsmb.Z + item.BoundRadius
             + item.LightColor.X + item.LightColor.Y + item.LightColor.Z + item.LightIntensity
+            + item.LightFlickerDepth + item.ShockLightFactor + item.WakeLightFactor
             + f.FlowDirection.X + f.FlowDirection.Y + f.FlowDirection.Z + f.Phase
             + f.ReferenceRadius + f.FrontExtent + f.Standoff
             + f.WakeMajor + f.WakeMinor + f.WakeAngle + f.WakeStation + f.WakeLength
