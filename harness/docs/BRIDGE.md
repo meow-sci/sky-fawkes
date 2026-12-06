@@ -96,7 +96,7 @@ type marks it required. This is the map.
 | Placement | `vehicle.place`, `vehicle.setOrbit`, `vehicle.setAttitude`, `vehicle.land`, `vehicle.release`, `vehicle.waitUntil`, `vehicle.protect` | Putting a vehicle in a flight condition and keeping it there; see below. |
 | Designs | `vehicle.saves`, `vehicle.spawn` | The vehicle designs the game knows and launching one. |
 | Flying | `vehicle.controls`, `vehicle.engine`, `vehicle.stage`, `vehicle.input`, `vehicle.unlockControls` | Engines, throttle, staging, and any of the game's vehicle input actions. |
-| Camera | `camera.get`, `camera.orbit`, `camera.mode` | An orbit camera around any vehicle or body, by frame, azimuth, elevation and distance. |
+| Camera | `camera.get`, `camera.orbit`, `camera.mode`, `camera.turn` | An orbit camera around any vehicle or body, by frame, azimuth, elevation and distance; turning the camera where it stands (looking out of a window in IVA). |
 | Capture | `capture.screenshot` | A PNG of the frame. |
 | Window | `window.get`, `window.set` | Window and framebuffer size. |
 | Shaders | `shader.list`, `shader.reload` | Recompiling shader assets from disk while the game runs. |
@@ -226,6 +226,10 @@ another vehicle of its choosing; the reply says which, and `vehicle.control` pic
 follows the velocity, `Surface` the local horizon, `Orbit`, `Parent`, `Stars`, ...), `azimuth` and `elevation` in
 degrees, and `distance` in metres or `distanceRadii` in multiples of the target's bounding radius. It never changes
 which vehicle is controlled.
+
+`camera.turn` turns the camera where it stands, as the mouse would: `yaw` degrees to the right, then `pitch`
+degrees up, about the camera's own axes. In IVA, the first-person view from a seat (`camera.mode` IVA), that is
+how to look out of a window; the game keeps the turn and holds the view within its limits for the seat.
 
 `capture.screenshot` uses the game's own capture: the finished frame is read back from the GPU, so the window does
 not have to be visible, focused or on screen. By default the picture is the 3D scene alone; `hud` keeps in-world

@@ -151,6 +151,7 @@ calls.
 | --- | --- | --- |
 | `low` (default) | Routine work: does it load, does it draw, are the numbers right. | 960x540 window, anti-aliasing and the expensive effects off or low, HUD at half size and no crew portraits, 30 fps while working and 4 fps when idle, interface hidden at start. |
 | `high` | Validation pictures. | The game's default graphics at 1280x720, 60 fps while working, 4 fps when idle. |
+| `high-rt` | A cabin seen from its seat (IVA) as the game ray traces it. | As `high`, with `graphics.IVARayTracing` on (the game's default is off); it takes effect where the device can ray trace (`Program.IsRaytracingActive`). |
 
 `ksa-agent launch --profile high` selects one for a run. A key that some profile sets and the selected one does not
 is removed from `settings.toml`, so switching back restores the game's default rather than leaving the other

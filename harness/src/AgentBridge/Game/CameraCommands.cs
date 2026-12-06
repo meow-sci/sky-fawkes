@@ -135,6 +135,33 @@ internal static class CameraCommands
         return Describe();
     }
 
+    [BridgeCommand(
+        "camera.turn",
+        "Turns the main camera where it stands, as the mouse would: about its own up axis, then its right axis. In IVA (the seat's first-person view) this is how to look out of a window; the game keeps the turn and holds it within its own limits for the seat.",
+        Params =
+        [
+            "yaw:number - degrees to the right (negative: to the left)",
+            "pitch:number - degrees up (negative: down)",
+        ])]
+    public static IEnumerator<object?> Turn(CommandContext context)
+    {
+        Flight();
+        Camera camera = Program.MainViewport.GetCamera();
+        double yaw = context.Num("yaw", 0.0) * (Math.PI / 180.0);
+        double pitch = context.Num("pitch", 0.0) * (Math.PI / 180.0);
+        if (!double.IsFinite(yaw) || !double.IsFinite(pitch))
+        {
+            throw CommandContext.Invalid("yaw", "finite degrees");
+        }
+
+        doubleQuat turn = QuaternionEx.CreateFromAxisAngle(camera.GetUpEcl(), -yaw)
+            * QuaternionEx.CreateFromAxisAngle(camera.GetRightEcl(), pitch);
+        camera.LocalRotation = turn * camera.LocalRotation;
+        // The controller applies its limits in its next frame.
+        yield return null;
+        context.Result = Describe();
+    }
+
     private static JsonObject Describe()
     {
         IGameViewport viewport = Program.MainViewport;

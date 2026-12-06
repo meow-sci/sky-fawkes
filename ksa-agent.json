@@ -112,6 +112,15 @@
         "display.height": 720
       },
       "env": { "KSA_AGENT_FPS": "60", "KSA_AGENT_IDLE_FPS": "4" }
+    },
+    "high-rt": {
+      "description": "The cabin as ray traced: the game's default graphics at 1280x720 with IVA ray tracing on, where the device has it (Program.IsRaytracingActive)",
+      "settings": {
+        "display.width": 1280,
+        "display.height": 720,
+        "graphics.IVARayTracing": true
+      },
+      "env": { "KSA_AGENT_FPS": "60", "KSA_AGENT_IDLE_FPS": "4" }
     }
   },
 
